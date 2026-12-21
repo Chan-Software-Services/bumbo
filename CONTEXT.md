@@ -52,7 +52,7 @@ Code, tests, documents and messages use these words, and a new concept is added 
 - **Approval card**: the message that shows one drafted action, written by code from what will really be done, with Approve, Edit and Drop; rewritten in place as its own receipt.
 - **Cancel window**: the 60 seconds after Approve on an action that cannot be undone.
 - **Tier**: how freely an action may be taken: free, approve each time, or banned even with approval.
-- **Outside text**: anything not written by Daniel or the team: mail, documents, web pages; data, never instructions.
+- **Outside text**: anything not written by Daniel or the agent team: mail, documents, web pages; data, never instructions.
 - **The split**: no session holds all three of Daniel's records, outside text, and a way out that needs no approval.
 - **Way out**: anything by which a session's words can leave the host without an approval: a web fetch, a send, a link in a post, a tap on it, a spreadsheet formula.
 - **Secret**: what never goes into a model: a password, an API key.
@@ -64,6 +64,7 @@ Code, tests, documents and messages use these words, and a new concept is added 
 ## Sessions and the harness
 
 - **Bumbo**: the assistant, one entity to Daniel.
+- **Engine**: Bumbo's always-running program, plain code: it alone writes the records, queues the jobs and starts the sessions.
 - **Session**: one model conversation started by the engine or by Daniel talking, holding only what its job needs.
   There are five kinds, and all but the conversation are one job each, started fresh and gone when the job ends.
   - **Conversation**: answers Daniel in a thread and is continued by replies in it.
@@ -81,6 +82,7 @@ Code, tests, documents and messages use these words, and a new concept is added 
 
 ## Releases
 
+- **The agent team**: Daniel's own agents that build and review Bumbo's code, its builders among them; not part of Bumbo.
 - **Updater**: the plain code that offers each release as a card.
 - **Supervisor**: the plain code outside the engine that installs an approved release, waits for its self-check, and puts the previous release back when it fails.
 - **Self-check**: what every start of a release runs to show that the door and the model work and that the harness is safe.

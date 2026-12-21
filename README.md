@@ -30,4 +30,4 @@ CI runs the same on every push and pull request.
 
 ## Installing and running
 
-Installing Bumbo and running it is `deploy/RUNBOOK.md`, which lands with the install script.
+The steps to install Bumbo and run it belong in `deploy/RUNBOOK.md`, which is not written yet.

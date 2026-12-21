@@ -10,7 +10,7 @@ Accepted.
 
 The split says that no session holds all of Daniel's records, outside text and a way out that needs no approval.
 Watching only what one session reads is not enough: outside text stored in the home reaches the next session that reads it.
-A way out is more than a fetch or a send, since Discord itself fetches a link it can preview, and a tap on a link sends its address.
+A way out is more than a fetch or a send, since Discord itself fetches a link it can preview, and a tap on a link sends whatever its URL holds.
 
 ## Decision
 
@@ -19,7 +19,7 @@ A way out is more than a fetch or a send, since Discord itself fetches a link it
   Each tool result carries the origin of each text in it, and the engine marks a session tainted the moment it hands it text of outside origin.
 - A session has no way out.
   The closed list `WAYS_OUT` in `src/tools/ways-out.ts` is empty; adding to it is a reviewed change with a line in a decision record, and a test holds that.
-- The outbound guard applies to every message into the door: link previews are off and so are mentions, but for a ping to Daniel, card and SIN numbers are masked to their last four digits, and every address in outside text or in a tainted session's reply is rewritten so that it is neither fetched nor tappable.
+- The outbound guard applies to every message into the door: link previews are off and so are mentions, but for a ping to Daniel, card and SIN numbers are masked to their last four digits, and every link in outside text or in a tainted session's reply is rewritten so that it is neither fetched nor tappable.
 - After a turn, code, not the model, says what changed.
 
 ## Consequences

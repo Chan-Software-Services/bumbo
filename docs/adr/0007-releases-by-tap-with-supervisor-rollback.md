@@ -9,7 +9,7 @@ Accepted.
 ## Context
 
 Daniel may be far from the host, with Discord as the only way in.
-A release that does not start takes the bot down with it, so a roll-back button on a card would be out of reach.
+A release that does not start takes Bumbo down with it, so a rollback button on a card would be out of reach.
 Harnesses that update themselves would change what runs with nobody's approval.
 
 ## Decision
@@ -19,8 +19,9 @@ Harnesses that update themselves would change what runs with nobody's approval.
   It reaches the host only on Daniel's tap.
 - A supervisor, a separate process outside the engine, installs it beside the running one, copies the database, switches, and waits for the new release's self-check.
   When the check fails or does not come, it puts the previous release and database back by itself.
-- A failed update is reported on a card that says why, with a button to try again when the previous release is the one running.
-- `bumbo update <tag>` in a terminal is the fallback when the bot is down.
+- A failed update is reported on a card that says why.
+  While the previous release is the one running, the card has a button: Install anyway when only the model's check failed, Try again for every other failure.
+- `bumbo update <tag>` in a terminal is the fallback when Bumbo is down.
 
 ## Consequences
 
