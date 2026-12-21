@@ -18,9 +18,10 @@ const ALLOWED_ROOT_FILES = new Set([
   "vitest.config.ts",
 ]);
 
-const DAY_FILE = /(^|\/)todo\/\d{4}-\d{2}-\d{2}\.md$/;
-const DATABASE_FILE = /\.db(-wal|-shm|-journal)?(\.restore)?(\.partial)?$/;
-const ENVIRONMENT_FILE = /^\.env(\..*)?$|\.env$/;
+const DAY_FILE = /todo\/\d{4}-\d{2}-\d{2}\.md/;
+// A database with SQLite's side files and the copies an update or a person makes of it.
+const DATABASE_FILE = /\.db(-wal|-shm|-journal|\.restore|\.partial|\.bak)*$/i;
+const ENVIRONMENT_FILE = /\.env($|\.)/i;
 
 interface Needle {
   name: string;
@@ -33,7 +34,8 @@ const SHAPES: Needle[] = [
   {
     name: "a Discord bot token",
     hidden: "<token>",
-    pattern: /(?<![\w-])[MNO][\w-]{22,27}\.[\w-]{6}\.[\w-]{27,}/g,
+    // A token often follows an escape such as %3D or a written \n, so nothing is asked of what precedes it.
+    pattern: /[MNO][\w-]{22,27}\.[\w-]{6}\.[\w-]{27,}/g,
   },
   {
     name: "a private key header",
@@ -47,8 +49,9 @@ function markers(path: string | undefined): Needle[] {
   let list: unknown;
   try {
     list = JSON.parse(readFileSync(path, "utf8"))?.markers;
-  } catch (error) {
-    throw new Error(`BUMBO_MARKERS_FILE cannot be read: ${(error as Error).message}`);
+  } catch {
+    // A parser's own message quotes the text around its error, which may be a marker.
+    throw new Error("BUMBO_MARKERS_FILE cannot be read as JSON.");
   }
   if (!Array.isArray(list) || !list.every((entry) => typeof entry === "string" && entry !== "")) {
     throw new Error(
@@ -113,8 +116,10 @@ function main(): number {
     // A submodule's entry names a commit of another repository, which has no content here.
     if (mode === "160000") continue;
     const staged = git(root, "cat-file", "blob", object).toString();
-    for (const text of [staged, workingCopy(join(root, path))]) {
-      if (text === null) continue;
+    for (const content of [staged, workingCopy(join(root, path))]) {
+      if (content === null) continue;
+      // UTF-16 text reads as what it says once its NULs are gone.
+      const text = content.replaceAll("\0", "");
       for (const { name, pattern } of needles) {
         const at = text.search(pattern);
         if (at >= 0) problems.add(`${shown}:${text.slice(0, at).split("\n").length}: ${name}`);

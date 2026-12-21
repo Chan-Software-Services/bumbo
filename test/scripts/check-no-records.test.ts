@@ -32,7 +32,7 @@ function makeDir(): string {
   return dir;
 }
 
-function write(dir: string, path: string, content: string): void {
+function write(dir: string, path: string, content: string | Buffer): void {
   mkdirSync(dirname(join(dir, path)), { recursive: true });
   writeFileSync(join(dir, path), content);
 }
@@ -41,7 +41,7 @@ function git(dir: string, ...args: string[]): void {
   execFileSync("git", args, { cwd: dir, env, stdio: "pipe" });
 }
 
-function makeRepo(files: Record<string, string>): string {
+function makeRepo(files: Record<string, string | Buffer>): string {
   const dir = makeDir();
   git(dir, "init", "--quiet");
   for (const [path, content] of Object.entries(files)) write(dir, path, content);
@@ -114,21 +114,27 @@ describe("check-no-records", () => {
     },
   );
 
-  it.each(["todo/2026-01-01.md", "docs/todo/2026-01-01.md", "test/todo/2026-01-01.md"])(
-    "refuses the day file %s",
-    (path) => {
-      const result = check(makeRepo({ ...cleanTree, [path]: "made up\n" }));
+  it.each([
+    "todo/2026-01-01.md",
+    "docs/todo/2026-01-01.md",
+    "test/todo/2026-01-01.md",
+    "docs/my-todo/2026-01-01.md",
+  ])("refuses the day file %s", (path) => {
+    const result = check(makeRepo({ ...cleanTree, [path]: "made up\n" }));
 
-      expect(result.output).toContain(`${path}: a day file outside test/fixtures/`);
-      expect(result.status).toBe(1);
-    },
-  );
+    expect(result.output).toContain(`${path}: a day file outside test/fixtures/`);
+    expect(result.status).toBe(1);
+  });
 
   it.each([
     "test/fixtures/bumbo.db",
     "src/bumbo.db-wal",
     "src/bumbo.db-shm",
     "src/bumbo.db.restore.partial",
+    "src/bumbo.db.partial-wal",
+    "src/bumbo.db.restore.partial-shm",
+    "src/bumbo.db.bak",
+    "src/BUMBO.DB",
   ])("refuses the database file %s", (path) => {
     const result = check(makeRepo({ ...cleanTree, [path]: "made up\n" }));
 
@@ -136,7 +142,7 @@ describe("check-no-records", () => {
     expect(result.status).toBe(1);
   });
 
-  it.each([".env", "src/.env.local", "deploy/secrets.env"])(
+  it.each([".env", "src/.env.local", "deploy/secrets.env", "src/secrets.env.bak", "src/.ENV"])(
     "refuses the environment file %s",
     (path) => {
       const result = check(makeRepo({ ...cleanTree, [path]: "NAME=made-up\n" }));
@@ -153,6 +159,8 @@ describe("check-no-records", () => {
       "a Discord bot token with a longer id",
       `O${tokenShape.slice(1, 24)}zz${tokenShape.slice(24)}`,
     ],
+    ["a Discord bot token after an escaped newline", `started\\n${tokenShape}`],
+    ["a Discord bot token after a URL's escape", `token%3D${tokenShape}`],
   ])("refuses %s and does not print it", (_name, token) => {
     const result = check(
       makeRepo({ ...cleanTree, "src/main.ts": `// one\nconst t = "${token}";\n` }),
@@ -160,6 +168,16 @@ describe("check-no-records", () => {
 
     expect(result.output).toContain("src/main.ts:2: a Discord bot token");
     expect(result.output).not.toContain(token);
+    expect(result.status).toBe(1);
+  });
+
+  it.each([
+    ["little", Buffer.from(tokenShape, "utf16le")],
+    ["big", Buffer.from(tokenShape, "utf16le").swap16()],
+  ])("refuses a token in a UTF-16 %s-endian file", (_end, content) => {
+    const result = check(makeRepo({ ...cleanTree, "docs/notes.md": content }));
+
+    expect(result.output).toContain("docs/notes.md:1: a Discord bot token");
     expect(result.status).toBe(1);
   });
 
@@ -203,16 +221,18 @@ describe("check-no-records", () => {
 
   it.each([
     ["is not there", null],
-    ["is not JSON", "not json"],
+    // A parser's own message quotes the text around the error, which here is a marker.
+    ["is not JSON", '{"markers":["xyzzy",]}'],
     ["has no markers list", "{}"],
-    ["has a marker that is not a string", '{"markers":[7]}'],
-    ["has an empty marker", '{"markers":[""]}'],
-  ])("fails when the markers file %s", (_name, content) => {
+    ["has a marker that is not a string", '{"markers":["xyzzy",7]}'],
+    ["has an empty marker", '{"markers":["xyzzy",""]}'],
+  ])("fails when the markers file %s, without printing a marker", (_name, content) => {
     const markers = content === null ? join(makeDir(), "none.json") : markersFile(content);
 
     const result = check(makeRepo(cleanTree), { BUMBO_MARKERS_FILE: markers });
 
     expect(result.output).toContain("BUMBO_MARKERS_FILE");
+    expect(result.output).not.toContain("xyzzy");
     expect(result.status).toBe(1);
   });
 
