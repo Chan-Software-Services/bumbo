@@ -1,0 +1,30 @@
+# 0005: Origin, taint and a closed list of ways out
+
+Date: 2026-12-18
+
+## Status
+
+Accepted.
+
+## Context
+
+The split says that no session holds all of Daniel's records, outside text and a way out that needs no approval.
+Watching only what one session reads is not enough: outside text stored in the home reaches the next session that reads it.
+A way out is more than a fetch or a send, since Discord itself fetches a link it can preview, and a tap on a link sends its address.
+
+## Decision
+
+- Every stored text has an origin, set by what wrote it: Daniel's word, code, or outside.
+- The engine serves every tool a session has, over an MCP server on `127.0.0.1` with a token per turn.
+  Each tool result carries the origin of each text in it, and the engine marks a session tainted the moment it hands it text of outside origin.
+- A session has no way out.
+  The closed list `WAYS_OUT` in `src/tools/ways-out.ts` is empty; adding to it is a reviewed change with a line in a decision record, and a test holds that.
+- The outbound guard applies to every message into the door: link previews are off and so are mentions, but for a ping to Daniel, card and SIN numbers are masked to their last four digits, and every address in outside text or in a tainted session's reply is rewritten so that it is neither fetched nor tappable.
+- After a turn, code, not the model, says what changed.
+
+## Consequences
+
+- A link in a tainted reply is plain text that Daniel cannot tap.
+- A feature that needs a way out has to argue for it in a decision record.
+- The first release stores no outside text, so a test with made-up outside text proves the rule.
+- The scan catches slips, not attacks: the split is the barrier.

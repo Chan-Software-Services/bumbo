@@ -1,0 +1,33 @@
+# Bumbo
+
+Bumbo is Daniel's personal assistant, one always-on service on their own machine that they talk to in Discord.
+Its first work is Daniel's daily to-do: every morning it posts the day's list, built by code with no model, and Daniel changes it with menus, buttons, slash commands or plain words.
+It runs as its own operating system user, so that no other work on the machine can read its records.
+
+The words it is described in are in [`CONTEXT.md`](CONTEXT.md), and the decisions behind it are in [`docs/adr/`](docs/adr/README.md).
+
+## This repository holds no records
+
+The repository is public and holds code and documents only.
+Daniel's records and the tokens live on the host, outside any checkout.
+Test data is made up.
+`npm run check:no-records` refuses a tracked file outside the allowed paths, a day file outside `test/fixtures/`, a database or `.env` file, a Discord bot token shape and a private key header.
+To have it also refuse a list of known strings, set `BUMBO_MARKERS_FILE` to a JSON file of the form `{"markers": ["..."]}`.
+
+## Running the checks
+
+Use the Node version in `.nvmrc` (`nvm install` reads it).
+
+```sh
+npm ci
+npm run check
+```
+
+`check` runs the typecheck (`npm run typecheck`), Biome (`npm run lint`), the no-records check (`npm run check:no-records`) and the tests (`npm test`).
+CI runs the same on every push and pull request.
+
+`npm run test:live-discord` is not part of `check`: it reaches the real Discord, which is done only before the install ([ADR 0008](docs/adr/0008-live-discord-only-before-the-install.md)).
+
+## Installing and running
+
+Installing Bumbo and running it is `deploy/RUNBOOK.md`, which lands with the install script.

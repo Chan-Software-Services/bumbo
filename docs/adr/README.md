@@ -1,0 +1,41 @@
+# Architecture decision records
+
+One file per decision, named `NNNN-short-title.md`, numbered in the order the decisions are taken.
+A record is not rewritten when a decision changes: a new record replaces it, and the old one's status says which.
+
+## Format
+
+```markdown
+# NNNN: The decision in a few words
+
+Date: YYYY-MM-DD
+
+## Status
+
+Accepted, or "Replaced by NNNN".
+
+## Context
+
+What forced a choice.
+
+## Decision
+
+What was chosen.
+
+## Consequences
+
+What follows, the costs included.
+```
+
+The words used are those of [`CONTEXT.md`](../../CONTEXT.md).
+
+## Records
+
+- [0001](0001-typescript-on-node-24.md): TypeScript on Node 24, with no build step.
+- [0002](0002-own-os-user-and-home.md): Bumbo has its own OS user and home.
+- [0003](0003-sqlite-for-engine-state-plain-files-for-daniels-words.md): SQLite for the engine's state, plain files for Daniel's words.
+- [0004](0004-engine-is-the-only-writer.md): The engine is the only writer.
+- [0005](0005-origin-taint-and-closed-ways-out.md): Origin, taint and a closed list of ways out.
+- [0006](0006-harness-port-opencode-first-claude-code-switch.md): A harness port, OpenCode first, Claude Code one switch away.
+- [0007](0007-releases-by-tap-with-supervisor-rollback.md): Releases reach the host by a tap, and a supervisor rolls back.
+- [0008](0008-live-discord-only-before-the-install.md): The real Discord is tested only before the install.
