@@ -13,7 +13,7 @@ const FILE = "todo/2026-12-18.md";
 
 const support = (name: string) => fileURLToPath(new URL(`../support/${name}`, import.meta.url));
 
-function homeWithVacuum() {
+function homeWithGate() {
   const home = freshHome();
   const clock = fakeClock(NOON);
   const todo = openTodo(openHome(home), clock.now);
@@ -23,7 +23,7 @@ function homeWithVacuum() {
 
 describe("a write that is killed before its rename", () => {
   it("leaves the old file whole, and the next start commits nothing", () => {
-    const { home } = homeWithVacuum();
+    const { home } = homeWithGate();
     const before = read(home, FILE);
     const history = commits(home);
 
@@ -49,7 +49,7 @@ describe("a write that is killed before its rename", () => {
 
 describe("a hand edit of the day file", () => {
   it("is honoured when it parses", () => {
-    const { home, todo } = homeWithVacuum();
+    const { home, todo } = homeWithGate();
     write(home, FILE, read(home, FILE).replace("Oil the gate", "Oil the gate hinge"));
 
     todo.add(["Glue"]);
@@ -58,7 +58,7 @@ describe("a hand edit of the day file", () => {
   });
 
   it("to yesterday's file is committed with the day end", () => {
-    const { home, clock, todo } = homeWithVacuum();
+    const { home, clock, todo } = homeWithGate();
     write(home, FILE, read(home, FILE).replace("Oil the gate", "Oil the gate hinge"));
     clock.set("2026-12-19T04:00:00Z");
 
@@ -83,7 +83,7 @@ describe("a hand edit of the day file", () => {
     ["the day end", (todo: ReturnType<typeof openTodo>) => todo.endDay()],
     ["reading", (todo: ReturnType<typeof openTodo>) => todo.read()],
   ])("that breaks a line refuses %s, naming the file and the line", (_, attempt) => {
-    const { home, clock, todo } = homeWithVacuum();
+    const { home, clock, todo } = homeWithGate();
     write(home, FILE, read(home, FILE).replace("- [ ] 1. Oil the gate", "- [ ] Oil the gate"));
     const broken = read(home, FILE);
     clock.set("2026-12-19T04:00:00Z");
@@ -94,7 +94,7 @@ describe("a hand edit of the day file", () => {
   });
 
   it("is committed at the next start, and still refuses", () => {
-    const { home } = homeWithVacuum();
+    const { home } = homeWithGate();
     write(home, FILE, read(home, FILE).replace("- [ ] 1. Oil the gate", "- [ ] Oil the gate"));
 
     const todo = openTodo(openHome(home), fakeClock(NOON).now);
@@ -104,7 +104,7 @@ describe("a hand edit of the day file", () => {
   });
 
   it("works again once it is reverted", () => {
-    const { home, todo } = homeWithVacuum();
+    const { home, todo } = homeWithGate();
     write(home, FILE, "not a day file\n");
     expect(() => todo.add(["Glue"])).toThrow("I can't read todo/2026-12-18.md line 1: ");
 
@@ -115,7 +115,7 @@ describe("a hand edit of the day file", () => {
   });
 
   it("refuses a file whose day is not its name's", () => {
-    const { home, todo } = homeWithVacuum();
+    const { home, todo } = homeWithGate();
     write(home, "todo/2026-12-19.md", read(home, FILE));
 
     expect(() => todo.add(["Glue"])).toThrow(
@@ -131,7 +131,7 @@ describe("a commit that fails", () => {
   it.each([".git/index.lock", ".git/refs/heads/main.lock"])(
     "leaves the list as it was under %s",
     (lock) => {
-      const { home, todo } = homeWithVacuum();
+      const { home, todo } = homeWithGate();
       const before = read(home, FILE);
       write(home, lock, "");
 
@@ -147,7 +147,7 @@ describe("a commit that fails", () => {
   );
 
   it("leaves no new day file at the day end", () => {
-    const { home, clock, todo } = homeWithVacuum();
+    const { home, clock, todo } = homeWithGate();
     write(home, ".git/refs/heads/main.lock", "");
     clock.set("2026-12-19T04:00:00Z");
 
@@ -160,7 +160,7 @@ describe("a commit that fails", () => {
   it.each([".git/index.lock", ".git/HEAD.lock", ".git/refs/heads/main.lock"])(
     "for a %s that a killed git left works again after the next start",
     (lock) => {
-      const { home } = homeWithVacuum();
+      const { home } = homeWithGate();
       write(home, lock, "");
       write(home, "SOUL.md", "Edited while Bumbo was down.\n");
 
