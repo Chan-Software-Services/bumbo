@@ -1,5 +1,6 @@
 import { chmodSync, existsSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fakeDoor } from "../../src/door/fake.ts";
 import { ntpSynchronized, systemClock } from "../../src/engine/clock.ts";
@@ -62,6 +63,21 @@ describe("a start", () => {
     await expect(start(home, fakeClock(EIGHT), { door })).rejects.toThrow("connect");
 
     await start(home, fakeClock(EIGHT), { door });
+  });
+
+  it("closes the door it connected when it fails after that", async () => {
+    const home = freshHome();
+    const { bumbo } = await start(home, fakeClock(EIGHT));
+    await bumbo.close();
+    const db = new DatabaseSync(join(home, "store", "bumbo.db"));
+    db.exec(`CREATE TRIGGER no_start BEFORE INSERT ON activity WHEN NEW.kind = 'start'
+      BEGIN SELECT RAISE(ABORT, 'No start line'); END`);
+    db.close();
+    const door = fakeDoor();
+
+    await expect(start(home, fakeClock(EIGHT), { door })).rejects.toThrow("No start line");
+
+    expect(door.calls.map(({ name }) => name)).toContain("close");
   });
 });
 

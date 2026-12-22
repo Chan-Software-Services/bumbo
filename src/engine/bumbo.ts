@@ -127,8 +127,17 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
     later(CHECK_CLOCK_EVERY, awaitClock);
   }
 
-  await log("start", "Bumbo started.");
-  await step(awaitClock);
+  try {
+    await log("start", "Bumbo started.");
+    await step(awaitClock);
+  } catch (error) {
+    // The caller gets no Bumbo to close, so the door is let go here, as `close` would.
+    await Promise.allSettled(answering);
+    await door.close().catch((failure: Error) => {
+      console.error(`Could not close the door: ${failure.message}`);
+    });
+    throw error;
+  }
 
   return {
     close: async () => {
