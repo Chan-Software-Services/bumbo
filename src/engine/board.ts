@@ -127,11 +127,14 @@ export function board({ store, home, door, clock, todo }: BoardDeps) {
     const asked = db.prepare("SELECT 1 FROM cards WHERE kind = 'three-day' AND subject = ?");
     if (asked.get(key)) return undefined;
     const file = todo.read();
-    const item = itemOf(file, subject.number);
+    // A closed item is not carried to the next day, so a day that is over is read from its own file.
+    const record = subject.day < file.day ? todo.readDay(subject.day) : file;
+    const item = (record && itemOf(record, subject.number)) ?? itemOf(file, subject.number);
     if (!item) return undefined;
     const message = question(item, subject.day);
     const sent = retry ? await sentCard(message) : undefined;
-    // A card already sent gets its row whatever became of the item, or its buttons would stay.
+    // A card already sent gets its row even when its item is closed or its day is over, or its
+    // buttons would stay.
     if (!sent && (subject.day !== file.day || receipt(item, subject.day))) return undefined;
     const ref = sent ?? (await door.post("needsYou", message));
     db.prepare(
@@ -234,7 +237,7 @@ export function board({ store, home, door, clock, todo }: BoardDeps) {
   }
 
   return {
-    /** `downAt` is the brief's time, when it is late because Bumbo was down then. */
+    /** `downAt` is the brief's time, when a morning brief goes out after noon. */
     postBrief: (day: Day, downAt: string | undefined, retry: boolean) =>
       inTurn(() => postBrief(day, downAt, retry)),
     adoptBrief: (day: Day) => inTurn(() => adoptBrief(day)),

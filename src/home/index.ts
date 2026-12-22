@@ -1,6 +1,6 @@
 // Every area of the home, in the order INDEX.md lists them. A new one gets its line here.
 const AREAS = [
-  ["INDEX.md", "this index, written by Bumbo at every start."],
+  ["INDEX.md", "this index, brought up to date by Bumbo at every start."],
   ["SOUL.md", "Bumbo's voice, Daniel's to edit; the install wrote the first one."],
   ["settings/", "`bumbo.json`, the settings: Daniel's to edit, and written by Bumbo's commands."],
   [

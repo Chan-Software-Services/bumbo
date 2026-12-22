@@ -129,12 +129,27 @@ describe("a list too long for the brief", () => {
     const lines = brief?.text.split("\n") ?? [];
     expect(lines).toHaveLength(2 + 15 + 1);
     expect(lines.at(-2)).toMatch(/^15\. Item 15 x+ · since Thu 17 Dec$/);
-    expect(lines.at(-1)).toBe("…and 7 more: /todo list");
+    // `/todo list` is cut too, so the brief sends the reader to the file instead.
+    expect(lines.at(-1)).toBe("…and 7 more in todo/2026-12-18.md");
 
     const [answer] = (await command(door, "todo", "list")).uses;
     const listed = String(answer?.args[0]).split("\n");
     expect(listed).toHaveLength(1 + 15 + 1);
     expect(listed.at(-1)).toBe("…and 7 more in todo/2026-12-18.md");
+  });
+
+  it("points at `/todo list` when that shows them all", async () => {
+    const dir = home();
+    addAt(dir, at(17, "12:00"), many(16, 99));
+    const { door } = await start(dir, fakeClock(at(18, "08:00")));
+
+    // The brief's first line leaves room for one item fewer than the list has.
+    const [brief] = door.posts("brief");
+    expect(brief?.text.split("\n").at(-1)).toBe("…and 1 more: /todo list");
+
+    const [answer] = (await command(door, "todo", "list")).uses;
+    const listed = String(answer?.args[0]).split("\n");
+    expect(listed).toHaveLength(1 + 16);
   });
 
   it("picks from the 25 oldest and says how to reach the rest", async () => {

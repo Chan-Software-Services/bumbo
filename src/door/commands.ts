@@ -34,7 +34,7 @@ export const COMMANDS: CommandSpec[] = [
         option("number", "The item's number", { type: "integer" }),
         option("day", "YYYY-MM-DD, MM-DD, tomorrow or a weekday"),
       ),
-      sub("list", "Show the whole list"),
+      sub("list", "Show the list"),
     ],
   },
   {
@@ -44,11 +44,11 @@ export const COMMANDS: CommandSpec[] = [
   },
   {
     name: "harness",
-    description: "What answers you in #chat",
+    description: "What will answer you in #chat (not available yet)",
     subcommands: [
       sub(
         "set",
-        "Switch the harness",
+        "Switch the harness (not available yet)",
         option("name", "The harness", { choices: ["opencode", "claude-code"] }),
       ),
     ],
@@ -58,7 +58,7 @@ export const COMMANDS: CommandSpec[] = [
     description: "Bumbo itself",
     subcommands: [
       sub("status", "Show where Bumbo stands"),
-      sub("walk", "Run the walk through your home"),
+      sub("walk", "Run the walk through your home (not available yet)"),
     ],
   },
 ];

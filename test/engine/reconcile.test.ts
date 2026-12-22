@@ -86,6 +86,16 @@ describe("a start after a crash", () => {
     expect(door.posts("needsYou")).toMatchObject([{ text: "Done on Fri 18 Dec.", components: [] }]);
   });
 
+  it("rewrites a card it had posted whose item was closed before a later day's start", async () => {
+    const dir = thirdDay();
+    const door = await killedAfter("needsYou", dir);
+
+    behindItsBack(dir, at(18, "08:05"), (todo) => todo.done([1]));
+    await start(dir, fakeClock(at(19, "07:00")), { door });
+
+    expect(door.posts("needsYou")).toMatchObject([{ text: "Done on Fri 18 Dec.", components: [] }]);
+  });
+
   it("keeps the answer a card had on its day, though it starts on a later one", async () => {
     const dir = thirdDay();
     const door = fakeDoor();
