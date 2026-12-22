@@ -51,6 +51,39 @@ describe("the sweep", () => {
     ]);
   });
 
+  it("writes one day file and posts one brief a day across a clock change", async () => {
+    const dir = freshHome({ zone: "America/Los_Angeles" });
+    addAt(dir, "2027-03-12T12:00-08:00", ["Glue"]);
+    const clock = fakeClock("2027-03-13T07:00-08:00");
+    const { door } = await start(dir, clock);
+    const briefs = () => door.posts("brief").length;
+
+    // The clocks go from UTC-8 to UTC-7 in the night of 2027-03-14.
+    for (const [day, offset] of [
+      ["13", "-08:00"],
+      ["14", "-07:00"],
+      ["15", "-07:00"],
+    ]) {
+      const before = briefs();
+      await clock.advanceTo(`2027-03-${day}T07:59${offset}`);
+      expect(briefs()).toBe(before);
+      await clock.advanceTo(`2027-03-${day}T08:00${offset}`);
+      expect(briefs()).toBe(before + 1);
+    }
+
+    expect(firstLines(door.posts("brief"))).toEqual([
+      "**Sat 13 Mar** · America/Los_Angeles",
+      "**Sun 14 Mar** · America/Los_Angeles",
+      "**Mon 15 Mar** · America/Los_Angeles",
+    ]);
+    expect(dayFiles(dir)).toEqual([
+      "2027-03-12.md",
+      "2027-03-13.md",
+      "2027-03-14.md",
+      "2027-03-15.md",
+    ]);
+  });
+
   it("posts once however often it runs at 08:00", async () => {
     const home = homeWithItemsOn(17);
     const clock = fakeClock(at(18, "08:00"));

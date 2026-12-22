@@ -44,12 +44,12 @@ describe("reading a date", () => {
 });
 
 describe("the day in a zone", () => {
-  // Times that give the same day whether or not Vancouver moves its clocks on 2027-03-14.
+  // Los Angeles moves its clocks on 2027-03-14, so from then its day starts an hour sooner by UTC.
   it.each([
-    ["2027-03-14T06:00:00Z", "America/Vancouver", "2027-03-13"],
-    ["2027-03-14T09:00:00Z", "America/Vancouver", "2027-03-14"],
-    ["2027-03-15T06:00:00Z", "America/Vancouver", "2027-03-14"],
-    ["2027-03-15T09:00:00Z", "America/Vancouver", "2027-03-15"],
+    ["2027-03-14T07:59:00Z", "America/Los_Angeles", "2027-03-13"],
+    ["2027-03-14T08:00:00Z", "America/Los_Angeles", "2027-03-14"],
+    ["2027-03-15T06:59:00Z", "America/Los_Angeles", "2027-03-14"],
+    ["2027-03-15T07:00:00Z", "America/Los_Angeles", "2027-03-15"],
     ["2027-03-13T15:59:00Z", "Asia/Taipei", "2027-03-13"],
     ["2027-03-13T16:00:00Z", "Asia/Taipei", "2027-03-14"],
     ["2027-03-14T16:00:00Z", "Asia/Taipei", "2027-03-15"],
@@ -58,10 +58,10 @@ describe("the day in a zone", () => {
   });
 });
 
-// Noon on a day of March 2027 in each zone, an hour either way in Vancouver.
+// Noon on a day of March 2027 in each zone, an hour either way in Los Angeles.
 describe.each([
   ["Asia/Taipei", "04"],
-  ["America/Vancouver", "20"],
+  ["America/Los_Angeles", "20"],
 ])("dates in %s across 2027-03-14", (zone, hour) => {
   const today = (day: number) => dayIn(zone, new Date(`2027-03-${day}T${hour}:00:00Z`));
 

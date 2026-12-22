@@ -54,6 +54,31 @@ async function killedAfter(channel: Channel, dir: string): Promise<FakeDoor> {
   return door;
 }
 
+describe("a brief cut off between its thread and its row", () => {
+  it("is one brief with that one thread after the next sweep", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const door = fakeDoor();
+    const { startThread } = door;
+    door.startThread = async (ref, name) => {
+      door.startThread = startThread;
+      await startThread(ref, name);
+      throw new Error("Cut off after the thread");
+    };
+    const clock = fakeClock(at(18, "08:00"));
+    await start(home(), clock, { door });
+
+    await clock.advance(60_000);
+
+    expect(door.posts("brief")).toHaveLength(1);
+    expect(door.calls.filter(({ name }) => name === "startThread")).toHaveLength(1);
+    expect(await door.recentOwnPosts("brief", 2)).toEqual([
+      expect.objectContaining({ threadId: expect.any(String) }),
+    ]);
+    expect(texts(door.posts("activity"))).toContain("Posted the brief for Fri 2026-12-18.");
+    error.mockRestore();
+  });
+});
+
 describe("a start after a crash", () => {
   it("adopts the brief it had posted, and posts no second one", async () => {
     const dir = thirdDay();
