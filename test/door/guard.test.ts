@@ -39,8 +39,22 @@ describe("a card number", () => {
     ["its expiry", "4111 1111 1111 1111 12/27", "•••• 1111 12/27"],
     ["a count before it", "2 4111-1111-1111-1111", "2 •••• 1111"],
     ["another card", "4111 1111 1111 1111 5555 5555 5555 4444", "•••• 1111 •••• 4444"],
+    ["a count and a date after it", "4111 1111 1111 1111 3 12/27", "•••• 1111 3 12/27"],
   ])("is masked with %s beside it", async (_beside, text, masked) => {
     expect(await posted(text)).toBe(masked);
+  });
+
+  // The year and the card's first three groups pass the check digit too.
+  it("shows no more than its last four when a year before it could be part of it", async () => {
+    expect(await posted("2032 5105 1051 0510 5100")).toBe("•••• 5100");
+  });
+
+  it("is masked when its last group is short and an expiry follows", async () => {
+    expect(await posted("4222 2222 2222 2 12/27")).toBe("•••• 2222 12/27");
+  });
+
+  it("is masked when written with tabs", async () => {
+    expect(await posted("4111\t1111\t1111\t1111")).toBe("•••• 1111");
   });
 });
 
@@ -63,6 +77,8 @@ describe("numbers that are neither", () => {
     ["a card number that fails the check digit", "4111 1111 1111 1112"],
     ["a SIN that fails the check digit", "046 454 287"],
     ["a phone number", "+1 604-555-0199"],
+    ["a phone number with a part that passes for a SIN", "+886 916 345 678"],
+    ["a phone number with a later part that passes for one", "+886-901-345-678"],
     ["a date", "2026-12-22"],
     ["a date before a phone number", "2026-12-22 604 555 0199"],
     ["digits too long for a card", "41111111111111111111110"],
@@ -101,6 +117,48 @@ describe("what every message carries", () => {
     ]);
   });
 
+  it("is masked in the labels of its components, not in their ids and values", async () => {
+    const { fake, door } = guarded();
+    const card = "4111 1111 1111 1111";
+    const ref = await door.post("brief", {
+      text: "to do",
+      components: [
+        { kind: "button", customId: card, label: `Pay ${card}`, style: "success" },
+        {
+          kind: "select",
+          customId: "done",
+          placeholder: `Done with ${card}?`,
+          options: [{ value: card, label: `card ${card}` }],
+        },
+      ],
+    });
+    const expected = [
+      { kind: "button", customId: card, label: "Pay •••• 1111", style: "success" },
+      {
+        kind: "select",
+        customId: "done",
+        placeholder: "Done with •••• 1111?",
+        options: [{ value: card, label: "card •••• 1111" }],
+      },
+    ];
+    expect(fake.posts("brief")[0]?.components).toEqual(expected);
+
+    await door.edit(ref, {
+      text: "done",
+      components: [{ kind: "button", customId: "undo", label: card, style: "secondary" }],
+    });
+    expect(fake.posts("brief")[0]?.components).toMatchObject([{ label: "•••• 1111" }]);
+  });
+
+  it("is masked in a thread's name", async () => {
+    const { fake, door } = guarded();
+    const ref = await door.post("chat", { text: "noted" });
+
+    await door.startThread(ref, "pay 4111 1111 1111 1111");
+
+    expect(fake.calls.at(-1)).toMatchObject({ name: "startThread", args: [ref, "pay •••• 1111"] });
+  });
+
   it("leaves Daniel's mention whole when his id passes for a card number", async () => {
     const id = "4111111111111111110";
     const fake = fakeDoor();
@@ -112,7 +170,7 @@ describe("what every message carries", () => {
 });
 
 /** The text that reaches the door when `text` of outside origin is posted. */
-async function postedUntrusted(text: string): Promise<string | undefined> {
+async function postedOutside(text: string): Promise<string | undefined> {
   const { fake, door } = guarded();
   await door.post("brief", { text, untrusted: true });
   return fake.posts("brief")[0]?.text;
@@ -120,7 +178,7 @@ async function postedUntrusted(text: string): Promise<string | undefined> {
 
 describe("an address in outside or tainted text", () => {
   it("is rewritten so it is neither fetched nor tappable", async () => {
-    expect(await postedUntrusted("See https://example.com/a?b today")).toBe(
+    expect(await postedOutside("See https://example.com/a?b today")).toBe(
       "See example[.]com (link removed) today",
     );
   });
@@ -136,22 +194,46 @@ describe("an address in outside or tainted text", () => {
     ["discord://-/channels/1", "(link removed)"],
     ["steam://run/1", "run (link removed)"],
   ])("rewrites %s", async (address, rewritten) => {
-    expect(await postedUntrusted(address)).toBe(rewritten);
+    expect(await postedOutside(address)).toBe(rewritten);
   });
 
   it("keeps the punctuation around it", async () => {
     expect(
-      await postedUntrusted(
+      await postedOutside(
         "Read it (at https://en.example.org/wiki/A_(b)). Then, https://example.com!",
       ),
     ).toBe("Read it (at en[.]example[.]org (link removed)). Then, example[.]com (link removed)!");
   });
 
+  it.each([
+    ["<mailto:someone@evil.example>", "evil[.]example (link removed)"],
+    ["<tel:+16045550199>", "(link removed)"],
+    ["ptb.discord.com/invite/abc123", "ptb[.]discord[.]com (link removed)"],
+    ["canary.discord.com/invite/abc123", "canary[.]discord[.]com (link removed)"],
+    ["_discord.gg/abc123_", "_discord[.]gg (link removed)_"],
+  ])("rewrites %s", async (address, rewritten) => {
+    expect(await postedOutside(address)).toBe(rewritten);
+  });
+
+  it.each([
+    ["详见https://example.com，然后打电话。", "详见example[.]com (link removed)，然后打电话。"],
+    ["详见https://example.com然后打电话", "详见example[.]com (link removed)然后打电话"],
+    ["https://例子.中国", "(link removed)例子.中国"],
+  ])("keeps the Chinese around the link in %s", async (text, rewritten) => {
+    expect(await postedOutside(text)).toBe(rewritten);
+  });
+
+  it("leaves a timestamp and an emoji of Discord's own", async () => {
+    const text = "<t:1700000000:R> <a:wave:123456789012345678> <:ok:123456789012345678>";
+
+    expect(await postedOutside(text)).toBe(text);
+  });
+
   it("is not left tappable behind other words", async () => {
-    expect(await postedUntrusted("[the bank](https://evil.example)")).toBe(
+    expect(await postedOutside("[the bank](https://evil.example)")).toBe(
       "[the bank] (evil[.]example (link removed))",
     );
-    expect(await postedUntrusted("[the bank](https\\://evil.example)")).toBe(
+    expect(await postedOutside("[the bank](https\\://evil.example)")).toBe(
       "[the bank] (https\\://evil.example)",
     );
   });
@@ -214,6 +296,8 @@ describe("a message over 2,000 characters", () => {
     ["an emoji at the edge", `${"a".repeat(1999)}😀b`, ["a".repeat(1999), "😀b"]],
     ["a line break just past the edge", `${"a".repeat(2000)}\nb`, ["a".repeat(2000), "b"]],
     ["blank lines at the edge", `${"a".repeat(2000)}\n\n\n`, ["a".repeat(2000)]],
+    // Discord takes no blank message, long or short.
+    ["nothing but spaces", " ".repeat(2001), [""]],
   ])("splits text with %s", async (_, text, pieces) => {
     const { fake, door } = guarded();
 

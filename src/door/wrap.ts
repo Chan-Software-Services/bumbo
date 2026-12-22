@@ -1,4 +1,11 @@
-import { type GuardOptions, guardAnswer, guardEdit, guardMessage, splitMessage } from "./guard.ts";
+import {
+  type GuardOptions,
+  guardAnswer,
+  guardEdit,
+  guardMessage,
+  outboundScan,
+  splitMessage,
+} from "./guard.ts";
 import type { Door, DoorEvent, Message, MessageRef, ModalRespond, Respond } from "./port.ts";
 
 /** Puts the outbound guard in front of a door, whichever adapter it is. */
@@ -40,7 +47,7 @@ export function guardDoor(door: Door, options: GuardOptions): Door {
     close: () => door.close(),
     post: (channel, message) => send(message, (piece) => door.post(channel, piece)),
     edit: (ref, message) => door.edit(ref, guardEdit(message, options)),
-    startThread: (ref, name) => door.startThread(ref, name),
+    startThread: (ref, name) => door.startThread(ref, outboundScan(name, options)),
     reply: (threadId, message) => send(message, (piece) => door.reply(threadId, piece)),
     typing: (threadId) => door.typing(threadId),
     recentOwnPosts: (channel, limit) => door.recentOwnPosts(channel, limit),
