@@ -28,11 +28,11 @@ Next: 8
 ## Open
 
 - [ ] 1. Water the fern · since 2026-12-18
-- [ ] 2. Call the dentist · since 2026-12-14
+- [ ] 2. Email the choir · since 2026-12-14
 - [ ] 3. Renew the library card · since 2026-12-15 · kept 2026-12-18
 - [ ] 4. Sharpen the skates · since 2025-12-28
-- [ ] 5. buy: Conditioner · since 2026-12-18
-- [ ] 6. buy: Light bulbs - warm ones (E27) · since 2026-12-18
+- [ ] 5. order: Birdseed · since 2026-12-18
+- [ ] 6. order: Light bulbs - warm ones (E27) · since 2026-12-18
 - [ ] 7. errands: Return the parcel · since 2026-12-18
 
 ## Dated
@@ -50,17 +50,17 @@ Next: 8
     const { todo } = emptyTodo();
 
     const { items } = todo.import(
-      "## Open\n\n1. Rice (carried over since Mon 12-14, kept (again))\n",
+      "## Open\n\n1. Glue (carried over since Mon 12-14, kept (again))\n",
     );
 
     expect(items).toEqual([
-      { number: 1, text: "Rice", state: "open", since: "2026-12-14", kept: "2026-12-18" },
+      { number: 1, text: "Glue", state: "open", since: "2026-12-14", kept: "2026-12-18" },
     ]);
   });
 
   it("refuses a home that already has a day file", () => {
     const { home, todo } = emptyTodo();
-    todo.add(["Rice"]);
+    todo.add(["Glue"]);
     const before = read(home, "todo/2026-12-18.md");
 
     expect(() => todo.import(HAND_KEPT)).toThrow(
@@ -77,16 +77,16 @@ Next: 8
   });
 
   it.each([
-    ["no Open section", "## Done\n\n1. Vacuum\n", 'There is no "## Open" section to import.'],
+    ["no Open section", "## Done\n\n1. Oil the gate\n", 'There is no "## Open" section to import.'],
     ["nothing numbered", "## Open\n\nsoon\n", 'There is no numbered line under "## Open".'],
     [
       "a day that does not exist",
-      "## Open\n\n1. Vacuum (carried over since Mon 02-30)\n",
+      "## Open\n\n1. Oil the gate (carried over since Mon 02-30)\n",
       'Line 3: "02-30" is not a day.',
     ],
     [
       "a text over 200 characters",
-      `## Open\n\n1. Vacuum\n2. ${"x".repeat(201)}\n`,
+      `## Open\n\n1. Oil the gate\n2. ${"x".repeat(201)}\n`,
       "Line 4: An item is at most 200 characters.",
     ],
   ])("writes nothing for a file with %s", (_name, content, reason) => {

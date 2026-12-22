@@ -8,12 +8,12 @@ import { command, home, press, receipt, said, submit } from "../support/daniel.t
 // Every time is Taipei's, the home's zone.
 const at = (day: number, time: string) => `2026-12-${day}T${time}+08:00`;
 
-const QUESTION = "**1. Vacuum** has been open 3 days, since Wed 16 Dec.";
+const QUESTION = "**1. Oil the gate** has been open 3 days, since Wed 16 Dec.";
 
-/** A home whose "1. Vacuum" is on its third day on the 18th, and "2. Stamps" on its second. */
+/** A home whose "1. Oil the gate" is on its third day on the 18th, and "2. Stamps" on its second. */
 function thirdDay() {
   const dir = home();
-  addAt(dir, at(16, "12:00"), ["Vacuum"]);
+  addAt(dir, at(16, "12:00"), ["Oil the gate"]);
   addAt(dir, at(17, "12:00"), ["Stamps"]);
   return dir;
 }
@@ -50,7 +50,7 @@ describe("the three-day card", () => {
 
     const kept = await press(door, "card:keep:1:2026-12-18");
 
-    expect(said(kept)).toEqual(receipt("Kept: 1. Vacuum"));
+    expect(said(kept)).toEqual(receipt("Kept: 1. Oil the gate"));
     expect(door.posts("needsYou")).toMatchObject([{ text: "Kept on Fri 18 Dec.", components: [] }]);
     expect(texts(door.posts("brief"))[0]).not.toContain("Needs you");
   });
@@ -67,7 +67,7 @@ describe("the three-day card", () => {
     await clock.advanceTo(at(19, "08:00"));
     expect(texts(door.posts("needsYou"))).toEqual([
       "No answer; asked again tomorrow.",
-      "**1. Vacuum** has been open 4 days, since Wed 16 Dec.",
+      "**1. Oil the gate** has been open 4 days, since Wed 16 Dec.",
       "**2. Stamps** has been open 3 days, since Thu 17 Dec.",
     ]);
     expect(door.posts("brief").at(-1)?.text.split("\n").at(-1)).toBe(
@@ -80,7 +80,7 @@ describe("the three-day card", () => {
 
     const dropped = await press(door, "card:drop:1:2026-12-18");
 
-    expect(said(dropped)).toEqual(receipt("Dropped: 1. Vacuum"));
+    expect(said(dropped)).toEqual(receipt("Dropped: 1. Oil the gate"));
     expect(door.posts("needsYou")).toMatchObject([
       { text: "Dropped on Fri 18 Dec.", components: [] },
     ]);
@@ -95,7 +95,7 @@ describe("the three-day card", () => {
     ]);
     const dated = await submit(door, "card-date:1:2026-12-18", { day: "2026-12-21" });
 
-    expect(said(dated)).toEqual(receipt("Dated: 1. Vacuum → Mon 21 Dec"));
+    expect(said(dated)).toEqual(receipt("Dated: 1. Oil the gate → Mon 21 Dec"));
     expect(door.posts("needsYou")).toMatchObject([
       { text: "Dated to Mon 21 Dec.", components: [] },
     ]);
@@ -118,10 +118,10 @@ describe("the three-day card", () => {
       press(door, "card:drop:1:2026-12-18"),
     ]);
 
-    expect(said(kept)).toEqual(receipt("Kept: 1. Vacuum"));
+    expect(said(kept)).toEqual(receipt("Kept: 1. Oil the gate"));
     expect(said(dropped)).toEqual(receipt("This card is out of date."));
     expect(door.posts("needsYou")).toMatchObject([{ text: "Kept on Fri 18 Dec.", components: [] }]);
-    expect(texts(door.posts("brief"))[0]).toContain("1. Vacuum · since Wed 16 Dec");
+    expect(texts(door.posts("brief"))[0]).toContain("1. Oil the gate · since Wed 16 Dec");
   });
 
   it("is out of date once its day is over, before a sweep has voided it", async () => {
@@ -134,7 +134,7 @@ describe("the three-day card", () => {
 
     expect(said(dropped)).toEqual([["ack", "This card is out of date."]]);
     expect(said(dated)).toEqual([["ack", "This card is out of date."]]);
-    expect(said(await command(door, "todo", "list"))[0]?.[1]).toContain("1. Vacuum");
+    expect(said(await command(door, "todo", "list"))[0]?.[1]).toContain("1. Oil the gate");
   });
 
   it("answers a press with why the to-do cannot be read", async () => {
@@ -178,6 +178,6 @@ describe("the three-day card", () => {
     const again = await press(door, "card:drop:1:2026-12-18");
 
     expect(said(again)).toEqual([["ack", "This card is out of date."]]);
-    expect(texts(door.posts("brief"))[0]).toContain("1. Vacuum · since Wed 16 Dec");
+    expect(texts(door.posts("brief"))[0]).toContain("1. Oil the gate · since Wed 16 Dec");
   });
 });

@@ -9,23 +9,23 @@ const at = (day: number, time: string) => `2026-12-${day}T${time}+08:00`;
 describe("the brief", () => {
   it("is posted at 08:00 with its thread, its selects and its buttons", async () => {
     const dir = home();
-    addAt(dir, at(17, "12:00"), ["Vacuum", "Pack for the trip"]);
+    addAt(dir, at(17, "12:00"), ["Oil the gate", "Press the leaves"]);
     const clock = fakeClock(at(18, "07:59"));
     const { door } = await start(dir, clock);
 
     await clock.advanceTo(at(18, "08:00"));
 
     const options = [
-      { value: "1", label: "1. Vacuum" },
-      { value: "2", label: "2. Pack for the trip" },
+      { value: "1", label: "1. Oil the gate" },
+      { value: "2", label: "2. Press the leaves" },
     ];
     expect(door.posts("brief")).toMatchObject([
       {
         text: [
           "**Fri 18 Dec** · Asia/Taipei",
           "**To-do** (2 open)",
-          "1. Vacuum · since Thu 17 Dec",
-          "2. Pack for the trip · since Thu 17 Dec",
+          "1. Oil the gate · since Thu 17 Dec",
+          "2. Press the leaves · since Thu 17 Dec",
         ].join("\n"),
         components: [
           { kind: "select", placeholder: "Mark done…", multiple: true, options },
@@ -60,7 +60,7 @@ describe("the brief", () => {
 describe("the brief's controls", () => {
   it("add, mark done, drop and date, each with its receipt and the brief edited", async () => {
     const dir = home();
-    addAt(dir, at(17, "12:00"), ["Vacuum"]);
+    addAt(dir, at(17, "12:00"), ["Oil the gate"]);
     const clock = fakeClock(at(18, "08:00"));
     const { door } = await start(dir, clock);
     const brief = () => texts(door.posts("brief"));
@@ -71,27 +71,25 @@ describe("the brief's controls", () => {
         args: [{ customId: "brief:add", fields: [{ id: "items", style: "paragraph" }] }],
       },
     ]);
-    const added = await submit(door, "brief:add", { items: "Conditioner\n\n Stamps \nSoap\n" });
-    expect(said(added)).toEqual(
-      receipt("Added 2. Conditioner", "Added 3. Stamps", "Added 4. Soap"),
-    );
+    const added = await submit(door, "brief:add", { items: "Birdseed\n\n Stamps \nSoap\n" });
+    expect(said(added)).toEqual(receipt("Added 2. Birdseed", "Added 3. Stamps", "Added 4. Soap"));
     expect(brief()).toEqual([
       [
         "**Fri 18 Dec** · Asia/Taipei",
         "**To-do** (4 open)",
-        "1. Vacuum · since Thu 17 Dec",
-        "2. Conditioner · since Fri 18 Dec",
+        "1. Oil the gate · since Thu 17 Dec",
+        "2. Birdseed · since Fri 18 Dec",
         "3. Stamps · since Fri 18 Dec",
         "4. Soap · since Fri 18 Dec",
       ].join("\n"),
     ]);
 
     expect(said(await pick(door, "brief:done", "2", "3"))).toEqual(
-      receipt("Done: 2. Conditioner", "Done: 3. Stamps"),
+      receipt("Done: 2. Birdseed", "Done: 3. Stamps"),
     );
     expect(said(await pick(door, "brief:drop", "4"))).toEqual(receipt("Dropped: 4. Soap"));
     expect(brief()).toEqual([
-      "**Fri 18 Dec** · Asia/Taipei\n**To-do** (1 open)\n1. Vacuum · since Thu 17 Dec",
+      "**Fri 18 Dec** · Asia/Taipei\n**To-do** (1 open)\n1. Oil the gate · since Thu 17 Dec",
     ]);
 
     expect((await press(door, "brief:date")).uses).toMatchObject([
@@ -101,8 +99,10 @@ describe("the brief's controls", () => {
       },
     ]);
     const dated = await submit(door, "brief:date", { number: "1", day: "tomorrow" });
-    expect(said(dated)).toEqual(receipt("Dated: 1. Vacuum → Sat 19 Dec"));
-    expect(brief()).toEqual(["**Fri 18 Dec** · Asia/Taipei\n**Dated**: 1. Vacuum → Sat 19 Dec"]);
+    expect(said(dated)).toEqual(receipt("Dated: 1. Oil the gate → Sat 19 Dec"));
+    expect(brief()).toEqual([
+      "**Fri 18 Dec** · Asia/Taipei\n**Dated**: 1. Oil the gate → Sat 19 Dec",
+    ]);
     expect(door.posts("brief")[0]?.components).toMatchObject([
       { label: "Add" },
       { label: "Date…" },
@@ -110,7 +110,7 @@ describe("the brief's controls", () => {
 
     await clock.advanceTo(at(19, "08:00"));
     expect(brief().at(-1)).toBe(
-      "**Sat 19 Dec** · Asia/Taipei\n**To-do** (1 open)\n1. Vacuum · since Thu 17 Dec",
+      "**Sat 19 Dec** · Asia/Taipei\n**To-do** (1 open)\n1. Oil the gate · since Thu 17 Dec",
     );
   });
 });

@@ -17,7 +17,7 @@ function homeWithVacuum() {
   const home = freshHome();
   const clock = fakeClock(NOON);
   const todo = openTodo(openHome(home), clock.now);
-  todo.add(["Vacuum"]);
+  todo.add(["Oil the gate"]);
   return { home, clock, todo };
 }
 
@@ -29,7 +29,7 @@ describe("a write that is killed before its rename", () => {
 
     const child = spawnSync(
       process.execPath,
-      ["--import", support("kill-at-rename.ts"), support("add-item.ts"), home, NOON, "Rice"],
+      ["--import", support("kill-at-rename.ts"), support("add-item.ts"), home, NOON, "Glue"],
       { encoding: "utf8" },
     );
 
@@ -37,7 +37,7 @@ describe("a write that is killed before its rename", () => {
     expect(child.signal).toBe("SIGKILL");
     expect(read(home, FILE)).toBe(before);
     expect(readdirSync(join(home, "todo")).sort()).toEqual([`.2026-12-18.md.tmp`, "2026-12-18.md"]);
-    expect(read(home, "todo/.2026-12-18.md.tmp")).toContain("- [ ] 2. Rice");
+    expect(read(home, "todo/.2026-12-18.md.tmp")).toContain("- [ ] 2. Glue");
 
     const todo = openTodo(openHome(home), fakeClock(NOON).now);
     expect(commits(home)).toEqual(history);
@@ -50,22 +50,22 @@ describe("a write that is killed before its rename", () => {
 describe("a hand edit of the day file", () => {
   it("is honoured when it parses", () => {
     const { home, todo } = homeWithVacuum();
-    write(home, FILE, read(home, FILE).replace("Vacuum", "Vacuum the stairs"));
+    write(home, FILE, read(home, FILE).replace("Oil the gate", "Oil the gate hinge"));
 
-    todo.add(["Rice"]);
+    todo.add(["Glue"]);
 
-    expect(read(home, FILE)).toContain("- [ ] 1. Vacuum the stairs · since 2026-12-18\n");
+    expect(read(home, FILE)).toContain("- [ ] 1. Oil the gate hinge · since 2026-12-18\n");
   });
 
   it("to yesterday's file is committed with the day end", () => {
     const { home, clock, todo } = homeWithVacuum();
-    write(home, FILE, read(home, FILE).replace("Vacuum", "Vacuum the stairs"));
+    write(home, FILE, read(home, FILE).replace("Oil the gate", "Oil the gate hinge"));
     clock.set("2026-12-19T04:00:00Z");
 
     todo.endDay();
 
     expect(git(home, "status", "--porcelain")).toBe("");
-    expect(git(home, "show", `HEAD:${FILE}`)).toContain("Vacuum the stairs");
+    expect(git(home, "show", `HEAD:${FILE}`)).toContain("Oil the gate hinge");
   });
 
   const refusal =
@@ -74,7 +74,7 @@ describe("a hand edit of the day file", () => {
     "Fix it or revert it with git in the home.";
 
   it.each([
-    ["add", (todo: ReturnType<typeof openTodo>) => todo.add(["Rice"])],
+    ["add", (todo: ReturnType<typeof openTodo>) => todo.add(["Glue"])],
     ["an add of nothing", (todo: ReturnType<typeof openTodo>) => todo.add([" "])],
     ["done", (todo: ReturnType<typeof openTodo>) => todo.done([1])],
     ["drop", (todo: ReturnType<typeof openTodo>) => todo.drop([1])],
@@ -84,7 +84,7 @@ describe("a hand edit of the day file", () => {
     ["reading", (todo: ReturnType<typeof openTodo>) => todo.read()],
   ])("that breaks a line refuses %s, naming the file and the line", (_, attempt) => {
     const { home, clock, todo } = homeWithVacuum();
-    write(home, FILE, read(home, FILE).replace("- [ ] 1. Vacuum", "- [ ] Vacuum"));
+    write(home, FILE, read(home, FILE).replace("- [ ] 1. Oil the gate", "- [ ] Oil the gate"));
     const broken = read(home, FILE);
     clock.set("2026-12-19T04:00:00Z");
 
@@ -95,30 +95,30 @@ describe("a hand edit of the day file", () => {
 
   it("is committed at the next start, and still refuses", () => {
     const { home } = homeWithVacuum();
-    write(home, FILE, read(home, FILE).replace("- [ ] 1. Vacuum", "- [ ] Vacuum"));
+    write(home, FILE, read(home, FILE).replace("- [ ] 1. Oil the gate", "- [ ] Oil the gate"));
 
     const todo = openTodo(openHome(home), fakeClock(NOON).now);
 
     expect(commits(home)[0]).toBe(`${BUMBO}: recover: uncommitted change found at start`);
-    expect(() => todo.add(["Rice"])).toThrow(refusal);
+    expect(() => todo.add(["Glue"])).toThrow(refusal);
   });
 
   it("works again once it is reverted", () => {
     const { home, todo } = homeWithVacuum();
     write(home, FILE, "not a day file\n");
-    expect(() => todo.add(["Rice"])).toThrow("I can't read todo/2026-12-18.md line 1: ");
+    expect(() => todo.add(["Glue"])).toThrow("I can't read todo/2026-12-18.md line 1: ");
 
     git(home, "checkout", "-q", "--", FILE);
-    todo.add(["Rice"]);
+    todo.add(["Glue"]);
 
-    expect(read(home, FILE)).toContain("- [ ] 2. Rice");
+    expect(read(home, FILE)).toContain("- [ ] 2. Glue");
   });
 
   it("refuses a file whose day is not its name's", () => {
     const { home, todo } = homeWithVacuum();
     write(home, "todo/2026-12-19.md", read(home, FILE));
 
-    expect(() => todo.add(["Rice"])).toThrow(
+    expect(() => todo.add(["Glue"])).toThrow(
       "I can't read todo/2026-12-19.md line 3: the day is not the file's name.",
     );
   });
@@ -135,8 +135,8 @@ describe("a commit that fails", () => {
       const before = read(home, FILE);
       write(home, lock, "");
 
-      expect(() => todo.add(["Rice"])).toThrow(failed);
-      expect(() => todo.add(["Rice"])).toThrow(failed);
+      expect(() => todo.add(["Glue"])).toThrow(failed);
+      expect(() => todo.add(["Glue"])).toThrow(failed);
       expect(read(home, FILE)).toBe(before);
 
       rmSync(join(home, lock));
@@ -165,7 +165,7 @@ describe("a commit that fails", () => {
       write(home, "SOUL.md", "Edited while Bumbo was down.\n");
 
       const todo = openTodo(openHome(home), fakeClock(NOON).now);
-      todo.add(["Rice"]);
+      todo.add(["Glue"]);
 
       expect(commits(home).slice(0, 2)).toEqual([
         `${BUMBO}: todo: add 2`,

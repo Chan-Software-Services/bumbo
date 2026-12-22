@@ -17,7 +17,7 @@ const firstLines = (messages: { text: string }[]) => texts(messages).map((t) => 
 /** A home whose latest day file is the given day's. */
 function homeWithItemsOn(day: number): string {
   const home = freshHome();
-  addAt(home, at(day, "12:00"), ["Rice"]);
+  addAt(home, at(day, "12:00"), ["Glue"]);
   return home;
 }
 
@@ -73,7 +73,7 @@ describe("the sweep", () => {
         "**Fri 18 Dec** · Asia/Taipei",
         "(late: Bumbo was down at 08:00)",
         "**To-do** (1 open)",
-        "1. Rice · since Wed 16 Dec",
+        "1. Glue · since Wed 16 Dec",
         "**Needs you**: 1 card in #needs-you",
       ].join("\n"),
     ]);

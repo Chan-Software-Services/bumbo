@@ -17,7 +17,7 @@ const events: FakeEvent[] = [
 describe("someone who is not Daniel", () => {
   it("is told so, is logged, and changes nothing", async () => {
     const dir = home();
-    addAt(dir, "2026-12-17T12:00+08:00", ["Vacuum"]);
+    addAt(dir, "2026-12-17T12:00+08:00", ["Oil the gate"]);
     const { bumbo, door } = await start(dir, fakeClock("2026-12-18T08:00+08:00"));
     const before = { commits: commits(dir), brief: door.posts("brief") };
 

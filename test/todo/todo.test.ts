@@ -22,11 +22,11 @@ describe("adding", () => {
   it("writes today's file and commits it", () => {
     const { home, todo } = todoAt();
 
-    const added = todo.add(["Vacuum", "buy: Conditioner"]);
+    const added = todo.add(["Oil the gate", "order: Birdseed"]);
 
     expect(added.map((item) => [item.number, item.text])).toEqual([
-      [1, "Vacuum"],
-      [2, "buy: Conditioner"],
+      [1, "Oil the gate"],
+      [2, "order: Birdseed"],
     ]);
     expect(read(home, "todo/2026-12-18.md")).toBe(`# To-do: Fri 2026-12-18
 
@@ -36,8 +36,8 @@ Next: 3
 
 ## Open
 
-- [ ] 1. Vacuum · since 2026-12-18
-- [ ] 2. buy: Conditioner · since 2026-12-18
+- [ ] 1. Oil the gate · since 2026-12-18
+- [ ] 2. order: Birdseed · since 2026-12-18
 
 ## Dated
 
@@ -75,7 +75,7 @@ Next: 3
   ])("refuses the whole list when one text will not do", (text, reason) => {
     const { home, todo } = todoAt();
 
-    expect(() => todo.add(["Vacuum", text])).toThrow(reason);
+    expect(() => todo.add(["Oil the gate", text])).toThrow(reason);
     expect(todo.read().items).toEqual([]);
     expect(commits(home)).toEqual([`${BUMBO}: home: create`]);
   });
@@ -84,7 +84,7 @@ Next: 3
 describe("changing items", () => {
   it("ticks open and dated items, and says which numbers it left", () => {
     const { home, todo } = todoAt();
-    todo.add(["Vacuum", "Call the dentist", "Rice"]);
+    todo.add(["Oil the gate", "Email the choir", "Glue"]);
     todo.date(2, "2026-12-27");
 
     const change = todo.done([2, 1, 9, 1]);
@@ -95,8 +95,8 @@ describe("changing items", () => {
 
 ## Done
 
-- [x] 2. Call the dentist · since 2026-12-18 · done 2026-12-18
-- [x] 1. Vacuum · since 2026-12-18 · done 2026-12-18
+- [x] 2. Email the choir · since 2026-12-18 · done 2026-12-18
+- [x] 1. Oil the gate · since 2026-12-18 · done 2026-12-18
 
 ## Dropped
 `);
@@ -105,31 +105,31 @@ describe("changing items", () => {
 
   it("drops an item", () => {
     const { home, todo } = todoAt();
-    todo.add(["Vacuum", "Rice"]);
+    todo.add(["Oil the gate", "Glue"]);
 
     todo.drop([2]);
 
     expect(read(home, "todo/2026-12-18.md")).toContain(
-      "## Dropped\n\n- [-] 2. Rice · since 2026-12-18 · dropped 2026-12-18\n",
+      "## Dropped\n\n- [-] 2. Glue · since 2026-12-18 · dropped 2026-12-18\n",
     );
     expect(commits(home)[0]).toBe(`${BUMBO}: todo: drop 2`);
   });
 
   it("keeps an open item where it is in the list", () => {
     const { home, todo } = todoAt();
-    todo.add(["Vacuum", "Rice"]);
+    todo.add(["Oil the gate", "Glue"]);
 
     todo.keep([1]);
 
     expect(read(home, "todo/2026-12-18.md")).toContain(
-      "## Open\n\n- [ ] 1. Vacuum · since 2026-12-18 · kept 2026-12-18\n- [ ] 2. Rice",
+      "## Open\n\n- [ ] 1. Oil the gate · since 2026-12-18 · kept 2026-12-18\n- [ ] 2. Glue",
     );
     expect(commits(home)[0]).toBe(`${BUMBO}: todo: keep 1`);
   });
 
   it("changes nothing for a closed item, and keeps only an open one", () => {
     const { home, todo } = todoAt();
-    todo.add(["Vacuum", "Call the dentist"]);
+    todo.add(["Oil the gate", "Email the choir"]);
     todo.done([1]);
     todo.date(2, "tomorrow");
     const before = commits(home);

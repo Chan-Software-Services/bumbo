@@ -5,24 +5,24 @@ const FULL = `# To-do: Fri 2026-12-18
 
 Day: 2026-12-18
 Zone: Asia/Taipei
-Next: 19
+Next: 34
 
 ## Open
 
-- [ ] 1. Vacuum · since 2026-12-13 · kept 2026-12-16
-- [ ] 18. buy: Conditioner · since 2026-12-18
+- [ ] 4. Oil the gate · since 2026-12-12 · kept 2026-12-15
+- [ ] 33. order: Birdseed · since 2026-12-18
 
 ## Dated
 
-- [>] 9. Call the dentist · since 2026-12-14 · until 2026-12-27
+- [>] 31. Email the choir · since 2026-12-11 · until 2026-12-29
 
 ## Done
 
-- [x] 3. Pack for the trip · since 2026-12-17 · done 2026-12-18
+- [x] 22. Press the leaves · since 2026-12-15 · done 2026-12-18
 
 ## Dropped
 
-- [-] 15. Rice · since 2026-12-17 · kept 2026-12-17 · dropped 2026-12-18
+- [-] 27. Glue · since 2026-12-16 · kept 2026-12-17 · dropped 2026-12-18
 `;
 
 const EMPTY = `# To-do: Fri 2026-12-18
@@ -53,35 +53,35 @@ describe("the day file grammar", () => {
     expect(parseDayFile(FULL)).toEqual({
       day: "2026-12-18",
       zone: "Asia/Taipei",
-      next: 19,
+      next: 34,
       items: [
         {
-          number: 1,
-          text: "Vacuum",
+          number: 4,
+          text: "Oil the gate",
           state: "open",
-          since: "2026-12-13",
-          kept: "2026-12-16",
+          since: "2026-12-12",
+          kept: "2026-12-15",
         },
-        { number: 18, text: "buy: Conditioner", state: "open", since: "2026-12-18" },
+        { number: 33, text: "order: Birdseed", state: "open", since: "2026-12-18" },
         {
-          number: 9,
-          text: "Call the dentist",
+          number: 31,
+          text: "Email the choir",
           state: "dated",
-          since: "2026-12-14",
-          until: "2026-12-27",
+          since: "2026-12-11",
+          until: "2026-12-29",
         },
         {
-          number: 3,
-          text: "Pack for the trip",
+          number: 22,
+          text: "Press the leaves",
           state: "done",
-          since: "2026-12-17",
+          since: "2026-12-15",
           done: "2026-12-18",
         },
         {
-          number: 15,
-          text: "Rice",
+          number: 27,
+          text: "Glue",
           state: "dropped",
-          since: "2026-12-17",
+          since: "2026-12-16",
           kept: "2026-12-17",
           dropped: "2026-12-18",
         },
@@ -96,15 +96,20 @@ describe("the day file grammar", () => {
     ["a file that is something else", FULL, "not a day file\n", 1],
     ["a day that does not exist", "Day: 2026-12-18", "Day: 2026-02-30", 3],
     ["an unknown zone", "Asia/Taipei", "Asia/Nowhere", 4],
-    ["a missing next number", "Next: 19", "Next: many", 5],
+    ["a missing next number", "Next: 34", "Next: many", 5],
     ["a missing section", "## Dated\n\n", "", 12],
-    ["an item with no since", "Vacuum · since 2026-12-13 · kept 2026-12-16", "Vacuum", 9],
-    ["a ticked box left under Open", "- [ ] 18.", "- [x] 18.", 10],
-    ["a day that does not exist on an item", "until 2026-12-27", "until 2026-13-27", 14],
-    ["a number used twice", "- [x] 3.", "- [x] 1.", 18],
-    ["a number not below Next", "- [ ] 18.", "- [ ] 19.", 10],
-    ["a separator inside a text", "Vacuum", "Vacuum · hall", 9],
-    ["a text over 200 characters", "Vacuum", "x".repeat(201), 9],
+    [
+      "an item with no since",
+      "Oil the gate · since 2026-12-12 · kept 2026-12-15",
+      "Oil the gate",
+      9,
+    ],
+    ["a ticked box left under Open", "- [ ] 33.", "- [x] 33.", 10],
+    ["a day that does not exist on an item", "until 2026-12-29", "until 2026-13-29", 14],
+    ["a number used twice", "- [x] 22.", "- [x] 4.", 18],
+    ["a number not below Next", "- [ ] 33.", "- [ ] 34.", 10],
+    ["a separator inside a text", "Oil the gate", "Oil the gate · hall", 9],
+    ["a text over 200 characters", "Oil the gate", "x".repeat(201), 9],
     ["a blank line too many", "\n## Done", "\n\n## Done", 16],
     ["Windows line endings", "Zone: Asia/Taipei\n", "Zone: Asia/Taipei\r\n", 4],
     ["no newline at the end", "dropped 2026-12-18\n", "dropped 2026-12-18", 22],

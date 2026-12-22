@@ -9,7 +9,7 @@ import { home, press, receipt, said } from "../support/daniel.ts";
 // Every time is Taipei's, the home's zone.
 const at = (day: number, time: string) => `2026-12-${day}T${time}+08:00`;
 
-const QUESTION = "**1. Vacuum** has been open 3 days, since Wed 16 Dec.";
+const QUESTION = "**1. Oil the gate** has been open 3 days, since Wed 16 Dec.";
 
 type Channel = Parameters<FakeDoor["post"]>[0];
 
@@ -28,10 +28,10 @@ function crashingOn(channel: Channel) {
   return { door, mend };
 }
 
-/** A home whose "1. Vacuum" is on its third day on the 18th. */
+/** A home whose "1. Oil the gate" is on its third day on the 18th. */
 function thirdDay() {
   const dir = home();
-  addAt(dir, at(16, "12:00"), ["Vacuum"]);
+  addAt(dir, at(16, "12:00"), ["Oil the gate"]);
   return dir;
 }
 
@@ -73,7 +73,9 @@ describe("a start after a crash", () => {
     await start(dir, fakeClock(at(18, "08:10")), { door });
 
     expect(texts(door.posts("needsYou"))).toEqual([QUESTION]);
-    expect(said(await press(door, "card:keep:1:2026-12-18"))).toEqual(receipt("Kept: 1. Vacuum"));
+    expect(said(await press(door, "card:keep:1:2026-12-18"))).toEqual(
+      receipt("Kept: 1. Oil the gate"),
+    );
   });
 
   it("rewrites a card it had posted whose item was closed meanwhile", async () => {

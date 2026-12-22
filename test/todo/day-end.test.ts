@@ -18,7 +18,7 @@ function todoOn(day: number) {
 describe("the day end", () => {
   it("carries open items into the new day's file and leaves closed ones behind", () => {
     const { home, clock, todo } = todoOn(18);
-    todo.add(["Vacuum", "Call the dentist", "Rice"]);
+    todo.add(["Oil the gate", "Email the choir", "Glue"]);
     todo.done([2]);
     todo.drop([3]);
     const yesterday = read(home, "todo/2026-12-18.md");
@@ -34,7 +34,7 @@ Next: 4
 
 ## Open
 
-- [ ] 1. Vacuum · since 2026-12-18
+- [ ] 1. Oil the gate · since 2026-12-18
 
 ## Dated
 
@@ -48,26 +48,26 @@ Next: 4
 
   it("brings a dated item back on its day, kept that day", () => {
     const { home, clock, todo } = todoOn(18);
-    todo.add(["Call the dentist"]);
+    todo.add(["Email the choir"]);
     todo.date(1, "2026-12-20");
 
     clock.set(noon(19));
     todo.endDay();
     expect(read(home, "todo/2026-12-19.md")).toContain(
-      "## Dated\n\n- [>] 1. Call the dentist · since 2026-12-18 · until 2026-12-20\n",
+      "## Dated\n\n- [>] 1. Email the choir · since 2026-12-18 · until 2026-12-20\n",
     );
 
     clock.set(noon(20));
     todo.endDay();
     expect(read(home, "todo/2026-12-20.md")).toContain(
-      "## Open\n\n- [ ] 1. Call the dentist · since 2026-12-18 · kept 2026-12-20\n\n## Dated\n\n",
+      "## Open\n\n- [ ] 1. Email the choir · since 2026-12-18 · kept 2026-12-20\n\n## Dated\n\n",
     );
     expect(commits(home)[0]).toBe(`${BUMBO}: todo: carry 1`);
   });
 
   it("writes one new file however many days were missed", () => {
     const { home, clock, todo, list } = todoOn(18);
-    todo.add(["Vacuum", "Call the dentist"]);
+    todo.add(["Oil the gate", "Email the choir"]);
     todo.date(2, "2026-12-19");
 
     clock.set(noon(22));
@@ -76,13 +76,13 @@ Next: 4
     expect(todo.endDay()).toBe(false);
     expect(list()).toEqual(["2026-12-18.md", "2026-12-22.md"]);
     expect(read(home, "todo/2026-12-22.md")).toContain(
-      "- [ ] 1. Vacuum · since 2026-12-18\n- [ ] 2. Call the dentist · since 2026-12-18 · kept 2026-12-22\n",
+      "- [ ] 1. Oil the gate · since 2026-12-18\n- [ ] 2. Email the choir · since 2026-12-18 · kept 2026-12-22\n",
     );
   });
 
   it("writes the new day's file even when nothing is carried", () => {
     const { home, clock, todo, list } = todoOn(18);
-    todo.add(["Vacuum"]);
+    todo.add(["Oil the gate"]);
     todo.done([1]);
 
     clock.set(noon(19));
@@ -90,7 +90,7 @@ Next: 4
 
     expect(list()).toEqual(["2026-12-18.md", "2026-12-19.md"]);
     expect(commits(home)[0]).toBe(`${BUMBO}: todo: carry`);
-    expect(todo.add(["Rice"])[0]?.number).toBe(2);
+    expect(todo.add(["Glue"])[0]?.number).toBe(2);
   });
 
   it("does nothing in a home with no day file", () => {
@@ -102,7 +102,7 @@ Next: 4
 
   it("shows today without writing it", () => {
     const { clock, todo, list } = todoOn(18);
-    todo.add(["Vacuum"]);
+    todo.add(["Oil the gate"]);
 
     clock.set(noon(19));
 
@@ -112,7 +112,7 @@ Next: 4
 
   it("ends the day before a change that comes after it", () => {
     const { home, clock, todo } = todoOn(18);
-    todo.add(["Vacuum"]);
+    todo.add(["Oil the gate"]);
     const yesterday = read(home, "todo/2026-12-18.md");
 
     clock.set(noon(19));
@@ -130,14 +130,14 @@ Next: 4
     const home = freshHome();
     // 02:00 on the 19th in Taipei, which is still the 18th in Vancouver.
     const clock = fakeClock("2026-12-18T18:00:00Z");
-    openTodo(openHome(home), clock.now).add(["Vacuum"]);
+    openTodo(openHome(home), clock.now).add(["Oil the gate"]);
     write(home, "settings/bumbo.json", '{ "zone": "America/Vancouver" }\n');
     const handle = openHome(home);
     const todo = openTodo(handle, clock.now);
 
     expect(todo.endDay()).toBe(false);
     expect(todo.read().day).toBe("2026-12-19");
-    todo.add(["Rice"]);
+    todo.add(["Glue"]);
 
     expect(handle.list("todo")).toEqual(["2026-12-19.md"]);
     expect(read(home, "todo/2026-12-19.md")).toContain("Zone: America/Vancouver\n");
@@ -151,7 +151,7 @@ describe("the three-day rule", () => {
 
   it("asks about an item two days after it was added, and two days after it was kept", () => {
     const { clock, todo } = todoOn(13);
-    todo.add(["Vacuum"]);
+    todo.add(["Oil the gate"]);
 
     clock.set(noon(14));
     expect(due(todo)).toEqual([]);
@@ -168,7 +168,7 @@ describe("the three-day rule", () => {
 
   it("counts from the later of since and kept, as a hand edit may leave them", () => {
     const { home, todo } = todoOn(18);
-    todo.add(["Vacuum"]);
+    todo.add(["Oil the gate"]);
     const file = "todo/2026-12-18.md";
     write(
       home,
@@ -181,7 +181,7 @@ describe("the three-day rule", () => {
 
   it("asks about open items only", () => {
     const { clock, todo } = todoOn(13);
-    todo.add(["Vacuum", "Call the dentist", "Rice", "Tea"]);
+    todo.add(["Oil the gate", "Email the choir", "Glue", "Tea"]);
     todo.done([1]);
     todo.drop([2]);
     todo.date(3, "2026-12-30");

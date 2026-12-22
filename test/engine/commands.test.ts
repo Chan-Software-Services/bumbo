@@ -40,11 +40,11 @@ describe("the slash commands", () => {
     const todo = (subcommand: string, options?: Record<string, string | number>) =>
       command(door, "todo", subcommand, options);
 
-    for (const [number, text] of ["Conditioner", "Stamps", "Soap", "Vacuum"].entries()) {
+    for (const [number, text] of ["Birdseed", "Stamps", "Soap", "Oil the gate"].entries()) {
       expect(said(await todo("add", { text }))).toEqual(receipt(`Added ${number + 1}. ${text}`));
     }
     expect(said(await todo("done", { numbers: "1, 9" }))).toEqual(
-      receipt("Done: 1. Conditioner", "Nothing open under 9."),
+      receipt("Done: 1. Birdseed", "Nothing open under 9."),
     );
     expect(said(await todo("keep", { numbers: "2" }))).toEqual(receipt("Kept: 2. Stamps"));
     expect(said(await todo("date", { number: 3, day: "2026-12-27" }))).toEqual(
@@ -60,7 +60,7 @@ describe("the slash commands", () => {
 
     const list = [
       "**To-do** (1 open)",
-      "4. Vacuum · since Fri 18 Dec",
+      "4. Oil the gate · since Fri 18 Dec",
       "**Dated**: 3. Soap → Sun 27 Dec",
     ].join("\n");
     expect((await todo("list")).uses).toMatchObject([
@@ -94,7 +94,7 @@ describe("the slash commands", () => {
 
   it("set the zone, and an earlier date there keeps the day", async () => {
     const dir = home();
-    addAt(dir, at(17, "12:00"), ["Vacuum"]);
+    addAt(dir, at(17, "12:00"), ["Oil the gate"]);
     const clock = fakeClock(at(18, "08:00"));
     const { door } = await start(dir, clock);
     const zone = (name: string) => command(door, "zone", "set", { zone: name });
@@ -120,7 +120,7 @@ describe("the slash commands", () => {
 
     await command(door, "todo", "add", { text: "Soap" });
     expect((await command(door, "todo", "list")).uses[0]?.args[0]).toBe(
-      "**To-do** (2 open)\n1. Vacuum · since Thu 17 Dec\n2. Soap · since Sat 19 Dec",
+      "**To-do** (2 open)\n1. Oil the gate · since Thu 17 Dec\n2. Soap · since Sat 19 Dec",
     );
     expect(firstLines()).toEqual(["**Fri 18 Dec** · Asia/Taipei"]);
 
