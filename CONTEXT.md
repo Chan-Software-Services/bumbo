@@ -39,6 +39,7 @@ Code, tests, documents and messages use these words, and a new concept is added 
 - **Event**: a source's notice that something changed, which makes the triggers that read it get checked at once; it carries no work.
 - **Sweep**: the regular check of every trigger, the safety net under events.
 - **Firing**: one time a trigger's condition was found true for something it had not yet handled.
+- **Period**: what a time trigger fires once for, such as one day.
 - **Activity log**: the record of every event and every firing; it drives nothing and is never replayed.
 - **Job**: what waits in the engine's queue for a model session.
 - **Playbook**: recurring work written once, in prose and as steps, each step gated auto, propose or Daniel's.

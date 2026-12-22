@@ -66,7 +66,12 @@ async function run(store: Store, { homeDir, door, clock, settings }: BumboOption
   }
 
   async function sweepOn(): Promise<void> {
-    await sweep();
+    // A sweep that failed says so, and the next one still runs.
+    try {
+      await sweep();
+    } catch (error) {
+      console.error(`The sweep failed: ${(error as Error).message}`);
+    }
     later(SWEEP_EVERY, sweepOn);
   }
 
@@ -97,8 +102,11 @@ async function run(store: Store, { homeDir, door, clock, settings }: BumboOption
       closed = true;
       cancel?.();
       await working;
-      await door.close();
-      store.close();
+      try {
+        await door.close();
+      } finally {
+        store.close();
+      }
     },
   };
 }

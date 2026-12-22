@@ -69,6 +69,12 @@ describe("the sweep", () => {
     expect(texts(door.posts("brief"))).toEqual([`The brief for Fri 2026-12-18.${LATE}`]);
   });
 
+  it("calls a brief posted at noon not yet late", async () => {
+    const { door } = await start(freshHome(), fakeClock(at(18, "12:00")));
+
+    expect(texts(door.posts("brief"))).toEqual(["The brief for Fri 2026-12-18."]);
+  });
+
   it("calls no brief late when the brief's own time is after noon", async () => {
     const home = freshHome({ briefTime: "14:00" });
 
@@ -160,6 +166,25 @@ describe("the sweep", () => {
 
     expect(door.posts("brief")).toHaveLength(1);
     expect(error.mock.calls.flat().join()).toContain("brief");
+    error.mockRestore();
+  });
+
+  it("goes on sweeping after a sweep that failed", async () => {
+    const clock = fakeClock(at(18, "07:58"));
+    const { bumbo, door } = await start(freshHome(), clock);
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const now = clock.now;
+    clock.now = () => {
+      clock.now = now;
+      throw new Error("no time to tell");
+    };
+    await clock.advance(60_000);
+    await clock.advance(60_000);
+
+    expect(door.posts("brief")).toHaveLength(1);
+    expect(error).toHaveBeenCalledWith("The sweep failed: no time to tell");
+    await bumbo.close();
     error.mockRestore();
   });
 

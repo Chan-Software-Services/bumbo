@@ -75,12 +75,12 @@ export function fakeDoor(): FakeDoor {
     return call;
   }
 
-  function done(call: FakeCall): void {
+  function throwIfFailed(call: FakeCall): void {
     if (call.failed) throw new Error(`The fake door was told to fail: ${call.name}`);
   }
 
   function called(name: string, ...args: unknown[]): void {
-    done(record(name, args));
+    throwIfFailed(record(name, args));
   }
 
   function keep(channelId: string, message: Message, own: boolean): MessageRef {
@@ -119,7 +119,7 @@ export function fakeDoor(): FakeDoor {
     function use(name: string, ...args: unknown[]): void {
       const call = record(name, args);
       answer.uses.push(call);
-      done(call);
+      throwIfFailed(call);
     }
     function first(name: string, ...args: unknown[]): void {
       if (answer.uses.length > 0) violate(answer, "respond was used twice");
@@ -134,8 +134,8 @@ export function fakeDoor(): FakeDoor {
       followUp: async (text: string) => {
         if (!answer.deferred) violate(answer, "followUp without a defer");
         if (answer.followedUp) violate(answer, "respond was used twice");
-        answer.followedUp = true;
         use("followUp", text);
+        answer.followedUp = true;
       },
       openModal: async (modal: Modal) => {
         if (kind !== "command" && kind !== "button") {
@@ -153,6 +153,7 @@ export function fakeDoor(): FakeDoor {
       onEvent = handle;
     },
     close: async () => {
+      called("close");
       onEvent = undefined;
     },
     post: async (channel, message) => {
@@ -218,8 +219,12 @@ export function fakeDoor(): FakeDoor {
       };
       answers.push(answer);
       const before = violations.length;
-      await onEvent({ ...event, respond: respondTo(answer, event.kind) } as DoorEvent);
-      if (answer.uses.length === 0) violate(answer, "respond was not used");
+      try {
+        await onEvent({ ...event, respond: respondTo(answer, event.kind) } as DoorEvent);
+      } finally {
+        // A handler that threw left its event unanswered all the same.
+        if (answer.uses.length === 0) violations.push(`${answer.event}: respond was not used`);
+      }
       // A handler that caught the door's refusal does not get away with it.
       if (violations.length > before) throw new Error(violations[before]);
       return { uses: answer.uses };

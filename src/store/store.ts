@@ -9,7 +9,15 @@ const SQLITE_BUSY = 5;
 /** The home's SQLite state, held by one engine at a time. */
 export interface Store {
   readonly db: DatabaseSync;
+  /** The single values the engine keeps, by key. */
+  readonly meta: Meta;
   close(): void;
+}
+
+export interface Meta {
+  get(key: string): string | undefined;
+  set(key: string, value: string): void;
+  delete(key: string): void;
 }
 
 /** Opens and migrates `store/bumbo.db`, and holds its lock until `close`. */
@@ -27,7 +35,7 @@ export function openStore(homeDir: string): Store {
     if ((error as { errcode?: number }).errcode !== SQLITE_BUSY) throw error;
     throw new Error("Another Bumbo is running on this home.", { cause: error });
   }
-  return { db, close: () => db.close() };
+  return { db, meta: metaOf(db), close: () => db.close() };
 }
 
 /** The migrations of this release, numbered from 1 in the order they apply. */
@@ -51,10 +59,7 @@ function migrate(db: DatabaseSync): void {
       );
     } else if (version < all.length) {
       for (const sql of all.slice(version)) db.exec(sql);
-      db.prepare(
-        "INSERT INTO meta (key, value) VALUES ('schema_version', ?) " +
-          "ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-      ).run(String(all.length));
+      metaOf(db).set("schema_version", String(all.length));
     }
     db.exec("COMMIT");
   } catch (error) {
@@ -66,6 +71,24 @@ function migrate(db: DatabaseSync): void {
 function schemaVersion(db: DatabaseSync): number {
   const meta = db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'meta'");
   if (!meta.get()) return 0;
-  const row = db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get();
-  return row ? Number(row.value) : 0;
+  return Number(metaOf(db).get("schema_version") ?? 0);
+}
+
+// Each call prepares its own statement: the table is not there before the first migration.
+function metaOf(db: DatabaseSync): Meta {
+  return {
+    get: (key) => {
+      const row = db.prepare("SELECT value FROM meta WHERE key = ?").get(key);
+      return row ? String(row.value) : undefined;
+    },
+    set: (key, value) => {
+      db.prepare(
+        "INSERT INTO meta (key, value) VALUES (?, ?) " +
+          "ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+      ).run(key, value);
+    },
+    delete: (key) => {
+      db.prepare("DELETE FROM meta WHERE key = ?").run(key);
+    },
+  };
 }

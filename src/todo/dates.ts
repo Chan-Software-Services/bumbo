@@ -17,6 +17,11 @@ export function dayIn(zone: string, now: Date): Day {
   return DateTime.fromJSDate(now, { zone }).toFormat("yyyy-MM-dd");
 }
 
+/** `HH:mm`, as a settings time is written. */
+export function timeIn(zone: string, now: Date): string {
+  return DateTime.fromJSDate(now, { zone }).toFormat("HH:mm");
+}
+
 export function addDays(day: Day, days: number): Day {
   return utcDate(day).plus({ days }).toFormat("yyyy-MM-dd");
 }

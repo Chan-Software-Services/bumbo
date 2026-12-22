@@ -32,6 +32,16 @@ describe("a start", () => {
     expect(existsSync(join(dir, "store"))).toBe(false);
   });
 
+  it("lets go of the home when the door does not close", async () => {
+    const home = freshHome();
+    const { bumbo, door } = await start(home, fakeClock(EIGHT));
+    door.failNext(1);
+
+    await expect(bumbo.close()).rejects.toThrow("close");
+
+    await start(home, fakeClock(EIGHT));
+  });
+
   it("lets go of the home when the door does not connect", async () => {
     const home = freshHome();
     const door = fakeDoor();

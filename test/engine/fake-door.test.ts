@@ -80,6 +80,32 @@ describe("the fake door's respond", () => {
     );
   });
 
+  it("fails the test when it is not used by a handler that threw", async () => {
+    const door = await connected(async () => {
+      throw new Error("handler broke");
+    });
+
+    await expect(door.raise(press)).rejects.toThrow("handler broke");
+
+    expect(() => door.check()).toThrow("button add: respond was not used");
+  });
+
+  it("counts a follow-up that failed as none, and takes it again", async () => {
+    const door = await connected(async (event) => {
+      if (event.kind !== "button") return;
+      await event.respond.defer(ephemeral);
+      door.failNext(1);
+      await event.respond.followUp("Done.").catch(() => {});
+      if (event.customId === "retry") await event.respond.followUp("Done.");
+    });
+
+    await door.raise({ ...press, customId: "retry" });
+    door.check();
+    await door.raise(press);
+
+    expect(() => door.check()).toThrow("button add: defer was never followed up");
+  });
+
   it("refuses a form on a select", async () => {
     const refusals: unknown[] = [];
     const door = await connected(async (event) => {
@@ -108,6 +134,16 @@ describe("the fake door told to fail its next two calls", () => {
 
     expect(door.posts("brief").map((post) => post.text)).toEqual(["three"]);
     expect(door.calls.map((call) => call.failed)).toEqual([false, true, true, false]);
+  });
+});
+
+describe("the fake door's calls", () => {
+  it("include closing it", async () => {
+    const door = await connected();
+
+    await door.close();
+
+    expect(door.calls.map((call) => call.name)).toEqual(["connect", "close"]);
   });
 });
 

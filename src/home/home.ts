@@ -81,8 +81,9 @@ export function assertHome(dir: string): void {
 }
 
 /**
- * Opens the home at a start. `overrides` are read over the settings file. Invalid settings throw before anything changes; a change found
- * uncommitted is committed, and `INDEX.md` is written again.
+ * Opens the home at a start. `overrides` are read over the settings file. Invalid settings throw
+ * before anything changes; a change found uncommitted is committed, and `INDEX.md` is written
+ * again.
  *
  * It removes git's lock files, so the caller holds the store's lock: no other engine may be writing.
  */
