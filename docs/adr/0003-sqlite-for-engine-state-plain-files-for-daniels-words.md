@@ -22,11 +22,11 @@ A rollback runs an older release on a database a newer one has written.
 - A write is atomic (a temporary file, fsync, rename) and followed by a git commit in the home by `Bumbo <bumbo@localhost>`.
 - Daniel's hand edit is honoured when it parses.
   When it does not, the engine refuses every to-do write and says which line it cannot read.
-- The engine's own record of a conversation is the truth, and a harness's session is a cache.
+- The engine's own record of a conversation is to be the truth, and a harness's session a cache.
 
 ## Consequences
 
 - Daniel can read and undo every change to the list with git.
 - A hand edit that does not parse stops changes to the list until it is fixed or reverted.
-- The database is left out of the home's git history and is copied with `node:sqlite`'s `backup`.
+- The database is left out of the home's git history, and will be copied with `node:sqlite`'s `backup`.
 - No migration may drop, rename or rewrite.

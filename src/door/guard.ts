@@ -269,7 +269,10 @@ export function splitMessage(message: Message): [Message, ...Message[]] {
   ];
 }
 
-/** Text that has to stay one message, cut at a line break when it is too long. */
+/**
+ * Text that has to stay one message, cut when it is too long: at a line break if it has one, or
+ * else at a space or the limit.
+ */
 function cut(text: string): string {
   if (text.length <= LIMIT) return text;
   const line = text.lastIndexOf("\n", LIMIT - 2);

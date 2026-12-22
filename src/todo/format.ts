@@ -9,7 +9,10 @@ export type Item = {
   text: string;
   /** The day it was added. */
   since: Day;
-  /** The last day Daniel chose Keep. */
+  /**
+   * The day its three days last started again: Daniel chose Keep, it came back from a date, or it
+   * was imported as kept.
+   */
   kept?: Day;
 } & (
   | { state: "open" }
@@ -57,7 +60,7 @@ export class DayFileError extends Error {
   }
 }
 
-// Characters as a reader counts them, so an emoji is not two.
+// Characters as code points, so an emoji of one code point is not two.
 function tooLong(text: string): boolean {
   return [...text].length > MAX_TEXT;
 }

@@ -21,7 +21,7 @@ const WAIT_FOR_CLOCK = 10 * 60_000;
 export interface BumboOptions {
   homeDir: string;
   door: Door;
-  /** Makes the harness that answers in `#chat`. */
+  /** Will make the harness that answers in `#chat`; not used yet. */
   harnessFactory: () => unknown;
   clock: Clock;
   /** Read over the home's settings file. */
@@ -35,7 +35,7 @@ export interface Bumbo {
 }
 
 /**
- * Starts the engine on a home: the one seam it is built and tested through. It resolves once the
+ * Starts the engine on a home: the seam it is built and mostly tested through. It resolves once the
  * door is connected and, when the clock is already confirmed, the first sweep has run.
  */
 export async function startBumbo(options: BumboOptions): Promise<Bumbo> {

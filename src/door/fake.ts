@@ -40,7 +40,10 @@ export interface FakeDoor extends Door {
   posts(channel: ChannelName): Message[];
   /** Bumbo's replies in a thread as they are now, oldest first. */
   replies(threadId: string): Message[];
-  /** Throws if any event's `respond` was misused: a test calls it at its end. */
+  /**
+   * Throws if any event's `respond` was not used, used twice, or left without its follow-up: a
+   * test calls it at its end.
+   */
   check(): void;
 }
 
@@ -225,7 +228,7 @@ export function fakeDoor(): FakeDoor {
         // A handler that threw left its event unanswered all the same.
         if (answer.uses.length === 0) violations.push(`${answer.event}: respond was not used`);
       }
-      // A handler that caught the door's refusal does not get away with it.
+      // A handler that caught a recorded violation does not get away with it.
       if (violations.length > before) throw new Error(violations[before]);
       return { uses: answer.uses };
     },

@@ -54,7 +54,10 @@ export function pinger({ store, home, door, clock }: PingerDeps) {
   const flush = (): Promise<void> => oneAtATime(send);
 
   return {
-    /** Posts `text` in `#needs-you` with a mention of Daniel, or holds it until it may be. */
+    /**
+     * Posts `text` in `#needs-you`, with a mention of Daniel until the day's cap is reached, or
+     * holds it to the end of quiet hours.
+     */
     ping: (text: string): Promise<void> => {
       meta.set("held_pings", JSON.stringify([...held(), text]));
       return flush();

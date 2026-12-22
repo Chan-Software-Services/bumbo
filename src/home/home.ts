@@ -22,7 +22,7 @@ import {
 } from "./settings.ts";
 
 const GITIGNORE = [
-  // The database is backed up by SQLite, never by git.
+  // The database is never kept in git.
   "store/",
   // What a write that was cut short leaves beside its file.
   ".*.tmp",
@@ -77,7 +77,7 @@ export function createHome(dir: string, { soul, settings = {} }: NewHome): void 
   }
 }
 
-/** Throws unless `createHome` has made `dir`. */
+/** Throws unless `dir` has a `.git`, as one `createHome` made does. */
 export function assertHome(dir: string): void {
   if (!existsSync(join(dir, ".git"))) throw new Error(`${dir} is not a Bumbo home`);
 }
@@ -85,7 +85,7 @@ export function assertHome(dir: string): void {
 /**
  * Opens the home at a start. `overrides` are read over the settings file. Invalid settings throw
  * before anything changes; a change found uncommitted is committed, and `INDEX.md` is written
- * again.
+ * again when it is missing or out of date.
  *
  * It removes git's lock files, so the caller holds the store's lock: no other engine may be writing.
  */

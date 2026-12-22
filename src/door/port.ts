@@ -1,4 +1,5 @@
-// The door: how Bumbo talks to Daniel. Discord is one door, the fake in fake.ts another.
+// The door: how Bumbo talks to Daniel. The fake in fake.ts is the only one yet; Discord is to be
+// another.
 
 /** The four channels by what Bumbo uses them for. Each adapter holds their ids. */
 export type ChannelName = "brief" | "needsYou" | "chat" | "activity";

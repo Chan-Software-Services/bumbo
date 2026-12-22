@@ -29,7 +29,8 @@ const LIVE: ItemState[] = ["open", "dated"];
 
 /**
  * The to-do in a home. The latest day file is the truth, read anew each time, so a hand edit that
- * parses is honoured; one that does not makes every call here throw a `Refusal` naming the line.
+ * parses is honoured; one that does not makes every call here but `readDay` throw a `Refusal`
+ * naming the line.
  * A day is today in the settings' zone, and never earlier than the latest file's.
  */
 export function openTodo(home: Home, clock: () => Date) {
@@ -81,7 +82,7 @@ export function openTodo(home: Home, clock: () => Date) {
     if (!file || day <= file.day) return false;
     const next = carryTo(file, day, home.settings.zone);
     const carried = next.items.filter((item) => item.state === "open");
-    // A hand edit of the day that is ending would otherwise stay uncommitted for good.
+    // A hand edit of the day that is ending would otherwise stay uncommitted until the next start.
     save(next, "carry", carried, [pathOf(file.day)]);
     return true;
   }

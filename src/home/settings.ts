@@ -15,9 +15,9 @@ const schema = z.strictObject({
   briefTime: time.default("08:00"),
   quietHours: z.tuple([time, time]).default(["22:00", "08:00"]),
   pingsPerDay: z.int().nonnegative().default(3),
-  /** Set by the install. */
+  /** To be set by the install. */
   danielUserId: discordId.optional(),
-  /** This and the channels are found at the first start. */
+  /** This and the channels are to be found at the first start; nothing uses them yet. */
   guildId: discordId.optional(),
   channels: z
     .strictObject({

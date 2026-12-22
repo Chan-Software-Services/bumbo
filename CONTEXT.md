@@ -18,7 +18,7 @@ Code, tests, documents and messages use these words, and a new concept is added 
 - **The inbox**: where Daniel dumps files unsorted, one on the host and one in Drive.
 - **Filing rules**: the plain file that holds the archive's folder tree and naming pattern.
 - **View**: something written from the records that can be rebuilt at any time: the mirror, the spreadsheet.
-- **Profile**: `USER.md` in the home, what Bumbo knows about Daniel, from their own words only.
+- **Profile**: what Bumbo is to know about Daniel, from their own words only, to be kept as `USER.md` in the home.
 - **Origin**: where a stored text came from, set by the engine tool that wrote it: Daniel's word, computed by code, or derived from outside text.
   A session is **tainted** once it has been handed text of outside origin.
 
@@ -61,14 +61,14 @@ Code, tests, documents and messages use these words, and a new concept is added 
 - **Way out**: anything by which a session's words can leave the host without an approval: a web fetch, a send, a link in a post, a tap on it, a spreadsheet formula.
 - **Secret**: what never goes into a model: a password, an API key.
 - **Identifier**: sensitive, not secret: an account, card, SIN, passport or policy number, an address, a phone number, a birth date.
-- **Outbound guard**: the code every message passes on its way into the door: it turns link previews off and mentions too (a ping alone mentions Daniel), runs the outbound scan and takes the links out of outside text and of a tainted session's replies.
-- **Outbound scan**: the outbound guard's search for identifiers; it masks a hit to its last four digits in a post to Daniel and holds anything bound elsewhere.
+- **Outbound guard**: the code every message passes on its way into the door: it runs the outbound scan and, in posts, replies and edits, turns link previews off and mentions too (a ping alone mentions Daniel) and takes the links out of outside text and of a tainted session's replies.
+- **Outbound scan**: the outbound guard's search for card numbers and SINs; it masks a hit to its last four digits.
 - **The vault**: Bumbo's own 1Password vault; a site is approved for a logged-in browser exactly when its login is in it.
 
 ## Sessions and the harness
 
 - **Bumbo**: the assistant, one entity to Daniel.
-- **Engine**: Bumbo's always-running program, plain code: it alone writes the records, queues the jobs and starts the sessions.
+- **Engine**: Bumbo's always-running program, plain code: it alone writes the records, and will queue the jobs and start the sessions.
 - **Session**: one model conversation started by the engine or by Daniel talking, holding only what its job needs.
   There are five kinds, and all but the conversation are one job each, started fresh and gone when the job ends.
   - **Conversation**: answers Daniel in a thread and is continued by replies in it.
@@ -78,7 +78,7 @@ Code, tests, documents and messages use these words, and a new concept is added 
   - **Browser**: one approved visit to a logged-in site; holds none of the records.
 - **Research question**: the one written question a research session gets.
 - **Harness**: the program that runs a session against a model: OpenCode, Claude Code.
-- **Harness port**: the engine's two requests of any harness: "run this job" and "continue this conversation".
+- **Harness port**: the two requests the engine is to make of any harness: "run this job" and "continue this conversation".
 - **Model setting**: the plain file naming the harness, the provider and the model; one provider at a time.
 - **Engine tools**: the only hands a session has.
 - **Provider**: whoever runs the model; it sees what a session reads.
@@ -94,7 +94,7 @@ Code, tests, documents and messages use these words, and a new concept is added 
 
 ## Talking
 
-- **Door**: the port through which Daniel and Bumbo talk; Discord is its first adapter.
+- **Door**: the port through which Daniel and Bumbo talk; Discord is to be its first real adapter.
 - **Brief**: the daily post; **weekly review**: the Sunday playbook's post.
 - **Board**: the brief and the cards as they stand in the door, which the engine edits to match the records.
 - **Receipt**: the words that say what a change did: the answer to a command, press, pick or box, and what an answered card is rewritten as.

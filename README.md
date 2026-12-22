@@ -1,8 +1,8 @@
 # Bumbo
 
-Bumbo is Daniel's personal assistant, one always-on service on their own machine that they talk to in Discord.
-Its first work is Daniel's daily to-do: every morning it posts the day's list, built by code with no model, and Daniel changes it with menus, buttons, slash commands or plain words.
-It runs as its own operating system user, so that no other work on the machine can read its records.
+Bumbo is to be Daniel's personal assistant, one always-on service on their own machine that they talk to in Discord; the Discord door and the program that runs it are not built yet.
+Its first work is Daniel's daily to-do: every morning it posts the day's list, built by code with no model, and Daniel changes it with menus, buttons or slash commands.
+It is to run as its own operating system user, so that no other work on the machine can read its records.
 
 The words it is described in are in [`CONTEXT.md`](CONTEXT.md), and the decisions behind it are in [`docs/adr/`](docs/adr/README.md).
 
@@ -26,7 +26,7 @@ npm run check
 `check` runs the typecheck (`npm run typecheck`), Biome (`npm run lint`), the no-records check (`npm run check:no-records`) and the tests (`npm test`).
 CI runs the same on every push and pull request.
 
-`npm run test:live-discord` is not part of `check`: it reaches the real Discord, which is done only before the install ([ADR 0008](docs/adr/0008-live-discord-only-before-the-install.md)).
+`npm run test:live-discord` is not part of `check`: it is for the real Discord, which is reached only before the install ([ADR 0008](docs/adr/0008-live-discord-only-before-the-install.md)), and it fails until its test is written.
 
 ## Installing and running
 
