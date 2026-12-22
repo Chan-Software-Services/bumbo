@@ -11,7 +11,7 @@
     "check": "npm run typecheck && npm run lint && npm run check:no-records && npm test"
   },
   "dependencies": {
-    "@anthropic-ai/claude-code": "2.1.336",
+    "@anthropic-ai/claude-code": "2.1.354",
     "@modelcontextprotocol/sdk": "1.32.3",
     "discord.js": "14.28.1",
     "luxon": "3.7.2",
@@ -25,6 +25,6 @@
     "vitest": "5.1.2"
   },
   "allowScripts": {
-    "@anthropic-ai/claude-code@2.1.336": true
+    "@anthropic-ai/claude-code@2.1.354": true
   }
 }
