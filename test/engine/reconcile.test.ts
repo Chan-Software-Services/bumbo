@@ -151,6 +151,24 @@ describe("a start after a crash", () => {
       { text: "No answer; asked again tomorrow.", components: [] },
     ]);
   });
+
+  it("voids an earlier day's card that it could not look for at once", async () => {
+    const dir = thirdDay();
+    const door = await killedAfter("needsYou", dir);
+    const { recentOwnPosts } = door;
+    door.recentOwnPosts = async () => {
+      door.recentOwnPosts = recentOwnPosts;
+      throw new Error("Discord is down");
+    };
+    const clock = fakeClock(at(19, "07:00"));
+
+    await start(dir, clock, { door });
+    await clock.advanceTo(at(19, "07:01"));
+
+    expect(door.posts("needsYou")).toMatchObject([
+      { text: "No answer; asked again tomorrow.", components: [] },
+    ]);
+  });
 });
 
 describe("a start", () => {

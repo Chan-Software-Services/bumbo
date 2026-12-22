@@ -48,9 +48,6 @@ export function board({ store, home, door, clock, todo }: BoardDeps) {
 
   const danielUserId = () => home.settings.danielUserId ?? "";
 
-  const openCards = (): number =>
-    Number(db.prepare("SELECT COUNT(*) AS n FROM cards WHERE state = 'open'").get()?.n);
-
   const openThreeDayCards = (): Card[] =>
     db
       .prepare(
@@ -69,6 +66,13 @@ export function board({ store, home, door, clock, todo }: BoardDeps) {
     messageId: String(row.message_id),
   });
 
+  // A card whose day is over waits for no answer, even while its message cannot be edited.
+  function waitingCards(today: Day): number {
+    const open = db.prepare("SELECT COUNT(*) AS n FROM cards WHERE state = 'open'").get();
+    const over = openThreeDayCards().filter((card) => card.subject.day < today);
+    return Number(open?.n) - over.length;
+  }
+
   const itemOf = (file: DayFile, number: number): Item | undefined =>
     file.items.find((item) => item.number === number);
 
@@ -76,9 +80,10 @@ export function board({ store, home, door, clock, todo }: BoardDeps) {
     const late = db
       .prepare("SELECT detail FROM firings WHERE trigger = 'brief' AND period = ?")
       .get(day)?.detail;
-    return briefMessage(todo.read(), {
+    const file = todo.read();
+    return briefMessage(file, {
       zone: home.settings.zone,
-      openCards: openCards(),
+      openCards: waitingCards(file.day),
       downAt: typeof late === "string" ? late : undefined,
       danielUserId: danielUserId(),
     });
@@ -174,13 +179,11 @@ export function board({ store, home, door, clock, todo }: BoardDeps) {
     // A day that is over has its answers in its own file: what was done or dropped stays there.
     const record = over ? todo.readDay(day) : file;
     const item = record && itemOf(record, number);
-    if (!item) {
-      if (!over) await close(card, "answered", "No longer on your list.", null);
-      return;
-    }
-    const words = receipt(item, day);
+    const words = item && receipt(item, day);
     if (words) await close(card, "answered", words, words);
-    else if (!over) await door.edit(card.ref, question(item, file.day));
+    else if (over) await close(card, "void", NO_ANSWER, null);
+    else if (!item) await close(card, "answered", "No longer on your list.", null);
+    else await door.edit(card.ref, question(item, file.day));
   }
 
   // A card's row may be behind the to-do, so both say whether a press can still answer it.
@@ -216,7 +219,10 @@ export function board({ store, home, door, clock, todo }: BoardDeps) {
     if (failures.length > 0) throw failures[0];
   }
 
-  /** Edits every open card and the day's brief to the to-do as it is now. */
+  /**
+   * Edits every open card and the day's brief to the to-do as it is now.
+   * A card of a day that is over, and has no answer there, turns void.
+   */
   async function refresh(): Promise<void> {
     stale = true;
     const file = todo.read();
@@ -226,14 +232,6 @@ export function board({ store, home, door, clock, todo }: BoardDeps) {
       (edit) => edit(),
     );
     stale = false;
-  }
-
-  /** At the day's end: the cards of earlier days that got no answer turn void. */
-  async function endCards(): Promise<void> {
-    await refresh();
-    const { day } = todo.read();
-    const unanswered = openThreeDayCards().filter((card) => card.subject.day < day);
-    await each(unanswered, (card) => close(card, "void", NO_ANSWER, null));
   }
 
   return {
@@ -248,7 +246,6 @@ export function board({ store, home, door, clock, todo }: BoardDeps) {
       inTurn(async () => {
         if (stale) await refresh();
       }),
-    endCards: () => inTurn(endCards),
     isAsking,
   };
 }

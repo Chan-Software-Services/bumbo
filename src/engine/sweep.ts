@@ -95,8 +95,9 @@ export function sweeper(deps: SweepDeps): () => Promise<void> {
 
   async function dayEnd(day: Day): Promise<string> {
     todo.endDay();
-    await board.endCards();
     store.meta.delete(REFUSED);
+    // A card that cannot be edited is tried again later, and the day ends all the same.
+    await attempt("Updating the cards", () => board.refresh());
     return `Ran the day end for ${weekdayDay(day)}.`;
   }
 

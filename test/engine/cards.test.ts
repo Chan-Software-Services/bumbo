@@ -171,6 +171,35 @@ describe("the three-day card", () => {
     ]);
   });
 
+  it("turns void at the day's end although another card cannot be edited", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const dir = home();
+    addAt(dir, at(16, "12:00"), ["Oil the gate", "Glue"]);
+    const clock = fakeClock(at(18, "08:00"));
+    const { door } = await start(dir, clock);
+    const posts = await door.recentOwnPosts("needsYou", 2);
+    const stuck = posts.find(({ text }) => text.includes("1. Oil the gate"));
+    const { edit } = door;
+    door.edit = async (ref, message) => {
+      if (ref.messageId === stuck?.ref.messageId) throw new Error("Unknown Message");
+      await edit(ref, message);
+    };
+    await command(door, "todo", "done", { numbers: "1" });
+
+    await clock.advanceTo(at(19, "00:01"));
+
+    expect(door.posts("needsYou")[1]).toMatchObject({
+      text: "No answer; asked again tomorrow.",
+      components: [],
+    });
+    expect(texts(door.posts("activity"))).toContain("Ran the day end for Sat 2026-12-19.");
+
+    await clock.advanceTo(at(19, "08:00"));
+    expect(door.posts("brief").at(-1)?.text.split("\n").at(-1)).toBe(
+      "**Needs you**: 1 card in #needs-you",
+    );
+  });
+
   it("says it is out of date to a press after its answer, and changes nothing", async () => {
     const { door } = await start(thirdDay(), fakeClock(at(18, "08:00")));
     await press(door, "card:keep:1:2026-12-18");
