@@ -101,7 +101,7 @@ describe("what every message carries", () => {
     ]);
   });
 
-  it("lets a ping mention Daniel, and him alone", async () => {
+  it("lets a ping mention Daniel, and them alone", async () => {
     const { fake, door } = guarded();
     await door.post("needsYou", {
       text: `<@${DANIEL}> the form is due`,
@@ -159,7 +159,7 @@ describe("what every message carries", () => {
     expect(fake.calls.at(-1)).toMatchObject({ name: "startThread", args: [ref, "pay •••• 1111"] });
   });
 
-  it("leaves Daniel's mention whole when his id passes for a card number", async () => {
+  it("leaves Daniel's mention whole when their id passes for a card number", async () => {
     const id = "4111111111111111110";
     const fake = fakeDoor();
     const door = guardDoor(fake, { danielUserId: id });
