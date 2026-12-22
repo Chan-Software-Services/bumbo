@@ -24,4 +24,4 @@ Daniel also has to be able to change the list when no model can run.
 
 - The cap on sessions is a matter of cost and speed, never of the records' safety.
 - A message sent while Bumbo is busy will wait its turn, once messages are answered.
-- A command line tool that opens the database refuses while the service runs, and whatever needs the running engine is a slash command.
+- A command line tool that opens the database will refuse while the service runs, and whatever needs the running engine will be a slash command.

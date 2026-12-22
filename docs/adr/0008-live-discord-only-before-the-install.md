@@ -17,8 +17,8 @@ Once Bumbo is installed, a second process on its token would share the gateway w
 Before the install, builders will reach the real Discord in two runs and no others: the door's contract run (`npm run test:live-discord`) and the dev run (`node test/discord/dev-run.ts`).
 Both will post made-up text only and delete the bot's own messages, threads and slash commands at their start and end.
 
-The bot's token for these runs is the token alone in `~/.config/bumbo-test/discord-token`, at mode 600 in a directory at mode 700.
-It is in no environment variable, command line, log, transcript or pull request, and Bumbo itself never reads the file.
+The bot's token for these runs will be the token alone in `~/.config/bumbo-test/discord-token`, at mode 600 in a directory at mode 700.
+It will be in no environment variable, command line, log, transcript or pull request, and Bumbo itself will never read the file.
 
 `openLiveDoor()` in `test/discord/live.ts` will be the only code that reads it and the only way a test reaches the real Discord.
 Before it connects it will check, by GET requests alone, and refuse at the first check that fails:
@@ -30,8 +30,8 @@ Before it connects it will check, by GET requests alone, and refuse at the first
 
 **Once Bumbo is installed, no builder, test or dev run connects to Discord as Bumbo, ever.**
 
-Two independent things enforce this.
-The install resets the token, so Discord itself refuses the builders' copy (check 2).
+Two independent things will enforce this.
+The install will reset the token, so Discord itself will refuse the builders' copy (check 2).
 Check 4 will refuse even when the reset was forgotten.
 
 A fresh token for each build is no way round: an application has one bot token, so each reset would take the running Bumbo down.
