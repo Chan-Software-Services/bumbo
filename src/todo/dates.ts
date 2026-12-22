@@ -5,12 +5,12 @@ import { Refusal } from "./refusal.ts";
 export type Day = string;
 
 // Calendar arithmetic is done in UTC, where every day is 24 hours long.
-function at(day: Day): DateTime {
+function utcDate(day: Day): DateTime {
   return DateTime.fromISO(day, { zone: "utc", locale: "en-US" });
 }
 
 export function isDay(text: string): boolean {
-  return /^\d{4}-\d{2}-\d{2}$/.test(text) && at(text).isValid;
+  return /^\d{4}-\d{2}-\d{2}$/.test(text) && utcDate(text).isValid;
 }
 
 export function dayIn(zone: string, now: Date): Day {
@@ -18,11 +18,27 @@ export function dayIn(zone: string, now: Date): Day {
 }
 
 export function addDays(day: Day, days: number): Day {
-  return at(day).plus({ days }).toFormat("yyyy-MM-dd");
+  return utcDate(day).plus({ days }).toFormat("yyyy-MM-dd");
 }
 
 export function daysBetween(from: Day, to: Day): number {
-  return at(to).diff(at(from), "days").days;
+  return utcDate(to).diff(utcDate(from), "days").days;
+}
+
+/**
+ * The day an `MM-DD` without a year stands for: in today's year, or else in the next one `ahead` or
+ * the last one `back`, so that it is not on the wrong side of today. A 29 February may be in neither.
+ */
+export function monthDayNear(
+  monthDay: string,
+  today: Day,
+  side: "ahead" | "back",
+): Day | undefined {
+  const year = Number(today.slice(0, 4));
+  const years = [year, side === "ahead" ? year + 1 : year - 1];
+  return years
+    .map((each) => `${each}-${monthDay}`)
+    .find((day) => isDay(day) && (side === "ahead" ? day >= today : day <= today));
 }
 
 /**
@@ -42,15 +58,11 @@ export function parseDate(written: string, today: Day): Day {
 function fromWord(word: string, today: Day): Day | undefined {
   if (word === "tomorrow") return addDays(today, 1);
   if (isDay(word)) return word;
-  if (/^\d{2}-\d{2}$/.test(word)) {
-    // This year's, or next year's once it has passed. A 29 February may be in only one of them.
-    const year = Number(today.slice(0, 4));
-    return [year, year + 1].map((y) => `${y}-${word}`).find((day) => isDay(day) && day >= today);
-  }
+  if (/^\d{2}-\d{2}$/.test(word)) return monthDayNear(word, today, "ahead");
   // The next one after today.
   for (let ahead = 1; ahead <= 7; ahead += 1) {
     const day = addDays(today, ahead);
-    const names = [at(day).toFormat("cccc"), at(day).toFormat("ccc")];
+    const names = [utcDate(day).toFormat("cccc"), utcDate(day).toFormat("ccc")];
     if (names.some((name) => name.toLowerCase() === word)) return day;
   }
   return undefined;
@@ -58,5 +70,5 @@ function fromWord(word: string, today: Day): Day | undefined {
 
 /** `Fri 2026-12-18` */
 export function weekdayDay(day: Day): string {
-  return at(day).toFormat("ccc yyyy-MM-dd");
+  return utcDate(day).toFormat("ccc yyyy-MM-dd");
 }

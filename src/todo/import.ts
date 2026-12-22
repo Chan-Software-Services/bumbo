@@ -1,4 +1,4 @@
-import { type Day, isDay } from "./dates.ts";
+import { type Day, monthDayNear } from "./dates.ts";
 import { cleanText, type Item } from "./format.ts";
 import { Refusal } from "./refusal.ts";
 
@@ -9,7 +9,7 @@ export interface Imported {
 }
 
 const NUMBERED = /^\d+\.\s+(.*)$/;
-const CARRIED = /\s*\(carried over since [A-Za-z]+ (\d{2}-\d{2})([^()]*)\)$/;
+const CARRIED = /\s*\(carried over since [A-Za-z]+ (\d{2}-\d{2})((?:[^()]|\([^()]*\))*)\)$/;
 
 /**
  * Reads the list the assistant kept by hand: the numbered lines under `## Open`, up to the next
@@ -48,11 +48,8 @@ function readItem(written: string, label: string, number: number, today: Day, li
   const carried = CARRIED.exec(written);
   let since = today;
   if (carried) {
-    // The year the list leaves out is the latest one that does not put the day after today.
-    const year = Number(today.slice(0, 4));
-    since =
-      [year, year - 1].map((y) => `${y}-${carried[1]}`).find((day) => isDay(day) && day <= today) ??
-      refuse(`"${carried[1]}" is not a day.`);
+    const [, monthDay = ""] = carried;
+    since = monthDayNear(monthDay, today, "back") ?? refuse(`"${monthDay}" is not a day.`);
   }
   const kept = /\bkept\b/i.test(carried?.[2] ?? "") ? { kept: today } : {};
   try {

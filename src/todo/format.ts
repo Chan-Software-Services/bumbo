@@ -20,6 +20,11 @@ export type Item = {
 
 export type ItemState = Item["state"];
 
+/** What an item takes with it from one state to another. */
+export function carriedFields({ number, text, since, kept }: Item) {
+  return { number, text, since, ...(kept ? { kept } : {}) };
+}
+
 /** What one day file says. */
 export interface DayFile {
   day: Day;

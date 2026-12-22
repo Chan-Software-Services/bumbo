@@ -2,9 +2,7 @@ import { describe, expect, it } from "vitest";
 import { openHome } from "../../src/home/home.ts";
 import { threeDayItems } from "../../src/todo/rules.ts";
 import { openTodo } from "../../src/todo/todo.ts";
-import { commits, freshHome, read, testClock, write } from "../support/home.ts";
-
-const BUMBO = "Bumbo <bumbo@localhost>";
+import { BUMBO, commits, freshHome, read, testClock, write } from "../support/home.ts";
 
 // Noon in Taipei on a day of December 2026.
 const noon = (day: number) => `2026-12-${day}T04:00:00Z`;
@@ -165,6 +163,19 @@ describe("the three-day rule", () => {
     expect(due(todo)).toEqual([]);
     clock.set(noon(17));
     expect(due(todo)).toEqual([1]);
+  });
+
+  it("counts from the later of since and kept, as a hand edit may leave them", () => {
+    const { home, todo } = todoOn(18);
+    todo.add(["Vacuum"]);
+    const file = "todo/2026-12-18.md";
+    write(
+      home,
+      file,
+      read(home, file).replace("since 2026-12-18", "since 2026-12-17 · kept 2026-12-10"),
+    );
+
+    expect(due(todo)).toEqual([]);
   });
 
   it("asks about open items only", () => {

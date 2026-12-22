@@ -2,9 +2,15 @@ import { describe, expect, it } from "vitest";
 import { openHome } from "../../src/home/home.ts";
 import { parseDayFile } from "../../src/todo/format.ts";
 import { openTodo } from "../../src/todo/todo.ts";
-import { commits, freshHome, git, read, type TestClock, testClock } from "../support/home.ts";
-
-const BUMBO = "Bumbo <bumbo@localhost>";
+import {
+  BUMBO,
+  commits,
+  freshHome,
+  git,
+  read,
+  type TestClock,
+  testClock,
+} from "../support/home.ts";
 
 // Noon on Friday the 18th in Taipei.
 const NOON = "2026-12-18T04:00:00Z";

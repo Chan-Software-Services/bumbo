@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { openHome } from "../../src/home/home.ts";
 import { openTodo } from "../../src/todo/todo.ts";
-import { commits, freshHome, read, testClock, write } from "../support/home.ts";
+import { BUMBO, commits, freshHome, read, testClock, write } from "../support/home.ts";
 
 const HAND_KEPT = readFileSync(new URL("../fixtures/hand-kept-today.md", import.meta.url), "utf8");
 
@@ -42,7 +42,19 @@ Next: 8
 `);
     expect(imported.items).toEqual(todo.read().items);
     expect(imported.skipped).toEqual(["the hallway takes two"]);
-    expect(commits(home)[0]).toBe("Bumbo <bumbo@localhost>: todo: import 1, 2, 3, 4, 5, 6, 7");
+    expect(commits(home)[0]).toBe(`${BUMBO}: todo: import 1, 2, 3, 4, 5, 6, 7`);
+  });
+
+  it("reads a carried note that holds parentheses", () => {
+    const { todo } = emptyTodo();
+
+    const { items } = todo.import(
+      "## Open\n\n1. Rice (carried over since Mon 12-14, kept (again))\n",
+    );
+
+    expect(items).toEqual([
+      { number: 1, text: "Rice", state: "open", since: "2026-12-14", kept: "2026-12-18" },
+    ]);
   });
 
   it("refuses a home that already has a day file", () => {
@@ -60,7 +72,7 @@ Next: 8
     const { home, todo } = emptyTodo();
     write(home, "todo/2026-12-01.md", "scribbles\n");
 
-    expect(() => todo.import(HAND_KEPT)).toThrow("The home already has a day file");
+    expect(() => todo.import(HAND_KEPT)).toThrow("I can't read todo/2026-12-01.md line 1: ");
   });
 
   it.each([
@@ -80,6 +92,6 @@ Next: 8
     const { home, todo } = emptyTodo();
 
     expect(() => todo.import(content)).toThrow(reason);
-    expect(commits(home)).toEqual(["Bumbo <bumbo@localhost>: home: create"]);
+    expect(commits(home)).toEqual([`${BUMBO}: home: create`]);
   });
 });

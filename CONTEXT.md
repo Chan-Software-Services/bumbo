@@ -26,9 +26,11 @@ Code, tests, documents and messages use these words, and a new concept is added 
 
 - **To-do**: an item Daniel put on their own list: open, done, dropped, or dated to a later day.
   Only Daniel adds one; Bumbo may suggest.
+  The day file and the code call one an item.
 - **Day file**: `todo/YYYY-MM-DD.md` in the home, the truth for that day's to-dos; the latest one holds every live to-do.
 - **Day end**: midnight in your zone, when the next day's file is written and carries the open to-dos.
 - **Three-day card**: the card that puts a to-do open three days running to Daniel: keep, drop or date.
+- **Hand-kept list**: the to-do file the assistant kept by hand before Bumbo, which the import reads once.
 
 ## Triggers and work
 
@@ -93,6 +95,7 @@ Code, tests, documents and messages use these words, and a new concept is added 
 - **Door**: the port through which Daniel and Bumbo talk; Discord is its first adapter.
 - **Brief**: the daily post; **weekly review**: the Sunday playbook's post.
 - **Your zone**: the one time-zone setting, switched on Daniel's word.
+- **Refusal**: Bumbo saying no to a request, in words for Daniel, with nothing of the request done.
 
 ## Words retired
 

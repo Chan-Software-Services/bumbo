@@ -2,9 +2,7 @@ import { readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createHome, openHome } from "../../src/home/home.ts";
-import { commits, emptyDir, freshHome, git, read, write } from "../support/home.ts";
-
-const BUMBO = "Bumbo <bumbo@localhost>";
+import { BUMBO, commits, emptyDir, freshHome, git, read, write } from "../support/home.ts";
 
 function directories(dir: string, under = ""): string[] {
   return readdirSync(join(dir, under), { withFileTypes: true })
@@ -85,6 +83,9 @@ describe("a fresh home", () => {
     createHome(home, { soul: "Another template.\n" });
 
     expect(read(home, "SOUL.md")).toBe("Daniel's own words.\n");
+    // Daniel's uncommitted words are not passed off as Bumbo's own write.
+    expect(commits(home)).toEqual([`${BUMBO}: home: create`]);
+    expect(git(home, "status", "--porcelain")).toBe(" M SOUL.md\n");
     expect(openHome(home).settings.zone).toBe("America/Vancouver");
   });
 });

@@ -7,6 +7,7 @@ import {
   readdirSync,
   readFileSync,
   renameSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -28,6 +29,9 @@ const GITIGNORE = [
   "",
 ].join("\n");
 
+// A git that was killed leaves its lock behind, and each one fails every commit until it is gone.
+const GIT_LOCKS = ["index.lock", "HEAD.lock", "refs/heads/main.lock"];
+
 export interface NewHome {
   /** The first `SOUL.md`. */
   soul: string;
@@ -41,8 +45,11 @@ export interface Home {
   /** The names in one of the home's directories. */
   list(directory: string): string[];
   read(path: string): string;
-  /** Replaces the file atomically and commits it. */
-  write(path: string, content: string, message: string): void;
+  /**
+   * Replaces the file atomically and commits it, along with any hand edit of the files in `also`.
+   * When the commit fails this throws and leaves the file as it was.
+   */
+  write(path: string, content: string, message: string, also?: string[]): void;
 }
 
 /** Makes a home in `dir`. It writes only what is missing, so it never overwrites Daniel's words. */
@@ -58,32 +65,47 @@ export function createHome(dir: string, { soul, settings = {} }: NewHome): void 
     "SOUL.md": soul,
     [SETTINGS_PATH]: `${JSON.stringify(complete, null, 2)}\n`,
   };
-  for (const [path, content] of Object.entries(files)) {
-    if (!existsSync(join(dir, path))) writeAtomically(join(dir, path), content);
+  const missing = Object.entries(files).filter(([path]) => !existsSync(join(dir, path)));
+  for (const [path, content] of missing) writeAtomically(join(dir, path), content);
+  // Only what was written: an edit of Daniel's is left for the next start to commit. The guard is
+  // needed because git takes no paths to mean every path.
+  if (missing.length > 0) {
+    const written = missing.map(([path]) => path);
+    commit(dir, "home: create", written);
   }
-  commit(dir, "home: create", Object.keys(files));
 }
 
 /**
  * Opens the home at a start. Invalid settings throw before anything changes; a change found
  * uncommitted is committed, and `INDEX.md` is written again.
+ *
+ * It removes git's lock files, so the caller holds the store's lock: no other engine may be writing.
  */
 export function openHome(dir: string): Home {
   if (!existsSync(join(dir, ".git"))) throw new Error(`${dir} is not a Bumbo home`);
   const settings = parseSettings(readFileSync(join(dir, SETTINGS_PATH), "utf8"));
   makeDirectories(dir);
-  if (git(dir, "status", "--porcelain") !== "") {
-    commit(dir, "recover: uncommitted change found at start", ["."]);
-  }
+  for (const lock of GIT_LOCKS) rmSync(join(dir, ".git", lock), { force: true });
+  commit(dir, "recover: uncommitted change found at start", ["."]);
 
   const home: Home = {
     dir,
     settings,
     list: (directory) => readdirSync(join(dir, directory)),
     read: (path) => readFileSync(join(dir, path), "utf8"),
-    write: (path, content, message) => {
-      writeAtomically(join(dir, path), content);
-      commit(dir, message, [path]);
+    write: (path, content, message, also = []) => {
+      const file = join(dir, path);
+      const before = existsSync(file) ? readFileSync(file, "utf8") : undefined;
+      writeAtomically(file, content);
+      try {
+        commit(dir, message, [path, ...also]);
+      } catch (error) {
+        takeBack(dir, path, before, [path, ...also]);
+        const said = (error as { stderr?: string }).stderr?.split("\n")[0] ?? String(error);
+        throw new Error(`The home's git commit failed, so nothing was written. ${said}`, {
+          cause: error,
+        });
+      }
     },
   };
   const index = indexText();
@@ -95,6 +117,17 @@ export function openHome(dir: string): Home {
 
 function makeDirectories(dir: string): void {
   for (const directory of DIRECTORIES) mkdirSync(join(dir, directory), { recursive: true });
+}
+
+// The home must not hold a change of Bumbo's that its history lacks.
+function takeBack(dir: string, path: string, before: string | undefined, staged: string[]): void {
+  if (before === undefined) rmSync(join(dir, path));
+  else writeAtomically(join(dir, path), before);
+  try {
+    git(dir, "reset", "--quiet", "--", ...staged);
+  } catch {
+    // Only a lock on the index stops this, and then nothing was staged.
+  }
 }
 
 // A crash leaves the old file or the new one whole, never a part of either.

@@ -5,6 +5,9 @@ import { join } from "node:path";
 import { afterEach } from "vitest";
 import { createHome, type NewHome } from "../../src/home/home.ts";
 
+/** The author of every commit Bumbo makes. */
+export const BUMBO = "Bumbo <bumbo@localhost>";
+
 // Every home here is made up and lives in the temporary directory.
 const made: string[] = [];
 

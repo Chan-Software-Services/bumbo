@@ -1,13 +1,12 @@
 import { spawnSync } from "node:child_process";
-import { readdirSync } from "node:fs";
+import { readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { openHome } from "../../src/home/home.ts";
 import { openTodo } from "../../src/todo/todo.ts";
-import { commits, freshHome, git, read, testClock, write } from "../support/home.ts";
+import { BUMBO, commits, freshHome, git, read, testClock, write } from "../support/home.ts";
 
-const BUMBO = "Bumbo <bumbo@localhost>";
 const NOON = "2026-12-18T04:00:00Z";
 const FILE = "todo/2026-12-18.md";
 
@@ -57,6 +56,17 @@ describe("a hand edit of the day file", () => {
     expect(read(home, FILE)).toContain("- [ ] 1. Vacuum the stairs · since 2026-12-18\n");
   });
 
+  it("to yesterday's file is committed with the day end", () => {
+    const { home, clock, todo } = homeWithVacuum();
+    write(home, FILE, read(home, FILE).replace("Vacuum", "Vacuum the stairs"));
+    clock.set("2026-12-19T04:00:00Z");
+
+    todo.endDay();
+
+    expect(git(home, "status", "--porcelain")).toBe("");
+    expect(git(home, "show", `HEAD:${FILE}`)).toContain("Vacuum the stairs");
+  });
+
   const refusal =
     "I can't read todo/2026-12-18.md line 9: " +
     'this is not an item: "- [ ] <number>. <text> · since YYYY-MM-DD". ' +
@@ -64,6 +74,7 @@ describe("a hand edit of the day file", () => {
 
   it.each([
     ["add", (todo: ReturnType<typeof openTodo>) => todo.add(["Rice"])],
+    ["an add of nothing", (todo: ReturnType<typeof openTodo>) => todo.add([" "])],
     ["done", (todo: ReturnType<typeof openTodo>) => todo.done([1])],
     ["drop", (todo: ReturnType<typeof openTodo>) => todo.drop([1])],
     ["keep", (todo: ReturnType<typeof openTodo>) => todo.keep([1])],
@@ -110,4 +121,56 @@ describe("a hand edit of the day file", () => {
       "I can't read todo/2026-12-19.md line 3: the day is not the file's name.",
     );
   });
+});
+
+describe("a commit that fails", () => {
+  const failed = "The home's git commit failed, so nothing was written";
+
+  // The first lock stops git from staging, the second from committing what it staged.
+  it.each([".git/index.lock", ".git/refs/heads/main.lock"])(
+    "leaves the list as it was under %s",
+    (lock) => {
+      const { home, todo } = homeWithVacuum();
+      const before = read(home, FILE);
+      write(home, lock, "");
+
+      expect(() => todo.add(["Rice"])).toThrow(failed);
+      expect(() => todo.add(["Rice"])).toThrow(failed);
+      expect(read(home, FILE)).toBe(before);
+
+      rmSync(join(home, lock));
+      expect(git(home, "status", "--porcelain")).toBe("");
+      todo.add(["Tea"]);
+      expect(read(home, FILE)).toContain("- [ ] 2. Tea");
+    },
+  );
+
+  it("leaves no new day file at the day end", () => {
+    const { home, clock, todo } = homeWithVacuum();
+    write(home, ".git/refs/heads/main.lock", "");
+    clock.set("2026-12-19T04:00:00Z");
+
+    expect(() => todo.endDay()).toThrow(failed);
+    expect(readdirSync(join(home, "todo"))).toEqual(["2026-12-18.md"]);
+    rmSync(join(home, ".git/refs/heads/main.lock"));
+    expect(git(home, "status", "--porcelain")).toBe("");
+  });
+
+  it.each([".git/index.lock", ".git/HEAD.lock", ".git/refs/heads/main.lock"])(
+    "for a %s that a killed git left works again after the next start",
+    (lock) => {
+      const { home } = homeWithVacuum();
+      write(home, lock, "");
+      write(home, "SOUL.md", "Edited while Bumbo was down.\n");
+
+      const todo = openTodo(openHome(home), testClock(NOON).now);
+      todo.add(["Rice"]);
+
+      expect(commits(home).slice(0, 2)).toEqual([
+        `${BUMBO}: todo: add 2`,
+        `${BUMBO}: recover: uncommitted change found at start`,
+      ]);
+      expect(git(home, "status", "--porcelain")).toBe("");
+    },
+  );
 });

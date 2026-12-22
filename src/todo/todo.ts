@@ -1,6 +1,7 @@
 import type { Home } from "../home/home.ts";
 import { type Day, dayIn, parseDate } from "./dates.ts";
 import {
+  carriedFields,
   cleanText,
   type DayFile,
   DayFileError,
@@ -51,9 +52,12 @@ export function openTodo(home: Home, clock: () => Date) {
     }
   }
 
-  function save(file: DayFile, verb: string, items: Item[]): void {
+  const pathOf = (day: Day): string => `todo/${day}.md`;
+
+  function save(file: DayFile, verb: string, items: Item[], also: string[] = []): void {
     const numbers = items.map((item) => item.number).join(", ");
-    home.write(`todo/${file.day}.md`, writeDayFile(file), `todo: ${verb} ${numbers}`.trimEnd());
+    const message = `todo: ${verb} ${numbers}`.trimEnd();
+    home.write(pathOf(file.day), writeDayFile(file), message, also);
   }
 
   /** The to-do as of today. It writes nothing. */
@@ -74,11 +78,9 @@ export function openTodo(home: Home, clock: () => Date) {
     const day = today();
     if (!file || day <= file.day) return false;
     const next = carryTo(file, day, home.settings.zone);
-    save(
-      next,
-      "carry",
-      next.items.filter((item) => item.state === "open"),
-    );
+    const carried = next.items.filter((item) => item.state === "open");
+    // A hand edit of the day that is ending would otherwise stay uncommitted for good.
+    save(next, "carry", carried, [pathOf(file.day)]);
     return true;
   }
 
@@ -121,6 +123,8 @@ export function openTodo(home: Home, clock: () => Date) {
     endDay,
 
     add(texts: string[]): Item[] {
+      // A file that does not parse is what to say first: until it is mended, nothing can be added.
+      latest();
       const cleaned = texts.map(cleanText);
       return edit("add", (file) =>
         cleaned.map((text) => {
@@ -134,7 +138,7 @@ export function openTodo(home: Home, clock: () => Date) {
 
     done(numbers: number[]): Change {
       return editNumbers("done", numbers, LIVE, (item, day) => ({
-        ...base(item),
+        ...carriedFields(item),
         state: "done",
         done: day,
       }));
@@ -142,7 +146,7 @@ export function openTodo(home: Home, clock: () => Date) {
 
     drop(numbers: number[]): Change {
       return editNumbers("drop", numbers, LIVE, (item, day) => ({
-        ...base(item),
+        ...carriedFields(item),
         state: "dropped",
         dropped: day,
       }));
@@ -154,7 +158,7 @@ export function openTodo(home: Home, clock: () => Date) {
 
     /** Fills a home that has no day file from the list the assistant kept by hand. */
     import(content: string): Imported {
-      if (dayFiles().length > 0) {
+      if (latest()) {
         throw new Refusal("The home already has a day file, so nothing was imported.");
       }
       const imported = parseHandKept(content, today());
@@ -170,15 +174,10 @@ export function openTodo(home: Home, clock: () => Date) {
     date(number: number, written: string): Change {
       const until = parseDate(written, read().day);
       return editNumbers("date", [number], LIVE, (item) => ({
-        ...base(item),
+        ...carriedFields(item),
         state: "dated",
         until,
       }));
     },
   };
-}
-
-// What an item carries from one state to another.
-function base({ number, text, since, kept }: Item) {
-  return { number, text, since, ...(kept ? { kept } : {}) };
 }
