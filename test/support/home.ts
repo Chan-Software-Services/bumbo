@@ -27,21 +27,6 @@ export function freshHome(settings: NewHome["settings"] = {}): string {
   return dir;
 }
 
-export interface TestClock {
-  now: () => Date;
-  set: (time: string) => void;
-}
-
-export function testClock(time: string): TestClock {
-  let current = new Date(time);
-  return {
-    now: () => current,
-    set: (next) => {
-      current = new Date(next);
-    },
-  };
-}
-
 export function read(home: string, path: string): string {
   return readFileSync(join(home, path), "utf8");
 }

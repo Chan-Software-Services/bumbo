@@ -5,7 +5,8 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { openHome } from "../../src/home/home.ts";
 import { openTodo } from "../../src/todo/todo.ts";
-import { BUMBO, commits, freshHome, git, read, testClock, write } from "../support/home.ts";
+import { fakeClock } from "../support/clock.ts";
+import { BUMBO, commits, freshHome, git, read, write } from "../support/home.ts";
 
 const NOON = "2026-12-18T04:00:00Z";
 const FILE = "todo/2026-12-18.md";
@@ -14,7 +15,7 @@ const support = (name: string) => fileURLToPath(new URL(`../support/${name}`, im
 
 function homeWithVacuum() {
   const home = freshHome();
-  const clock = testClock(NOON);
+  const clock = fakeClock(NOON);
   const todo = openTodo(openHome(home), clock.now);
   todo.add(["Vacuum"]);
   return { home, clock, todo };
@@ -38,7 +39,7 @@ describe("a write that is killed before its rename", () => {
     expect(readdirSync(join(home, "todo")).sort()).toEqual([`.2026-12-18.md.tmp`, "2026-12-18.md"]);
     expect(read(home, "todo/.2026-12-18.md.tmp")).toContain("- [ ] 2. Rice");
 
-    const todo = openTodo(openHome(home), testClock(NOON).now);
+    const todo = openTodo(openHome(home), fakeClock(NOON).now);
     expect(commits(home)).toEqual(history);
     todo.add(["Tea"]);
     expect(read(home, FILE)).toContain("- [ ] 2. Tea");
@@ -96,7 +97,7 @@ describe("a hand edit of the day file", () => {
     const { home } = homeWithVacuum();
     write(home, FILE, read(home, FILE).replace("- [ ] 1. Vacuum", "- [ ] Vacuum"));
 
-    const todo = openTodo(openHome(home), testClock(NOON).now);
+    const todo = openTodo(openHome(home), fakeClock(NOON).now);
 
     expect(commits(home)[0]).toBe(`${BUMBO}: recover: uncommitted change found at start`);
     expect(() => todo.add(["Rice"])).toThrow(refusal);
@@ -163,7 +164,7 @@ describe("a commit that fails", () => {
       write(home, lock, "");
       write(home, "SOUL.md", "Edited while Bumbo was down.\n");
 
-      const todo = openTodo(openHome(home), testClock(NOON).now);
+      const todo = openTodo(openHome(home), fakeClock(NOON).now);
       todo.add(["Rice"]);
 
       expect(commits(home).slice(0, 2)).toEqual([

@@ -59,12 +59,16 @@ export function checkSettings(value: unknown): Settings {
   throw new SettingsError(reasons.join("; "));
 }
 
-export function parseSettings(content: string): Settings {
+export function parseSettings(content: string, overrides?: SettingsInput): Settings {
   let value: unknown;
   try {
     value = JSON.parse(content);
   } catch (error) {
     throw new SettingsError((error as Error).message);
   }
-  return checkSettings(value);
+  // Only over an object: spread over anything else, the overrides would hide that it is not one.
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return checkSettings(value);
+  }
+  return checkSettings({ ...value, ...overrides });
 }

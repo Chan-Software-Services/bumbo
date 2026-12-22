@@ -75,15 +75,20 @@ export function createHome(dir: string, { soul, settings = {} }: NewHome): void 
   }
 }
 
+/** Throws unless `createHome` has made `dir`. */
+export function assertHome(dir: string): void {
+  if (!existsSync(join(dir, ".git"))) throw new Error(`${dir} is not a Bumbo home`);
+}
+
 /**
- * Opens the home at a start. Invalid settings throw before anything changes; a change found
+ * Opens the home at a start. `overrides` are read over the settings file. Invalid settings throw before anything changes; a change found
  * uncommitted is committed, and `INDEX.md` is written again.
  *
  * It removes git's lock files, so the caller holds the store's lock: no other engine may be writing.
  */
-export function openHome(dir: string): Home {
-  if (!existsSync(join(dir, ".git"))) throw new Error(`${dir} is not a Bumbo home`);
-  const settings = parseSettings(readFileSync(join(dir, SETTINGS_PATH), "utf8"));
+export function openHome(dir: string, overrides?: SettingsInput): Home {
+  assertHome(dir);
+  const settings = parseSettings(readFileSync(join(dir, SETTINGS_PATH), "utf8"), overrides);
   makeDirectories(dir);
   for (const lock of GIT_LOCKS) rmSync(join(dir, ".git", lock), { force: true });
   commit(dir, "recover: uncommitted change found at start", ["."]);

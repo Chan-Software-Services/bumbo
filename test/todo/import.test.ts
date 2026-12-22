@@ -2,13 +2,14 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { openHome } from "../../src/home/home.ts";
 import { openTodo } from "../../src/todo/todo.ts";
-import { BUMBO, commits, freshHome, read, testClock, write } from "../support/home.ts";
+import { fakeClock } from "../support/clock.ts";
+import { BUMBO, commits, freshHome, read, write } from "../support/home.ts";
 
 const HAND_KEPT = readFileSync(new URL("../fixtures/hand-kept-today.md", import.meta.url), "utf8");
 
 function emptyTodo() {
   const home = freshHome();
-  const todo = openTodo(openHome(home), testClock("2026-12-18T04:00:00Z").now);
+  const todo = openTodo(openHome(home), fakeClock("2026-12-18T04:00:00Z").now);
   return { home, todo };
 }
 
