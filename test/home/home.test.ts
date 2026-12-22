@@ -1,6 +1,7 @@
 import { readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { git as homeGit } from "../../src/home/git.ts";
 import { createHome, openHome } from "../../src/home/home.ts";
 import { BUMBO, commits, emptyDir, freshHome, git, read, write } from "../support/home.ts";
 
@@ -26,6 +27,11 @@ describe("a fresh home", () => {
       "settings/bumbo.json",
     ]);
     expect(read(home, "SOUL.md")).toBe("You are Bumbo, a made-up voice.\n");
+  });
+
+  // Git's own default leaves loose objects to be lost in a power cut.
+  it("is written by a git that syncs its objects", () => {
+    expect(homeGit(freshHome(), "config", "--get", "core.fsync")).toBe("committed\n");
   });
 
   // A new directory needs its line in the list in src/home/index.ts.

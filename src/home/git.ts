@@ -17,6 +17,10 @@ export function git(dir: string, ...args: string[]): string {
       ...Object.fromEntries(inherited),
       GIT_CONFIG_GLOBAL: "/dev/null",
       GIT_CONFIG_NOSYSTEM: "1",
+      // Git's default leaves a new commit's loose objects to be lost in a power cut.
+      GIT_CONFIG_COUNT: "1",
+      GIT_CONFIG_KEY_0: "core.fsync",
+      GIT_CONFIG_VALUE_0: "committed",
       GIT_AUTHOR_NAME: BUMBO.name,
       GIT_AUTHOR_EMAIL: BUMBO.email,
       GIT_COMMITTER_NAME: BUMBO.name,
