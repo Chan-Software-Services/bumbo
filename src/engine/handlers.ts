@@ -78,20 +78,27 @@ export function handlers({
   todo,
   board,
 }: HandlerDeps): (event: DoorEvent) => Promise<void> {
-  // Every change is answered in code's words, to the one who made it and nobody else.
-  async function write(respond: Respond, change: () => string): Promise<void> {
-    await respond.defer({ ephemeral: true });
-    let answer: string;
+  /** The words of `work`, or else why it could not be done. */
+  function outcome(work: () => string): string {
     try {
-      answer = change();
+      return work();
     } catch (error) {
-      if (!(error instanceof Refusal))
-        console.error(`A change failed: ${(error as Error).message}`);
-      answer =
-        error instanceof Refusal ? error.message : `That failed: ${(error as Error).message}`;
+      if (error instanceof Refusal) return error.message;
+      console.error(`A command or a press failed: ${(error as Error).message}`);
+      return `That failed: ${(error as Error).message}`;
     }
+  }
+
+  // Answered in code's words, to the one who asked and nobody else, in as many messages as it takes.
+  async function reply(respond: Respond, work: () => string): Promise<void> {
+    await respond.defer({ ephemeral: true });
+    await respond.followUp(outcome(work));
+  }
+
+  // A change is answered, and then the brief and the cards show it.
+  async function write(respond: Respond, change: () => string): Promise<void> {
     try {
-      await respond.followUp(answer);
+      await reply(respond, change);
     } finally {
       await board.refresh();
     }
@@ -126,17 +133,9 @@ export function handlers({
   const drop = (numbers: number[]): string => receiptOf("Dropped", todo.drop(numbers));
   const keep = (numbers: number[]): string => receiptOf("Kept", todo.keep(numbers));
 
-  /** Answers a question that changes nothing. */
-  async function tell(respond: Respond, answer: () => string): Promise<void> {
-    let text: string;
-    try {
-      text = answer();
-    } catch (error) {
-      if (!(error instanceof Refusal)) throw error;
-      text = error.message;
-    }
-    await respond.ack(text, { ephemeral: true });
-  }
+  /** Answers, in one message, what changes nothing. */
+  const tell = (respond: Respond, text: string): Promise<void> =>
+    respond.ack(text, { ephemeral: true });
 
   function setZone(zone: string): string {
     if (!IANAZone.isValidZone(zone)) {
@@ -172,14 +171,14 @@ export function handlers({
       case "todo date":
         return write(respond, () => date(option("number"), option("day")));
       case "todo list":
-        return tell(respond, () => listText(todo.read(), home.settings.danielUserId ?? ""));
+        return reply(respond, () => listText(todo.read(), home.settings.danielUserId ?? ""));
       case "zone set":
         return write(respond, () => setZone(option("zone")));
       case "bumbo status":
-        return tell(respond, status);
+        return tell(respond, status());
       case "harness set":
       case "bumbo walk":
-        return tell(respond, () => "Not available yet.");
+        return tell(respond, "Not available yet.");
     }
   }
 

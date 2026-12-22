@@ -20,7 +20,8 @@ A way out is more than a fetch or a send, since Discord itself fetches a link it
 - A session has no way out.
   A closed list `WAYS_OUT` in `src/tools/ways-out.ts` will start empty; adding to it will be a reviewed change with a line in a decision record, and a test will hold that.
 - The outbound guard applies to every message into the door: card and SIN numbers are masked to their last four digits, and in posts, replies and edits link previews are off and so are mentions, but for a ping to Daniel, and every link in outside text or in a tainted session's reply is rewritten so that it is neither fetched nor tappable.
-  An answer to a command or a press is masked and cut only: the door port's `ack` and `followUp` carry no settings for previews or mentions, so the Discord door is to turn both off on every answer.
+  An answer to a command or a press is masked, and one too long for a message is cut when it is an `ack` and sent as several when it is a `followUp`.
+  The door port's `ack` and `followUp` carry no settings for previews or mentions, so the Discord door is to turn both off on every answer.
 - After a turn, code, not the model, will say what changed.
 
 ## Consequences

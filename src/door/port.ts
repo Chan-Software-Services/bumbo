@@ -66,7 +66,7 @@ export interface Visibility {
 export interface Respond {
   ack(text: string, visibility: Visibility): Promise<void>;
   defer(visibility: Visibility): Promise<void>;
-  /** The answer that a `defer` promised: once. */
+  /** The answer that a `defer` promised: more than one when one message cannot hold it. */
   followUp(text: string): Promise<void>;
 }
 

@@ -136,7 +136,6 @@ export function fakeDoor(): FakeDoor {
       },
       followUp: async (text: string) => {
         if (!answer.deferred) violate(answer, "followUp without a defer");
-        if (answer.followedUp) violate(answer, "respond was used twice");
         use("followUp", text);
         answer.followedUp = true;
       },

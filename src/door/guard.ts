@@ -287,9 +287,15 @@ export function guardEdit(message: Message, options: GuardOptions): Message {
 }
 
 /**
- * The text of an answer to a command, select, button or form. It is Bumbo's own, and it stays one
- * message.
+ * The text of the answer that uses up a command, select, button or form. It is Bumbo's own, and it
+ * stays one message.
  */
 export function guardAnswer(text: string, options: GuardOptions): string {
   return cut(outboundScan(text, options));
+}
+
+/** The text of a follow-up, which is Bumbo's own too, as the messages that hold all of it. */
+export function guardFollowUp(text: string, options: GuardOptions): string[] {
+  const scanned = outboundScan(text, options);
+  return scanned.length <= LIMIT ? [scanned] : split(scanned);
 }

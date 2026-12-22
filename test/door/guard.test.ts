@@ -349,7 +349,7 @@ describe("an answer to a command, select, button or form", () => {
     );
   });
 
-  it("is masked and cut in a follow-up", async () => {
+  it("is masked and split in a follow-up", async () => {
     const uses = await answered(async (respond) => {
       await respond.defer({ ephemeral: false });
       await respond.followUp(`SIN 046 454 286\n${"a".repeat(2000)}`);
@@ -357,7 +357,8 @@ describe("an answer to a command, select, button or form", () => {
 
     expect(uses).toEqual([
       { name: "defer", args: [{ ephemeral: false }] },
-      { name: "followUp", args: ["SIN •••• 4286\n…"] },
+      { name: "followUp", args: ["SIN •••• 4286"] },
+      { name: "followUp", args: ["a".repeat(2000)] },
     ]);
   });
 

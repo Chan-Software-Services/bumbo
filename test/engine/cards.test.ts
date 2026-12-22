@@ -134,21 +134,24 @@ describe("the three-day card", () => {
 
     expect(said(dropped)).toEqual([["ack", "This card is out of date."]]);
     expect(said(dated)).toEqual([["ack", "This card is out of date."]]);
-    expect(said(await command(door, "todo", "list"))[0]?.[1]).toContain("1. Oil the gate");
+    expect(said(await command(door, "todo", "list"))[1]?.[1]).toContain("1. Oil the gate");
   });
 
-  it("answers a press with why the to-do cannot be read", async () => {
+  it("answers a press and `/todo list` with why the to-do cannot be read", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const dir = thirdDay();
     const { door } = await start(dir, fakeClock(at(18, "08:00")));
     writeFileSync(join(dir, "todo", "2026-12-18.md"), "not a day file\n");
 
     const kept = await press(door, "card:keep:1:2026-12-18");
+    const listed = await command(door, "todo", "list");
 
-    expect(said(kept)).toMatchObject([
-      ["defer", { ephemeral: true }],
-      ["followUp", expect.stringContaining("I can't read todo/2026-12-18.md line")],
-    ]);
+    for (const answered of [kept, listed]) {
+      expect(said(answered)).toMatchObject([
+        ["defer", { ephemeral: true }],
+        ["followUp", expect.stringContaining("I can't read todo/2026-12-18.md line")],
+      ]);
+    }
   });
 
   it("turns void although its day's file can no longer be read", async () => {

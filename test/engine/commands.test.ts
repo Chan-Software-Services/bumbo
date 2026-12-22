@@ -63,9 +63,7 @@ describe("the slash commands", () => {
       "4. Oil the gate · since Fri 18 Dec",
       "**Dated**: 3. Soap → Sun 27 Dec",
     ].join("\n");
-    expect((await todo("list")).uses).toMatchObject([
-      { name: "ack", args: [list, { ephemeral: true }] },
-    ]);
+    expect(said(await todo("list"))).toEqual(receipt(list));
     expect(texts(door.posts("brief"))).toEqual([`**Fri 18 Dec** · Asia/Taipei\n${list}`]);
   });
 
@@ -119,8 +117,12 @@ describe("the slash commands", () => {
     expect(commits(dir)[0]).toMatch(/: settings: set zone$/);
 
     await command(door, "todo", "add", { text: "Soap" });
-    expect((await command(door, "todo", "list")).uses[0]?.args[0]).toBe(
-      "**To-do** (2 open)\n1. Oil the gate · since Thu 17 Dec\n2. Soap · since Sat 19 Dec",
+    expect(said(await command(door, "todo", "list"))).toEqual(
+      receipt(
+        "**To-do** (2 open)",
+        "1. Oil the gate · since Thu 17 Dec",
+        "2. Soap · since Sat 19 Dec",
+      ),
     );
     expect(firstLines()).toEqual(["**Fri 18 Dec** · Asia/Taipei"]);
 

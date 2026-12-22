@@ -41,12 +41,12 @@ function listed(file: DayFile, clean: (text: string) => string) {
   return { open, openLines, dated };
 }
 
-/** The text with as many items as one message holds, and how many it leaves out. */
+/** The text with as many items as one message holds, which is told how many it leaves out. */
 function fitted(
   open: string[],
   dated: string[],
   text: (open: string[], dated: string[], left: number) => string,
-): { text: string; left: number } {
+): string {
   let openShown = open.length;
   let datedShown = dated.length;
   const left = () => open.length - openShown + dated.length - datedShown;
@@ -56,7 +56,7 @@ function fitted(
     if (datedShown > 0) datedShown -= 1;
     else openShown -= 1;
   }
-  return { text: render(), left: left() };
+  return render();
 }
 
 const heading = (open: string[]): string => `**To-do** (${open.length} open)`;
@@ -67,15 +67,13 @@ export function briefMessage(file: DayFile, facts: BriefFacts): Message {
   const clean = scanner(danielUserId);
   const { open, openLines, dated } = listed(file, clean);
   const empty = open.length === 0 && dated.length === 0;
-  // `/todo list` is one message too, so it is named only when it shows them all.
-  const rest = list(file, danielUserId).left === 0 ? ": /todo list" : ` in todo/${file.day}.md`;
 
-  const { text } = fitted(openLines, dated, (shownOpen, shownDated, left) => {
+  const text = fitted(openLines, dated, (shownOpen, shownDated, left) => {
     const lines = [`${firstLine(file.day)}${empty ? "Nothing on your list." : zone}`];
     if (downAt) lines.push(`(late: Bumbo was down at ${downAt})`);
     if (open.length > 0) lines.push(heading(openLines));
     lines.push(...shownOpen);
-    if (left > 0) lines.push(`…and ${left} more${rest}`);
+    if (left > 0) lines.push(`…and ${left} more: /todo list`);
     if (open.length > OPTIONS) lines.push(`Items past ${OPTIONS}: use /todo done <n>`);
     if (shownDated.length > 0) lines.push(datedLine(shownDated));
     if (openCards > 0) {
@@ -86,21 +84,12 @@ export function briefMessage(file: DayFile, facts: BriefFacts): Message {
   return { text, components: components(open, clean) };
 }
 
-/** The list, as many items as one message holds, as `/todo list` answers with it. */
+/** The whole list, as `/todo list` answers with it. */
 export function listText(file: DayFile, danielUserId: string): string {
-  return list(file, danielUserId).text;
-}
-
-function list(file: DayFile, danielUserId: string): { text: string; left: number } {
   const { openLines, dated } = listed(file, scanner(danielUserId));
-  if (openLines.length + dated.length === 0) return { text: "Nothing on your list.", left: 0 };
-  return fitted(openLines, dated, (shownOpen, shownDated, left) => {
-    const lines = openLines.length > 0 ? [heading(openLines), ...shownOpen] : [];
-    if (shownDated.length > 0) lines.push(datedLine(shownDated));
-    // One answer holds no more, so the rest is left to the day's file.
-    if (left > 0) lines.push(`…and ${left} more in todo/${file.day}.md`);
-    return lines.join("\n");
-  });
+  const lines = openLines.length > 0 ? [heading(openLines), ...openLines] : [];
+  if (dated.length > 0) lines.push(datedLine(dated));
+  return lines.length > 0 ? lines.join("\n") : "Nothing on your list.";
 }
 
 function components(open: Item[], clean: (text: string) => string): Message["components"] {

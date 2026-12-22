@@ -2,6 +2,7 @@ import {
   type GuardOptions,
   guardAnswer,
   guardEdit,
+  guardFollowUp,
   guardMessage,
   outboundScan,
   splitMessage,
@@ -23,7 +24,9 @@ export function guardDoor(door: Door, options: GuardOptions): Door {
   const guardRespond = (respond: Respond): Respond => ({
     ack: (text, visibility) => respond.ack(guardAnswer(text, options), visibility),
     defer: (visibility) => respond.defer(visibility),
-    followUp: (text) => respond.followUp(guardAnswer(text, options)),
+    followUp: async (text) => {
+      for (const piece of guardFollowUp(text, options)) await respond.followUp(piece);
+    },
   });
   const guardModalRespond = (respond: ModalRespond): ModalRespond => ({
     ...guardRespond(respond),

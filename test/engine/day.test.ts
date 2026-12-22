@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { Raised } from "../../src/door/fake.ts";
 import { addAt, start, texts } from "../support/bumbo.ts";
 import { fakeClock } from "../support/clock.ts";
 import { command, home, pick, press, receipt, said, submit } from "../support/daniel.ts";
@@ -119,7 +120,11 @@ describe("a list too long for the brief", () => {
   const many = (count: number, length: number) =>
     Array.from({ length: count }, (_, i) => `Item ${i + 1} `.padEnd(length, "x"));
 
-  it("shows the items that fit and how many more there are", async () => {
+  // What a change or a question was answered with, after its defer: one text per message.
+  const followUps = ({ uses }: Raised) =>
+    uses.filter(({ name }) => name === "followUp").map(({ args }) => String(args[0]));
+
+  it("shows the items that fit, and `/todo list` answers with them all", async () => {
     const dir = home();
     addAt(dir, at(17, "12:00"), many(22, 100));
     const { door } = await start(dir, fakeClock(at(18, "08:00")));
@@ -129,27 +134,24 @@ describe("a list too long for the brief", () => {
     const lines = brief?.text.split("\n") ?? [];
     expect(lines).toHaveLength(2 + 15 + 1);
     expect(lines.at(-2)).toMatch(/^15\. Item 15 x+ · since Thu 17 Dec$/);
-    // `/todo list` is cut too, so the brief sends the reader to the file instead.
-    expect(lines.at(-1)).toBe("…and 7 more in todo/2026-12-18.md");
+    expect(lines.at(-1)).toBe("…and 7 more: /todo list");
 
-    const [answer] = (await command(door, "todo", "list")).uses;
-    const listed = String(answer?.args[0]).split("\n");
-    expect(listed).toHaveLength(1 + 15 + 1);
-    expect(listed.at(-1)).toBe("…and 7 more in todo/2026-12-18.md");
+    const answer = followUps(await command(door, "todo", "list"));
+    expect(answer.every((text) => text.length <= 2000)).toBe(true);
+    expect(answer.join("\n").split("\n").slice(1)).toEqual(
+      many(22, 100).map((text, i) => `${i + 1}. ${text} · since Thu 17 Dec`),
+    );
   });
 
-  it("points at `/todo list` when that shows them all", async () => {
-    const dir = home();
-    addAt(dir, at(17, "12:00"), many(16, 99));
-    const { door } = await start(dir, fakeClock(at(18, "08:00")));
+  it("names every item of a full Add box in its receipt", async () => {
+    const { door } = await start(home(), fakeClock(at(18, "08:00")));
 
-    // The brief's first line leaves room for one item fewer than the list has.
-    const [brief] = door.posts("brief");
-    expect(brief?.text.split("\n").at(-1)).toBe("…and 1 more: /todo list");
+    const answer = followUps(await submit(door, "brief:add", { items: many(20, 195).join("\n") }));
 
-    const [answer] = (await command(door, "todo", "list")).uses;
-    const listed = String(answer?.args[0]).split("\n");
-    expect(listed).toHaveLength(1 + 16);
+    expect(answer.every((text) => text.length <= 2000)).toBe(true);
+    expect(answer.join("\n").split("\n")).toEqual(
+      many(20, 195).map((text, i) => `Added ${i + 1}. ${text}`),
+    );
   });
 
   it("picks from the 25 oldest and says how to reach the rest", async () => {
