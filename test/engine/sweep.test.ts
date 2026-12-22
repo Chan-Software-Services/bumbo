@@ -10,7 +10,9 @@ const at = (day: number, time: string) => `2026-12-${day}T${time}+08:00`;
 
 const dayFiles = (home: string) => readdirSync(join(home, "todo")).sort();
 
-const LATE = " (late: Bumbo was down at 08:00)";
+const NOTHING = "**Fri 18 Dec** · Nothing on your list.";
+
+const firstLines = (messages: { text: string }[]) => texts(messages).map((t) => t.split("\n")[0]);
 
 /** A home whose latest day file is the given day's. */
 function homeWithItemsOn(day: number): string {
@@ -28,7 +30,7 @@ describe("the sweep", () => {
     await clock.advanceTo(at(18, "07:59"));
     expect(door.posts("brief")).toEqual([]);
     await clock.advanceTo(at(18, "08:00"));
-    expect(texts(door.posts("brief"))).toEqual(["The brief for Fri 2026-12-18."]);
+    expect(firstLines(door.posts("brief"))).toEqual(["**Fri 18 Dec** · Asia/Taipei"]);
     await clock.advanceTo(at(18, "23:59"));
     expect(dayFiles(home)).toEqual(["2026-12-17.md", "2026-12-18.md"]);
     await clock.advanceTo(at(19, "00:01"));
@@ -41,10 +43,10 @@ describe("the sweep", () => {
       "2026-12-19.md",
       "2026-12-20.md",
     ]);
-    expect(texts(door.posts("brief"))).toEqual([
-      "The brief for Fri 2026-12-18.",
-      "The brief for Sat 2026-12-19.",
-      "The brief for Sun 2026-12-20.",
+    expect(firstLines(door.posts("brief"))).toEqual([
+      "**Fri 18 Dec** · Asia/Taipei",
+      "**Sat 19 Dec** · Asia/Taipei",
+      "**Sun 20 Dec** · Asia/Taipei",
     ]);
   });
 
@@ -66,13 +68,21 @@ describe("the sweep", () => {
     const { door } = await start(home, fakeClock(at(18, "13:00")));
 
     expect(dayFiles(home)).toEqual(["2026-12-16.md", "2026-12-18.md"]);
-    expect(texts(door.posts("brief"))).toEqual([`The brief for Fri 2026-12-18.${LATE}`]);
+    expect(texts(door.posts("brief"))).toEqual([
+      [
+        "**Fri 18 Dec** · Asia/Taipei",
+        "(late: Bumbo was down at 08:00)",
+        "**To-do** (1 open)",
+        "1. Rice · since Wed 16 Dec",
+        "**Needs you**: 1 card in #needs-you",
+      ].join("\n"),
+    ]);
   });
 
   it("calls a brief posted at noon not yet late", async () => {
     const { door } = await start(freshHome(), fakeClock(at(18, "12:00")));
 
-    expect(texts(door.posts("brief"))).toEqual(["The brief for Fri 2026-12-18."]);
+    expect(texts(door.posts("brief"))).toEqual([NOTHING]);
   });
 
   it("calls no brief late when the brief's own time is after noon", async () => {
@@ -80,7 +90,7 @@ describe("the sweep", () => {
 
     const { door } = await start(home, fakeClock(at(18, "14:00")));
 
-    expect(texts(door.posts("brief"))).toEqual(["The brief for Fri 2026-12-18."]);
+    expect(texts(door.posts("brief"))).toEqual([NOTHING]);
   });
 
   it("takes the settings it is started with over the home's", async () => {

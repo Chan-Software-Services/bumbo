@@ -5,6 +5,7 @@ import { fakeDoor } from "../../src/door/fake.ts";
 import { ntpSynchronized, systemClock } from "../../src/engine/clock.ts";
 import { activity, start, texts } from "../support/bumbo.ts";
 import { fakeClock } from "../support/clock.ts";
+import { command, home, receipt, said } from "../support/daniel.ts";
 import { emptyDir, freshHome, write } from "../support/home.ts";
 
 const EIGHT = "2026-12-18T08:00:00+08:00";
@@ -30,6 +31,17 @@ describe("a start", () => {
     await expect(start(dir, fakeClock(EIGHT))).rejects.toThrow("is not a Bumbo home");
 
     expect(existsSync(join(dir, "store"))).toBe(false);
+  });
+
+  it("finishes answering what is under way before it lets go of the home", async () => {
+    const dir = home();
+    const { bumbo, door } = await start(dir, fakeClock(EIGHT));
+
+    const added = command(door, "todo", "add", { text: "Milk" });
+    await bumbo.close();
+
+    expect(said(await added)).toEqual(receipt("Added 1. Milk"));
+    expect(texts(door.posts("brief"))[0]).toContain("1. Milk");
   });
 
   it("lets go of the home when the door does not close", async () => {

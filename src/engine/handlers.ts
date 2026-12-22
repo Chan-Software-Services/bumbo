@@ -1,0 +1,257 @@
+// What a command, a press, a pick or a box does: the change, its receipt and the brief's edit.
+import { IANAZone } from "luxon";
+import { listText } from "../brief/brief.ts";
+import { type CardSubject, parseSubject, subjectText } from "../brief/card.ts";
+import { receiptOf } from "../brief/receipt.ts";
+import type { DoorEvent, Modal, Respond } from "../door/port.ts";
+import type { Home } from "../home/home.ts";
+import type { Store } from "../store/store.ts";
+import { Refusal } from "../todo/refusal.ts";
+import type { openTodo } from "../todo/todo.ts";
+import type { Log } from "./activity.ts";
+import type { Board } from "./board.ts";
+import { releaseTag } from "./release.ts";
+
+// An add box holds this many items.
+const AT_MOST = 20;
+
+const ADD_BOX: Modal = {
+  customId: "brief:add",
+  title: "Add to the to-do",
+  fields: [
+    {
+      id: "items",
+      label: "One item per line, at most 20",
+      style: "paragraph",
+      required: true,
+      maxLength: 4000,
+    },
+  ],
+};
+
+const DATE_BOX: Modal = {
+  customId: "brief:date",
+  title: "Put an item away until a day",
+  fields: [
+    { id: "number", label: "Number", style: "short", required: true, maxLength: 10 },
+    { id: "day", label: "Day", style: "short", required: true, maxLength: 20 },
+  ],
+};
+
+const cardDateBox = (subject: CardSubject): Modal => ({
+  customId: `card-date:${subjectText(subject)}`,
+  title: "Put it away until a day",
+  fields: [{ id: "day", label: "Day", style: "short", required: true, maxLength: 20 }],
+});
+
+type Command = Extract<DoorEvent, { kind: "command" }>;
+type Press = Extract<DoorEvent, { kind: "button" }>;
+
+export interface HandlerDeps {
+  store: Store;
+  home: Home;
+  log: Log;
+  todo: ReturnType<typeof openTodo>;
+  board: Board;
+}
+
+/** What the activity log calls an event someone tried. */
+function attempted(event: Exclude<DoorEvent, { kind: "message" }>): string {
+  switch (event.kind) {
+    case "command":
+      return `/${event.name} ${event.subcommand}`;
+    case "button":
+      return `a press of ${event.customId}`;
+    case "select":
+      return `a pick on ${event.customId}`;
+    case "modal":
+      return `the box ${event.customId}`;
+  }
+}
+
+export function handlers({
+  store,
+  home,
+  log,
+  todo,
+  board,
+}: HandlerDeps): (event: DoorEvent) => Promise<void> {
+  // Every change is answered in code's words, to the one who made it and nobody else.
+  async function write(respond: Respond, change: () => string): Promise<void> {
+    await respond.defer({ ephemeral: true });
+    let answer: string;
+    try {
+      answer = change();
+    } catch (error) {
+      if (!(error instanceof Refusal))
+        console.error(`A change failed: ${(error as Error).message}`);
+      answer =
+        error instanceof Refusal ? error.message : `That failed: ${(error as Error).message}`;
+    }
+    try {
+      await respond.followUp(answer);
+    } finally {
+      await board.refresh();
+    }
+  }
+
+  /** The numbers Daniel wrote, as in `3, 5`. */
+  function numbersIn(written: string): number[] {
+    const words = written.split(/[,\s]+/).filter(Boolean);
+    if (words.length === 0 || !words.every((word) => /^\d+$/.test(word))) {
+      throw new Refusal("I can't read those numbers: use them like 3, 5.");
+    }
+    return words.map(Number);
+  }
+
+  function add(written: string): string {
+    const items = written
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean);
+    if (items.length > AT_MOST) throw new Refusal(`At most ${AT_MOST} items at a time.`);
+    if (items.length === 0) throw new Refusal("An item needs a text.");
+    return receiptOf("Added", { changed: todo.add(items), skipped: [] });
+  }
+
+  function date(written: string, day: string): string {
+    const [number, ...more] = numbersIn(written);
+    if (number === undefined || more.length > 0) throw new Refusal("Give one number.");
+    return receiptOf("Dated", todo.date(number, day));
+  }
+
+  const done = (numbers: number[]): string => receiptOf("Done", todo.done(numbers));
+  const drop = (numbers: number[]): string => receiptOf("Dropped", todo.drop(numbers));
+  const keep = (numbers: number[]): string => receiptOf("Kept", todo.keep(numbers));
+
+  /** Answers a question that changes nothing. */
+  async function tell(respond: Respond, answer: () => string): Promise<void> {
+    let text: string;
+    try {
+      text = answer();
+    } catch (error) {
+      if (!(error instanceof Refusal)) throw error;
+      text = error.message;
+    }
+    await respond.ack(text, { ephemeral: true });
+  }
+
+  function setZone(zone: string): string {
+    if (!IANAZone.isValidZone(zone)) {
+      throw new Refusal(`I don't know the zone ${zone}: use a name like Asia/Taipei.`);
+    }
+    home.save({ zone });
+    return `Zone: ${zone}.`;
+  }
+
+  function status(): string {
+    const { harness, model } = home.settings;
+    const queued = store.db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE state = 'queued'").get();
+    return [
+      `Release: ${releaseTag()}`,
+      `Harness: ${harness}`,
+      `Model: ${model[harness]}`,
+      "Last self-check: none yet",
+      `Queue: ${queued?.n}`,
+    ].join("\n");
+  }
+
+  async function command({ name, subcommand, options, respond }: Command): Promise<void> {
+    const option = (key: string) => String(options[key] ?? "");
+    switch (`${name} ${subcommand}`) {
+      case "todo add":
+        return write(respond, () => add(option("text")));
+      case "todo done":
+        return write(respond, () => done(numbersIn(option("numbers"))));
+      case "todo drop":
+        return write(respond, () => drop(numbersIn(option("numbers"))));
+      case "todo keep":
+        return write(respond, () => keep(numbersIn(option("numbers"))));
+      case "todo date":
+        return write(respond, () => date(option("number"), option("day")));
+      case "todo list":
+        return tell(respond, () => listText(todo.read(), home.settings.danielUserId ?? ""));
+      case "zone set":
+        return write(respond, () => setZone(option("zone")));
+      case "bumbo status":
+        return tell(respond, status);
+      case "harness set":
+      case "bumbo walk":
+        return tell(respond, () => "Not available yet.");
+    }
+  }
+
+  // A card that has had its answer, or whose day is over, may still have been shown with buttons.
+  async function outOfDate(respond: Respond): Promise<void> {
+    await respond.ack("This card is out of date.", { ephemeral: true });
+    await board.refresh();
+  }
+
+  /** A press on a three-day card, whose id is `card:<button>:<number>:<date>`. */
+  async function onCard({ customId, respond }: Press): Promise<void> {
+    const [, button, ...rest] = customId.split(":");
+    const subject = parseSubject(rest.join(":"));
+    if (!board.isOpen(subject)) return outOfDate(respond);
+    if (button === "keep") return write(respond, () => keep([subject.number]));
+    if (button === "drop") return write(respond, () => drop([subject.number]));
+    if (button === "date") return respond.openModal(cardDateBox(subject));
+  }
+
+  /** The box of a card's Date button, whose id is `card-date:<number>:<date>`. */
+  async function onCardDate(respond: Respond, written: string, day: string): Promise<void> {
+    const subject = parseSubject(written);
+    if (!board.isOpen(subject)) return outOfDate(respond);
+    return write(respond, () => receiptOf("Dated", todo.date(subject.number, day)));
+  }
+
+  async function refuse(event: Exclude<DoorEvent, { kind: "message" }>): Promise<void> {
+    await event.respond.ack("Only Daniel can use Bumbo.", { ephemeral: true });
+    // The id is left to the record: the guard could take one in the line for a card's number.
+    const line = `Refused ${attempted(event)} from someone who is not Daniel.`;
+    await log("refused", line, { userId: event.userId });
+  }
+
+  async function handle(event: DoorEvent): Promise<void> {
+    if (event.userId !== home.settings.danielUserId) {
+      // What others say is not an attempt on anything.
+      return event.kind === "message" ? undefined : refuse(event);
+    }
+    switch (event.kind) {
+      case "command":
+        return command(event);
+      case "button":
+        if (event.customId === "brief:add") return event.respond.openModal(ADD_BOX);
+        if (event.customId === "brief:date") return event.respond.openModal(DATE_BOX);
+        if (event.customId.startsWith("card:")) return onCard(event);
+        return;
+      case "select": {
+        const numbers = event.values.map(Number);
+        if (event.customId === "brief:done") {
+          return write(event.respond, () => done(numbers));
+        }
+        if (event.customId === "brief:drop") {
+          return write(event.respond, () => drop(numbers));
+        }
+        return;
+      }
+      case "modal": {
+        const { items = "", number = "", day = "" } = event.fields;
+        if (event.customId === "brief:add") return write(event.respond, () => add(items));
+        if (event.customId === "brief:date") return write(event.respond, () => date(number, day));
+        if (event.customId.startsWith("card-date:")) {
+          return onCardDate(event.respond, event.customId.slice("card-date:".length), day);
+        }
+        return;
+      }
+    }
+  }
+
+  return async (event) => {
+    // An event that could not be answered must not take the engine down with it.
+    try {
+      await handle(event);
+    } catch (error) {
+      console.error(`Could not answer a ${event.kind}: ${(error as Error).message}`);
+    }
+  };
+}

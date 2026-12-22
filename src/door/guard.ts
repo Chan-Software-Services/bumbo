@@ -8,7 +8,7 @@ export interface GuardOptions {
 }
 
 // Discord takes no longer message than this.
-const LIMIT = 2000;
+export const LIMIT = 2000;
 
 // Digit groups with any kind of space or dash between them.
 const DIGIT_RUN = /\d+(?:[\p{Zs}\p{Pd}\t]+\d+)*/gu;

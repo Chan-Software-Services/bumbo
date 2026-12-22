@@ -50,6 +50,8 @@ export interface Home {
    * When the commit fails this throws and leaves the file as it was.
    */
   write(path: string, content: string, message: string, also?: string[]): void;
+  /** Writes these settings into the settings file and uses them from now on. */
+  save(patch: SettingsInput): void;
 }
 
 /** Makes a home in `dir`. It writes only what is missing, so it never overwrites Daniel's words. */
@@ -89,14 +91,23 @@ export function assertHome(dir: string): void {
  */
 export function openHome(dir: string, overrides?: SettingsInput): Home {
   assertHome(dir);
-  const settings = parseSettings(readFileSync(join(dir, SETTINGS_PATH), "utf8"), overrides);
+  let settings = parseSettings(readFileSync(join(dir, SETTINGS_PATH), "utf8"), overrides);
   makeDirectories(dir);
   for (const lock of GIT_LOCKS) rmSync(join(dir, ".git", lock), { force: true });
   commit(dir, "recover: uncommitted change found at start", ["."]);
 
   const home: Home = {
     dir,
-    settings,
+    get settings() {
+      return settings;
+    },
+    save: (patch) => {
+      const content = home.read(SETTINGS_PATH);
+      const file = `${JSON.stringify(parseSettings(content, patch), null, 2)}\n`;
+      home.write(SETTINGS_PATH, file, `settings: set ${Object.keys(patch).join(", ")}`);
+      // What was just set wins over what was read over the file at the start.
+      settings = parseSettings(file, { ...overrides, ...patch });
+    },
     list: (directory) => readdirSync(join(dir, directory)),
     read: (path) => readFileSync(join(dir, path), "utf8"),
     write: (path, content, message, also = []) => {

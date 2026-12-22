@@ -73,6 +73,11 @@ function fromWord(word: string, today: Day): Day | undefined {
   return undefined;
 }
 
+/** `Fri 18 Dec`, as the brief and the cards write a day. */
+export function shortDay(day: Day): string {
+  return utcDate(day).toFormat("ccc d LLL");
+}
+
 /** `Fri 2026-12-18` */
 export function weekdayDay(day: Day): string {
   return utcDate(day).toFormat("ccc yyyy-MM-dd");

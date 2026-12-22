@@ -1,9 +1,15 @@
+import { COMMANDS } from "../door/commands.ts";
 import type { Door } from "../door/port.ts";
+import { guardDoor } from "../door/wrap.ts";
 import { assertHome, openHome } from "../home/home.ts";
 import type { SettingsInput } from "../home/settings.ts";
 import { openStore, type Store } from "../store/store.ts";
+import { openTodo } from "../todo/todo.ts";
 import { activityLog } from "./activity.ts";
+import { board } from "./board.ts";
 import type { Clock } from "./clock.ts";
+import { handlers } from "./handlers.ts";
+import { pinger } from "./ping.ts";
 import { sweeper } from "./sweep.ts";
 
 const SWEEP_EVERY = 60_000;
@@ -24,7 +30,7 @@ export interface BumboOptions {
 
 /** A running engine. */
 export interface Bumbo {
-  /** Stops the sweeps, lets the one under way end, and lets go of the home. */
+  /** Stops the sweeps, lets what is under way end, and lets go of the home. */
   close(): Promise<void>;
 }
 
@@ -44,12 +50,30 @@ export async function startBumbo(options: BumboOptions): Promise<Bumbo> {
   }
 }
 
-async function run(store: Store, { homeDir, door, clock, settings }: BumboOptions): Promise<Bumbo> {
+async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
+  const { homeDir, clock, settings } = options;
   // Under the store's lock, as `openHome` asks.
   const home = openHome(homeDir, settings);
-  await door.connect(async () => {});
+  const door = guardDoor(options.door, { danielUserId: home.settings.danielUserId ?? "" });
   const log = activityLog(store, door, clock);
-  const sweep = sweeper({ store, home, door, clock, log });
+  const todo = openTodo(home, () => clock.now());
+  const shown = board({ store, home, door, clock, todo });
+  const handle = handlers({ store, home, log, todo, board: shown });
+  // The events being answered, each of which may still have the store to write.
+  const answering = new Set<Promise<void>>();
+  await door.connect((event) => {
+    const answered = handle(event).finally(() => answering.delete(answered));
+    answering.add(answered);
+    return answered;
+  });
+  // The commands of the last start stay registered, so a failure here must not stop this one.
+  try {
+    await door.registerCommands(COMMANDS);
+  } catch (error) {
+    console.error(`Could not register the commands: ${(error as Error).message}`);
+  }
+  const pings = pinger({ store, home, door, clock });
+  const sweep = sweeper({ store, home, door, clock, log, todo, board: shown, pings });
 
   let closed = false;
   let cancel: (() => void) | undefined;
@@ -102,6 +126,7 @@ async function run(store: Store, { homeDir, door, clock, settings }: BumboOption
       closed = true;
       cancel?.();
       await working;
+      await Promise.all(answering);
       try {
         await door.close();
       } finally {

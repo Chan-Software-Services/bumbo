@@ -1,12 +1,16 @@
+import { type CardSubject, parseSubject, subjectText } from "../brief/card.ts";
 import type { Door } from "../door/port.ts";
 import type { Home } from "../home/home.ts";
 import type { Store } from "../store/store.ts";
 import { firingState } from "../store/values.ts";
 import { type Day, dayIn, timeIn, weekdayDay } from "../todo/dates.ts";
 import { Refusal } from "../todo/refusal.ts";
-import { openTodo } from "../todo/todo.ts";
+import { threeDayItems } from "../todo/rules.ts";
+import type { openTodo } from "../todo/todo.ts";
 import { type Log, tryPost } from "./activity.ts";
+import type { Board } from "./board.ts";
 import type { Clock } from "./clock.ts";
+import type { Pinger } from "./ping.ts";
 
 /** How far the wall clock may run ahead of the monotonic one between two sweeps. */
 const JUMP_THRESHOLD = 120_000;
@@ -22,6 +26,9 @@ export interface SweepDeps {
   door: Door;
   clock: Clock;
   log: Log;
+  todo: ReturnType<typeof openTodo>;
+  board: Board;
+  pings: Pinger;
 }
 
 /**
@@ -29,17 +36,36 @@ export interface SweepDeps {
  * `firings` table holds what has: `started` before a trigger acts, `done` after, so one that failed
  * or was cut short is tried again.
  */
-export function sweeper({ store, home, door, clock, log }: SweepDeps): () => Promise<void> {
-  const todo = openTodo(home, () => clock.now());
+export function sweeper(deps: SweepDeps): () => Promise<void> {
+  const { store, home, door, clock, log, todo, board, pings } = deps;
   const { db } = store;
   let last: { wall: number; monotonic: number } | undefined;
 
-  async function fire(trigger: string, period: Day, act: () => Promise<string>): Promise<void> {
+  // What fails is logged and tried again by a later sweep, and a to-do that cannot be read is told.
+  async function attempt(what: string, work: () => Promise<void>): Promise<void> {
+    try {
+      await work();
+    } catch (error) {
+      console.error(`${what} failed: ${(error as Error).message}`);
+      if (error instanceof Refusal) await tell(error.message);
+    }
+  }
+
+  /**
+   * Fires a trigger unless it has for this period, and says whether it now has. `act` returns the
+   * line for the log, and `retry` tells it that an earlier try was begun and not finished.
+   */
+  async function fire(
+    trigger: string,
+    period: string,
+    act: (retry: boolean) => Promise<string>,
+  ): Promise<boolean> {
     const row = db
       .prepare("SELECT state FROM firings WHERE trigger = ? AND period = ?")
       .get(trigger, period);
-    if (row && firingState(row.state) !== "started") return;
-    try {
+    if (row && firingState(row.state) !== "started") return true;
+    let fired = false;
+    await attempt(`The ${trigger} trigger`, async () => {
       if (!row) {
         db.prepare("INSERT INTO firings (trigger, period, state, at) VALUES (?, ?, ?, ?)").run(
           trigger,
@@ -48,18 +74,17 @@ export function sweeper({ store, home, door, clock, log }: SweepDeps): () => Pro
           clock.now().toISOString(),
         );
       }
-      const line = await act();
+      const line = await act(row !== undefined);
       db.prepare("UPDATE firings SET state = ?, at = ? WHERE trigger = ? AND period = ?").run(
         "done",
         clock.now().toISOString(),
         trigger,
         period,
       );
+      fired = true;
       await log("firing", line, { trigger, period });
-    } catch (error) {
-      console.error(`The ${trigger} trigger failed: ${(error as Error).message}`);
-      if (error instanceof Refusal) await tell(error.message);
-    }
+    });
+    return fired;
   }
 
   // Once for each thing wrong, however many sweeps and starts find it.
@@ -70,17 +95,48 @@ export function sweeper({ store, home, door, clock, log }: SweepDeps): () => Pro
 
   async function dayEnd(day: Day): Promise<string> {
     todo.endDay();
+    await board.endCards();
     store.meta.delete(REFUSED);
     return `Ran the day end for ${weekdayDay(day)}.`;
   }
 
-  async function brief(day: Day, time: string): Promise<string> {
+  async function brief(day: Day, time: string, retry: boolean): Promise<string> {
     const { briefTime } = home.settings;
     // A brief set for the afternoon is not late at its own time.
     const late = briefTime < NOON && time > NOON;
-    const mark = late ? ` (late: Bumbo was down at ${briefTime})` : "";
-    await door.post("brief", { text: `The brief for ${weekdayDay(day)}.${mark}` });
+    await board.postBrief(day, late ? briefTime : undefined, retry);
     return `Posted the brief for ${weekdayDay(day)}.`;
+  }
+
+  async function ask(subject: CardSubject): Promise<void> {
+    await fire("three-day", subjectText(subject), async (retry) => {
+      const { number } = subject;
+      const item = await board.postCard(subject, retry);
+      return item ? `Asked about ${number}. ${item.text}.` : `No card for item ${number}.`;
+    });
+  }
+
+  async function askAbout(day: Day): Promise<void> {
+    for (const { number } of threeDayItems(todo.read())) await ask({ number, day });
+  }
+
+  // A card begun and not finished may have been sent, and without its row would keep its buttons,
+  // though its item needs no asking now or its day is over.
+  async function finishAsking(): Promise<void> {
+    const begun = db
+      .prepare("SELECT period FROM firings WHERE trigger = 'three-day' AND state = 'started'")
+      .all();
+    for (const { period } of begun) await ask(parseSubject(String(period)));
+  }
+
+  // The to-do's day. One that cannot be read leaves the zone's date, so that its refusal is told.
+  function currentDay(day: Day): Day {
+    try {
+      return todo.read().day;
+    } catch (error) {
+      if (error instanceof Refusal) return day;
+      throw error;
+    }
   }
 
   // How far the wall clock has jumped ahead since the sweep before this one.
@@ -107,7 +163,17 @@ export function sweeper({ store, home, door, clock, log }: SweepDeps): () => Pro
     const day = dayIn(zone, now);
     const time = timeIn(zone, now);
 
+    // Before the day end, which voids the cards that are there.
+    await attempt("Finishing the cards begun", finishAsking);
     await fire("day-end", day, () => dayEnd(day));
-    if (time >= briefTime) await fire("brief", day, () => brief(day, time));
+    // After a switch to a zone that is a day behind, the day stays where it was until the zone
+    // catches up: there is no brief to post for a day already gone.
+    if (time >= briefTime && day === currentDay(day)) {
+      const briefed = await fire("brief", day, (retry) => brief(day, time, retry));
+      // The cards come after the day's brief.
+      if (briefed) await attempt("Asking about old items", () => askAbout(day));
+    }
+    await attempt("Bringing Discord up to date", () => board.mend());
+    await attempt("Sending a held ping", () => pings.flush());
   };
 }
