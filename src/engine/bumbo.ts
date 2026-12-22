@@ -52,6 +52,9 @@ export async function startBumbo(options: BumboOptions): Promise<Bumbo> {
 
 async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
   const { homeDir, clock, settings } = options;
+  const launched = clock.monotonic();
+  // By the monotonic clock, so that a wall clock put right since the start moves this time with it.
+  const startedAt = () => new Date(clock.now().getTime() - (clock.monotonic() - launched));
   // Under the store's lock, as `openHome` asks.
   const home = openHome(homeDir, settings);
   const door = guardDoor(options.door, { danielUserId: home.settings.danielUserId ?? "" });
@@ -79,7 +82,7 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
     console.error(`Could not register the commands: ${(error as Error).message}`);
   }
   const pings = pinger({ store, home, door, clock });
-  const sweep = sweeper({ store, home, door, clock, log, todo, board: shown, pings });
+  const sweep = sweeper({ store, home, door, clock, startedAt, log, todo, board: shown, pings });
 
   let closed = false;
   let cancel: (() => void) | undefined;

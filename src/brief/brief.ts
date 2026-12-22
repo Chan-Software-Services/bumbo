@@ -13,8 +13,8 @@ export interface BriefFacts {
   zone: string;
   /** How many cards wait in `#needs-you`. */
   openCards: number;
-  /** The brief's time, when a morning brief was posted after noon. */
-  downAt?: string;
+  /** The line that marks a morning brief posted after noon. */
+  late?: string;
   danielUserId: string;
 }
 
@@ -63,14 +63,14 @@ const heading = (open: string[]): string => `**To-do** (${open.length} open)`;
 const datedLine = (dated: string[]): string => `**Dated**: ${dated.join(" · ")}`;
 
 export function briefMessage(file: DayFile, facts: BriefFacts): Message {
-  const { zone, openCards, downAt, danielUserId } = facts;
+  const { zone, openCards, late, danielUserId } = facts;
   const clean = scanner(danielUserId);
   const { open, openLines, dated } = listed(file, clean);
   const empty = open.length === 0 && dated.length === 0;
 
   const text = fitted(openLines, dated, (shownOpen, shownDated, left) => {
     const lines = [`${firstLine(file.day)}${empty ? "Nothing on your list." : zone}`];
-    if (downAt) lines.push(`(late: Bumbo was down at ${downAt})`);
+    if (late) lines.push(late);
     if (open.length > 0) lines.push(heading(openLines));
     lines.push(...shownOpen);
     if (left > 0) lines.push(`…and ${left} more: /todo list`);

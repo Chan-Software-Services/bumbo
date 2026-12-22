@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { activity, addAt, start, texts } from "../support/bumbo.ts";
 import { fakeClock } from "../support/clock.ts";
+import { command, home } from "../support/daniel.ts";
 import { freshHome, read, write } from "../support/home.ts";
 
 // Every time is Taipei's, the home's zone.
@@ -83,6 +84,48 @@ describe("the sweep", () => {
     const { door } = await start(freshHome(), fakeClock(at(18, "12:00")));
 
     expect(texts(door.posts("brief"))).toEqual([NOTHING]);
+  });
+
+  it("says only that a brief is late when Discord was down at its time", async () => {
+    const clock = fakeClock(at(18, "07:59"));
+    const { door } = await start(freshHome(), clock);
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const post = door.post;
+    door.post = (channel, message) => {
+      if (channel === "brief") door.failNext(1);
+      return post(channel, message);
+    };
+
+    await clock.advanceTo(at(18, "12:00"));
+    door.post = post;
+    await clock.advance(60_000);
+
+    expect(texts(door.posts("brief"))).toEqual([`${NOTHING}\n(late)`]);
+    error.mockRestore();
+  });
+
+  it("says only that a brief is late when a zone switch makes it so", async () => {
+    const clock = fakeClock(at(18, "02:00"));
+    const { door } = await start(home(), clock);
+
+    // 12:00 in Auckland, where this start was at 07:00.
+    await clock.advanceTo(at(18, "07:00"));
+    await command(door, "zone", "set", { zone: "Pacific/Auckland" });
+    await clock.advance(60_000);
+
+    expect(texts(door.posts("brief"))).toEqual([`${NOTHING}\n(late)`]);
+  });
+
+  it("goes by the confirmed time of its start to say that it was down", async () => {
+    let synchronized = false;
+    const clock = fakeClock(at(18, "07:00"), async () => synchronized);
+    const { door } = await start(freshHome(), clock);
+
+    clock.set(at(18, "13:00"));
+    synchronized = true;
+    await clock.advance(5000);
+
+    expect(texts(door.posts("brief"))).toEqual([`${NOTHING}\n(late: Bumbo was down at 08:00)`]);
   });
 
   it("calls no brief late when the brief's own time is after noon", async () => {

@@ -84,7 +84,7 @@ export function board({ store, home, door, clock, todo }: BoardDeps) {
     return briefMessage(file, {
       zone: home.settings.zone,
       openCards: waitingCards(file.day),
-      downAt: typeof late === "string" ? late : undefined,
+      late: typeof late === "string" ? late : undefined,
       danielUserId: danielUserId(),
     });
   }
@@ -103,13 +103,13 @@ export function board({ store, home, door, clock, todo }: BoardDeps) {
   }
 
   /** `retry` says that an earlier try may have sent some of it already. */
-  async function postBrief(day: Day, downAt: string | undefined, retry: boolean): Promise<void> {
+  async function postBrief(day: Day, late: string | undefined, retry: boolean): Promise<void> {
     if (hasBrief(day)) return;
     const sent = retry ? await sentBrief(day) : undefined;
     // Kept with the firing, so that every later edit of the brief says it too.
-    if (downAt && !sent) {
+    if (late && !sent) {
       db.prepare("UPDATE firings SET detail = ? WHERE trigger = 'brief' AND period = ?").run(
-        downAt,
+        late,
         day,
       );
     }
@@ -235,9 +235,9 @@ export function board({ store, home, door, clock, todo }: BoardDeps) {
   }
 
   return {
-    /** `downAt` is the brief's time, when a morning brief goes out after noon. */
-    postBrief: (day: Day, downAt: string | undefined, retry: boolean) =>
-      inTurn(() => postBrief(day, downAt, retry)),
+    /** `late` is the line that marks a morning brief going out after noon. */
+    postBrief: (day: Day, late: string | undefined, retry: boolean) =>
+      inTurn(() => postBrief(day, late, retry)),
     adoptBrief: (day: Day) => inTurn(() => adoptBrief(day)),
     postCard: (subject: CardSubject, retry: boolean) => inTurn(() => postCard(subject, retry)),
     refresh: () => inTurn(refresh),

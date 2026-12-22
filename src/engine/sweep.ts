@@ -25,6 +25,8 @@ export interface SweepDeps {
   home: Home;
   door: Door;
   clock: Clock;
+  /** When this start of the engine came, by the clock as it reads now. */
+  startedAt: () => Date;
   log: Log;
   todo: Todo;
   board: Board;
@@ -37,7 +39,7 @@ export interface SweepDeps {
  * or was cut short is tried again.
  */
 export function sweeper(deps: SweepDeps): () => Promise<void> {
-  const { store, home, door, clock, log, todo, board, pings } = deps;
+  const { store, home, door, clock, startedAt, log, todo, board, pings } = deps;
   const { db } = store;
   let last: { wall: number; monotonic: number } | undefined;
 
@@ -101,11 +103,18 @@ export function sweeper(deps: SweepDeps): () => Promise<void> {
     return `Ran the day end for ${weekdayDay(day)}.`;
   }
 
+  // The line that marks a brief sent late. One set for the afternoon is not late at its own time, and
+  // Bumbo was down at the brief's time only if it started after it.
+  function lateMark(day: Day, time: string): string | undefined {
+    const { zone, briefTime } = home.settings;
+    if (briefTime >= NOON || time <= NOON) return undefined;
+    const start = startedAt();
+    const down = `${dayIn(zone, start)} ${timeIn(zone, start)}` > `${day} ${briefTime}`;
+    return down ? `(late: Bumbo was down at ${briefTime})` : "(late)";
+  }
+
   async function brief(day: Day, time: string, retry: boolean): Promise<string> {
-    const { briefTime } = home.settings;
-    // A brief set for the afternoon is not late at its own time.
-    const late = briefTime < NOON && time > NOON;
-    await board.postBrief(day, late ? briefTime : undefined, retry);
+    await board.postBrief(day, lateMark(day, time), retry);
     return `Posted the brief for ${weekdayDay(day)}.`;
   }
 
