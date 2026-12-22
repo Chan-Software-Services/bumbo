@@ -106,7 +106,10 @@ describe("the slash commands", () => {
     expect(said(await zone("Asia/Tokyo"))).toEqual(receipt("Zone: Asia/Tokyo."));
     expect(firstLines()).toEqual(["**Fri 18 Dec** · Asia/Tokyo"]);
 
-    // At 02:00 on the 19th in Taipei it is still the 18th in Los Angeles.
+    expect(said(await zone("Asia/Taipei"))).toEqual(receipt("Zone: Asia/Taipei."));
+
+    // At 02:00 on the 19th in Taipei it is still the 18th in Los Angeles. It stands in for
+    // Vancouver, whose winter offset differs between releases of the zone data.
     await clock.advanceTo(at(19, "02:00"));
     expect(said(await zone("America/Los_Angeles"))).toEqual(receipt("Zone: America/Los_Angeles."));
     expect(JSON.parse(read(dir, "settings/bumbo.json"))).toMatchObject({
@@ -119,13 +122,13 @@ describe("the slash commands", () => {
     expect((await command(door, "todo", "list")).uses[0]?.args[0]).toBe(
       "**To-do** (2 open)\n1. Vacuum · since Thu 17 Dec\n2. Soap · since Sat 19 Dec",
     );
-    expect(firstLines()).toEqual(["**Fri 18 Dec** · Asia/Tokyo"]);
+    expect(firstLines()).toEqual(["**Fri 18 Dec** · Asia/Taipei"]);
 
     await clock.advanceTo("2026-12-19T07:59-08:00");
     expect(firstLines()).toHaveLength(1);
     await clock.advanceTo("2026-12-19T08:00-08:00");
     expect(firstLines()).toEqual([
-      "**Fri 18 Dec** · Asia/Tokyo",
+      "**Fri 18 Dec** · Asia/Taipei",
       "**Sat 19 Dec** · America/Los_Angeles",
     ]);
   });
