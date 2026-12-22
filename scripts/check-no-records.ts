@@ -18,10 +18,10 @@ const ALLOWED_ROOT_FILES = new Set([
   "vitest.config.ts",
 ]);
 
-const DAY_FILE = /todo\/\d{4}-\d{2}-\d{2}\.md/;
+const DAY_FILE = /todo\/\d{4}-\d{2}-\d{2}\.md/i;
 // A database with SQLite's side files and the copies an update or a person makes of it.
-const DATABASE_FILE = /\.db(-wal|-shm|-journal|\.restore|\.partial|\.bak)*$/i;
-const ENVIRONMENT_FILE = /\.env($|\.)/i;
+const DATABASE_FILE = /\.(db|sqlite)(-wal|-shm|-journal|\.restore|\.partial|\.bak)*$/i;
+const ENVIRONMENT_FILE = /\.env($|\.|rc$)/i;
 
 interface Needle {
   name: string;

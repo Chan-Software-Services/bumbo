@@ -119,6 +119,7 @@ describe("check-no-records", () => {
     "docs/todo/2026-01-01.md",
     "test/todo/2026-01-01.md",
     "docs/my-todo/2026-01-01.md",
+    "docs/Todo/2026-01-01.MD",
   ])("refuses the day file %s", (path) => {
     const result = check(makeRepo({ ...cleanTree, [path]: "made up\n" }));
 
@@ -135,6 +136,7 @@ describe("check-no-records", () => {
     "src/bumbo.db.restore.partial-shm",
     "src/bumbo.db.bak",
     "src/BUMBO.DB",
+    "src/bumbo.sqlite",
   ])("refuses the database file %s", (path) => {
     const result = check(makeRepo({ ...cleanTree, [path]: "made up\n" }));
 
@@ -142,15 +144,19 @@ describe("check-no-records", () => {
     expect(result.status).toBe(1);
   });
 
-  it.each([".env", "src/.env.local", "deploy/secrets.env", "src/secrets.env.bak", "src/.ENV"])(
-    "refuses the environment file %s",
-    (path) => {
-      const result = check(makeRepo({ ...cleanTree, [path]: "NAME=made-up\n" }));
+  it.each([
+    ".env",
+    "src/.env.local",
+    "deploy/secrets.env",
+    "src/secrets.env.bak",
+    "src/.ENV",
+    "src/.envrc",
+  ])("refuses the environment file %s", (path) => {
+    const result = check(makeRepo({ ...cleanTree, [path]: "NAME=made-up\n" }));
 
-      expect(result.output).toContain(`${path}: an environment file`);
-      expect(result.status).toBe(1);
-    },
-  );
+    expect(result.output).toContain(`${path}: an environment file`);
+    expect(result.status).toBe(1);
+  });
 
   it.each([
     ["a Discord bot token", tokenShape],
