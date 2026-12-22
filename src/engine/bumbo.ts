@@ -56,7 +56,13 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
   const home = openHome(homeDir, settings);
   const door = guardDoor(options.door, { danielUserId: home.settings.danielUserId ?? "" });
   const log = activityLog(store, door, clock);
-  const todo = openTodo(home, () => clock.now());
+  // A day that a wrong clock ended would never come back, so no change ends one before the sweeps run.
+  let trusted = false;
+  const todo = openTodo(
+    home,
+    () => clock.now(),
+    () => trusted,
+  );
   const shown = board({ store, home, door, clock, todo });
   const handle = handlers({ store, home, log, todo, board: shown });
   // The events being answered, each of which may still have the store to write.
@@ -90,6 +96,7 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
   }
 
   async function sweepOn(): Promise<void> {
+    trusted = true;
     // A sweep that failed says so, and the next one still runs.
     try {
       await sweep();

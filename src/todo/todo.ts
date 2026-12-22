@@ -31,9 +31,10 @@ const LIVE: ItemState[] = ["open", "dated"];
  * The to-do in a home. The latest day file is the truth, read anew each time, so a hand edit that
  * parses is honoured; one that does not makes every call here but `readDay` throw a `Refusal`
  * naming the line.
- * A day is today in the settings' zone, and never earlier than the latest file's.
+ * A day is today in the settings' zone, and never earlier than the latest file's. While `trusted`
+ * says that the clock is not to be believed, the day stays the latest file's.
  */
-export function openTodo(home: Home, clock: () => Date) {
+export function openTodo(home: Home, clock: () => Date, trusted = () => true) {
   const today = (): Day => dayIn(home.settings.zone, clock());
 
   const dayFiles = (): string[] => home.list("todo").filter((entry) => DAY_FILE.test(entry));
@@ -69,7 +70,7 @@ export function openTodo(home: Home, clock: () => Date) {
     const { zone } = home.settings;
     const day = today();
     if (!file) return { day, zone, next: 1, items: [] };
-    return day > file.day ? carryTo(file, day, zone) : file;
+    return trusted() && day > file.day ? carryTo(file, day, zone) : file;
   }
 
   /**
@@ -79,7 +80,7 @@ export function openTodo(home: Home, clock: () => Date) {
   function endDay(): boolean {
     const file = latest();
     const day = today();
-    if (!file || day <= file.day) return false;
+    if (!file || !trusted() || day <= file.day) return false;
     const next = carryTo(file, day, home.settings.zone);
     const carried = next.items.filter((item) => item.state === "open");
     // A hand edit of the day that is ending would otherwise stay uncommitted until the next start.

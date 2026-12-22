@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fakeDoor } from "../../src/door/fake.ts";
 import { ntpSynchronized, systemClock } from "../../src/engine/clock.ts";
-import { activity, start, texts } from "../support/bumbo.ts";
+import { activity, addAt, start, texts } from "../support/bumbo.ts";
 import { fakeClock } from "../support/clock.ts";
 import { command, home, receipt, said } from "../support/daniel.ts";
 import { emptyDir, freshHome, write } from "../support/home.ts";
@@ -117,6 +117,24 @@ describe("the wait for the clock", () => {
     expect(texts(door.posts("activity"))).toContain(UNCONFIRMED);
     await bumbo.close();
     expect(activity(home).map((row) => row.kind)).toContain("clock-unconfirmed");
+  });
+
+  it("lets no change end the day by a clock not yet confirmed", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const dir = home();
+    addAt(dir, "2026-12-18T12:00:00+08:00", ["Oil the gate"]);
+    let confirmed = false;
+    const clock = fakeClock("2026-12-19T01:00:00+08:00", async () => confirmed);
+    const { door } = await start(dir, clock);
+
+    const added = await command(door, "todo", "add", { text: "Press the leaves" });
+    clock.set("2026-12-18T17:00:00+08:00");
+    confirmed = true;
+    await clock.advance(60_000);
+
+    expect(said(added)).toEqual(receipt("Added 2. Press the leaves"));
+    expect(existsSync(join(dir, "todo", "2026-12-19.md"))).toBe(false);
+    expect(texts(door.posts("brief"))).toEqual([expect.stringContaining("**Fri 18 Dec**")]);
   });
 
   it("takes a timedatectl that cannot run for a no", async () => {
