@@ -86,6 +86,49 @@ describe("a start after a crash", () => {
     expect(door.posts("needsYou")).toMatchObject([{ text: "Done on Fri 18 Dec.", components: [] }]);
   });
 
+  it("keeps the answer a card had on its day, though it starts on a later one", async () => {
+    const dir = thirdDay();
+    const door = fakeDoor();
+    const { bumbo } = await start(dir, fakeClock(at(18, "08:00")), { door });
+    await bumbo.close();
+
+    behindItsBack(dir, at(18, "08:05"), (todo) => todo.done([1]));
+    await start(dir, fakeClock(at(19, "07:00")), { door });
+
+    expect(door.posts("needsYou")).toMatchObject([{ text: "Done on Fri 18 Dec.", components: [] }]);
+  });
+
+  it("adopts an earlier day's brief it had posted, and opens its thread", async () => {
+    const dir = thirdDay();
+    const door = await killedAfter("brief", dir);
+
+    const clock = fakeClock(at(19, "07:00"));
+    await start(dir, clock, { door });
+
+    expect(await door.recentOwnPosts("brief", 5)).toMatchObject([
+      { text: expect.stringContaining("18 Dec"), threadId: expect.any(String) },
+    ]);
+    await clock.advanceTo(at(19, "08:00"));
+    expect(door.posts("brief")).toHaveLength(2);
+  });
+
+  it("posts no brief for an earlier day whose brief never went out", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const dir = thirdDay();
+    const door = fakeDoor();
+    const { post } = door;
+    door.post = async () => {
+      throw new Error("Discord is down");
+    };
+    const { bumbo } = await start(dir, fakeClock(at(18, "08:00")), { door });
+    await bumbo.close();
+    door.post = post;
+
+    await start(dir, fakeClock(at(19, "07:00")), { door });
+
+    expect(door.posts("brief")).toEqual([]);
+  });
+
   it("voids a card it had posted on an earlier day", async () => {
     const dir = thirdDay();
     const door = await killedAfter("needsYou", dir);

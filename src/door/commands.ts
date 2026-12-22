@@ -39,8 +39,8 @@ export const COMMANDS: CommandSpec[] = [
   },
   {
     name: "zone",
-    description: "Your time zone",
-    subcommands: [sub("set", "Set your time zone", option("zone", "Like Asia/Taipei"))],
+    description: "Your zone",
+    subcommands: [sub("set", "Set your zone", option("zone", "Like Asia/Taipei"))],
   },
   {
     name: "harness",

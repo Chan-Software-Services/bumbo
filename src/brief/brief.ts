@@ -72,14 +72,14 @@ export function briefMessage(file: DayFile, facts: BriefFacts): Message {
   const { open, openLines, dated } = listed(file, clean);
   const empty = open.length === 0 && dated.length === 0;
 
-  const text = fitted(openLines, dated, (openShown, datedShown, left) => {
+  const text = fitted(openLines, dated, (shownOpen, shownDated, left) => {
     const lines = [`${firstLine(file.day)}${empty ? "Nothing on your list." : zone}`];
     if (downAt) lines.push(`(late: Bumbo was down at ${downAt})`);
     if (open.length > 0) lines.push(heading(openLines));
-    lines.push(...openShown);
+    lines.push(...shownOpen);
     if (left > 0) lines.push(`…and ${left} more: /todo list`);
-    if (open.length > OPTIONS) lines.push("Items past 25: use /todo done <n>");
-    if (datedShown.length > 0) lines.push(datedLine(datedShown));
+    if (open.length > OPTIONS) lines.push(`Items past ${OPTIONS}: use /todo done <n>`);
+    if (shownDated.length > 0) lines.push(datedLine(shownDated));
     if (openCards > 0) {
       lines.push(`**Needs you**: ${openCards} ${openCards === 1 ? "card" : "cards"} in #needs-you`);
     }
@@ -92,9 +92,9 @@ export function briefMessage(file: DayFile, facts: BriefFacts): Message {
 export function listText(file: DayFile, danielUserId: string): string {
   const { openLines, dated } = listed(file, scanner(danielUserId));
   if (openLines.length + dated.length === 0) return "Nothing on your list.";
-  return fitted(openLines, dated, (openShown, datedShown, left) => {
-    const lines = openLines.length > 0 ? [heading(openLines), ...openShown] : [];
-    if (datedShown.length > 0) lines.push(datedLine(datedShown));
+  return fitted(openLines, dated, (shownOpen, shownDated, left) => {
+    const lines = openLines.length > 0 ? [heading(openLines), ...shownOpen] : [];
+    if (shownDated.length > 0) lines.push(datedLine(shownDated));
     // One answer holds no more, so the rest is left to the day's file.
     if (left > 0) lines.push(`…and ${left} more in todo/${file.day}.md`);
     return lines.join("\n");

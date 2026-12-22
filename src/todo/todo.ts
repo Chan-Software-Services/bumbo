@@ -21,6 +21,8 @@ export interface Change {
   skipped: number[];
 }
 
+export type Todo = ReturnType<typeof openTodo>;
+
 const DAY_FILE = /^\d{4}-\d{2}-\d{2}\.md$/;
 
 const LIVE: ItemState[] = ["open", "dated"];
@@ -121,6 +123,17 @@ export function openTodo(home: Home, clock: () => Date) {
   return {
     read,
     endDay,
+
+    /** An earlier day's record, or nothing when it is gone or cannot be read. */
+    readDay(day: Day): DayFile | undefined {
+      if (!dayFiles().includes(`${day}.md`)) return undefined;
+      try {
+        return parseDayFile(home.read(pathOf(day)));
+      } catch (error) {
+        if (!(error instanceof DayFileError)) throw error;
+        return undefined;
+      }
+    },
 
     add(texts: string[]): Item[] {
       // A file that does not parse is what to say first: until it is mended, nothing can be added.

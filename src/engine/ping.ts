@@ -4,6 +4,7 @@ import type { Home } from "../home/home.ts";
 import type { Store } from "../store/store.ts";
 import { dayIn, timeIn } from "../todo/dates.ts";
 import type { Clock } from "./clock.ts";
+import { queue } from "./queue.ts";
 
 export interface PingerDeps {
   store: Store;
@@ -20,8 +21,8 @@ const within = (time: string, [from, to]: [string, string]): boolean =>
 
 export function pinger({ store, home, door, clock }: PingerDeps) {
   const { meta } = store;
-  // One sending at a time, or two would both post the ping at the head of the queue.
-  let turn: Promise<unknown> = Promise.resolve();
+  // One sending at a time, or two would both post the ping that has waited longest.
+  const oneAtATime = queue();
 
   const held = (): string[] => JSON.parse(meta.get("held_pings") ?? "[]");
 
@@ -50,11 +51,7 @@ export function pinger({ store, home, door, clock }: PingerDeps) {
     }
   }
 
-  function flush(): Promise<void> {
-    const next = turn.then(send);
-    turn = next.catch(() => {});
-    return next;
-  }
+  const flush = (): Promise<void> => oneAtATime(send);
 
   return {
     /** Posts `text` in `#needs-you` with a mention of Daniel, or holds it until it may be. */

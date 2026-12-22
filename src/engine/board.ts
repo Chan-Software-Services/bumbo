@@ -9,14 +9,16 @@ import {
   receipt,
   subjectText,
 } from "../brief/card.ts";
-import { outboundScan } from "../door/guard.ts";
+import { guardMessage } from "../door/guard.ts";
 import type { Door, Message, MessageRef } from "../door/port.ts";
 import type { Home } from "../home/home.ts";
 import type { Store } from "../store/store.ts";
 import { type Day, shortDay } from "../todo/dates.ts";
 import type { DayFile, Item } from "../todo/format.ts";
-import type { openTodo } from "../todo/todo.ts";
+import { Refusal } from "../todo/refusal.ts";
+import type { Todo } from "../todo/todo.ts";
 import type { Clock } from "./clock.ts";
+import { queue } from "./queue.ts";
 
 // How far back a post is looked for that was sent before its row was written.
 const LOOK_BACK = 20;
@@ -26,7 +28,7 @@ export interface BoardDeps {
   home: Home;
   door: Door;
   clock: Clock;
-  todo: ReturnType<typeof openTodo>;
+  todo: Todo;
 }
 
 export type Board = ReturnType<typeof board>;
@@ -40,15 +42,9 @@ interface Card {
 export function board({ store, home, door, clock, todo }: BoardDeps) {
   const { db } = store;
   // One write to Discord at a time, or a change made while the brief was going out would miss it.
-  let turn: Promise<unknown> = Promise.resolve();
+  const inTurn = queue();
   // Whether Discord may show less than is so: after a start, and after an edit that failed.
   let stale = true;
-
-  function inTurn<T>(work: () => Promise<T>): Promise<T> {
-    const next = turn.then(work);
-    turn = next.catch(() => {});
-    return next;
-  }
 
   const danielUserId = () => home.settings.danielUserId ?? "";
 
@@ -65,8 +61,13 @@ export function board({ store, home, door, clock, todo }: BoardDeps) {
       .map((row) => ({
         id: Number(row.id),
         subject: parseSubject(String(row.subject)),
-        ref: { channelId: String(row.channel_id), messageId: String(row.message_id) },
+        ref: refOf(row),
       }));
+
+  const refOf = (row: Record<string, unknown>): MessageRef => ({
+    channelId: String(row.channel_id),
+    messageId: String(row.message_id),
+  });
 
   const itemOf = (file: DayFile, number: number): Item | undefined =>
     file.items.find((item) => item.number === number);
@@ -83,12 +84,23 @@ export function board({ store, home, door, clock, todo }: BoardDeps) {
     });
   }
 
+  const hasBrief = (day: Day): boolean =>
+    db.prepare("SELECT 1 FROM day_posts WHERE day = ?").get(day) !== undefined;
+
+  const sentBrief = async (day: Day) =>
+    (await door.recentOwnPosts("brief", LOOK_BACK)).find(({ text }) => isBriefOf(day, text));
+
+  async function keepBrief(day: Day, ref: MessageRef, threadId: string | undefined): Promise<void> {
+    const thread = threadId ?? (await door.startThread(ref, shortDay(day)));
+    db.prepare(
+      "INSERT INTO day_posts (day, channel_id, message_id, thread_id) VALUES (?, ?, ?, ?)",
+    ).run(day, ref.channelId, ref.messageId, thread);
+  }
+
   /** `retry` says that an earlier try may have sent some of it already. */
   async function postBrief(day: Day, downAt: string | undefined, retry: boolean): Promise<void> {
-    if (db.prepare("SELECT 1 FROM day_posts WHERE day = ?").get(day)) return;
-    const sent = retry
-      ? (await door.recentOwnPosts("brief", LOOK_BACK)).find(({ text }) => isBriefOf(day, text))
-      : undefined;
+    if (hasBrief(day)) return;
+    const sent = retry ? await sentBrief(day) : undefined;
     // Kept with the firing, so that every later edit of the brief says it too.
     if (downAt && !sent) {
       db.prepare("UPDATE firings SET detail = ? WHERE trigger = 'brief' AND period = ?").run(
@@ -96,13 +108,17 @@ export function board({ store, home, door, clock, todo }: BoardDeps) {
         day,
       );
     }
-    const ref = sent?.ref ?? (await door.post("brief", brief(day)));
-    const threadId = sent?.threadId ?? (await door.startThread(ref, shortDay(day)));
-    db.prepare(
-      "INSERT INTO day_posts (day, channel_id, message_id, thread_id) VALUES (?, ?, ?, ?)",
-    ).run(day, ref.channelId, ref.messageId, threadId);
+    await keepBrief(day, sent?.ref ?? (await door.post("brief", brief(day))), sent?.threadId);
     // What was found may be older than the to-do.
     stale ||= sent !== undefined;
+  }
+
+  /** The brief of a day that is over: kept if it went out, and left as it was sent. */
+  async function adoptBrief(day: Day): Promise<boolean> {
+    if (hasBrief(day)) return true;
+    const sent = await sentBrief(day);
+    if (sent) await keepBrief(day, sent.ref, sent.threadId);
+    return sent !== undefined;
   }
 
   /** Puts an item to Daniel, and returns it, unless it needs no asking any more. */
@@ -127,9 +143,9 @@ export function board({ store, home, door, clock, todo }: BoardDeps) {
     return item;
   }
 
-  async function sentCard({ text }: Message): Promise<MessageRef | undefined> {
+  async function sentCard(message: Message): Promise<MessageRef | undefined> {
     // What was sent is what the guard made of it.
-    const written = outboundScan(text, { danielUserId: danielUserId() });
+    const written = guardMessage(message, { danielUserId: danielUserId() }).text;
     const posts = await door.recentOwnPosts("needsYou", LOOK_BACK);
     return posts.find((post) => post.text === written)?.ref;
   }
@@ -150,22 +166,42 @@ export function board({ store, home, door, clock, todo }: BoardDeps) {
   }
 
   async function showCard(file: DayFile, card: Card): Promise<void> {
-    const item = itemOf(file, card.subject.number);
-    const today = card.subject.day === file.day;
+    const { number, day } = card.subject;
+    const over = day < file.day;
+    // A day that is over has its answers in its own file: what was done or dropped stays there.
+    const record = over ? todo.readDay(day) : file;
+    const item = record && itemOf(record, number);
     if (!item) {
-      if (today) await close(card, "answered", "No longer on your list.", null);
+      if (!over) await close(card, "answered", "No longer on your list.", null);
       return;
     }
-    const words = receipt(item, card.subject.day);
+    const words = receipt(item, day);
     if (words) await close(card, "answered", words, words);
-    else if (today) await door.edit(card.ref, question(item, file.day));
+    else if (!over) await door.edit(card.ref, question(item, file.day));
+  }
+
+  // A card's row may be behind the to-do, so both say whether a press can still answer it.
+  function isAsking(subject: CardSubject): boolean {
+    const open = db
+      .prepare("SELECT 1 FROM cards WHERE kind = 'three-day' AND subject = ? AND state = 'open'")
+      .get(subjectText(subject));
+    if (!open) return false;
+    let file: DayFile;
+    try {
+      file = todo.read();
+    } catch (error) {
+      // The change that was asked for then says why the to-do cannot be read.
+      if (error instanceof Refusal) return true;
+      throw error;
+    }
+    const item = itemOf(file, subject.number);
+    return subject.day >= file.day && item !== undefined && !receipt(item, subject.day);
   }
 
   async function editBrief(day: Day): Promise<void> {
     const post = db.prepare("SELECT channel_id, message_id FROM day_posts WHERE day = ?").get(day);
     if (!post) return;
-    const ref = { channelId: String(post.channel_id), messageId: String(post.message_id) };
-    await door.edit(ref, brief(day));
+    await door.edit(refOf(post), brief(day));
   }
 
   // One message that cannot be edited must not leave the others as they were.
@@ -201,6 +237,7 @@ export function board({ store, home, door, clock, todo }: BoardDeps) {
     /** `downAt` is the brief's time, when it is late because Bumbo was down then. */
     postBrief: (day: Day, downAt: string | undefined, retry: boolean) =>
       inTurn(() => postBrief(day, downAt, retry)),
+    adoptBrief: (day: Day) => inTurn(() => adoptBrief(day)),
     postCard: (subject: CardSubject, retry: boolean) => inTurn(() => postCard(subject, retry)),
     refresh: () => inTurn(refresh),
     /** Makes good what Discord may be behind on. */
@@ -209,9 +246,6 @@ export function board({ store, home, door, clock, todo }: BoardDeps) {
         if (stale) await refresh();
       }),
     endCards: () => inTurn(endCards),
-    isOpen: (subject: CardSubject): boolean =>
-      db
-        .prepare("SELECT 1 FROM cards WHERE kind = 'three-day' AND subject = ? AND state = 'open'")
-        .get(subjectText(subject)) !== undefined,
+    isAsking,
   };
 }

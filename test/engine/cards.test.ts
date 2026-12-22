@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
 import { addAt, start, texts } from "../support/bumbo.ts";
 import { fakeClock } from "../support/clock.ts";
 import { command, home, press, receipt, said, submit } from "../support/daniel.ts";
@@ -106,6 +108,67 @@ describe("the three-day card", () => {
 
     expect(door.posts("needsYou")).toMatchObject([{ text: "Done on Fri 18 Dec.", components: [] }]);
     expect(texts(door.posts("brief"))[0]).not.toContain("Needs you");
+  });
+
+  it("takes one answer when two of its buttons are pressed together", async () => {
+    const { door } = await start(thirdDay(), fakeClock(at(18, "08:00")));
+
+    const [kept, dropped] = await Promise.all([
+      press(door, "card:keep:1:2026-12-18"),
+      press(door, "card:drop:1:2026-12-18"),
+    ]);
+
+    expect(said(kept)).toEqual(receipt("Kept: 1. Vacuum"));
+    expect(said(dropped)).toEqual(receipt("This card is out of date."));
+    expect(door.posts("needsYou")).toMatchObject([{ text: "Kept on Fri 18 Dec.", components: [] }]);
+    expect(texts(door.posts("brief"))[0]).toContain("1. Vacuum · since Wed 16 Dec");
+  });
+
+  it("is out of date once its day is over, before a sweep has voided it", async () => {
+    const clock = fakeClock(at(18, "23:59"));
+    const { door } = await start(thirdDay(), clock);
+    clock.set(at(19, "00:00"));
+
+    const dropped = await press(door, "card:drop:1:2026-12-18");
+    const dated = await submit(door, "card-date:1:2026-12-18", { day: "2026-12-21" });
+
+    expect(said(dropped)).toEqual([["ack", "This card is out of date."]]);
+    expect(said(dated)).toEqual([["ack", "This card is out of date."]]);
+    expect(said(await command(door, "todo", "list"))[0]?.[1]).toContain("1. Vacuum");
+  });
+
+  it("answers a press with why the to-do cannot be read", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const dir = thirdDay();
+    const { door } = await start(dir, fakeClock(at(18, "08:00")));
+    writeFileSync(join(dir, "todo", "2026-12-18.md"), "not a day file\n");
+
+    const kept = await press(door, "card:keep:1:2026-12-18");
+
+    expect(said(kept)).toMatchObject([
+      ["defer", { ephemeral: true }],
+      ["followUp", expect.stringContaining("I can't read todo/2026-12-18.md line")],
+    ]);
+  });
+
+  it("turns void although its day's file can no longer be read", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const dir = thirdDay();
+    const clock = fakeClock(at(18, "23:58"));
+    const { door } = await start(dir, clock);
+    const { edit } = door;
+    door.edit = async () => {
+      throw new Error("Discord is down");
+    };
+    await clock.advanceTo(at(19, "00:00"));
+
+    writeFileSync(join(dir, "todo", "2026-12-18.md"), "not a day file\n");
+    door.edit = edit;
+    await clock.advanceTo(at(19, "00:02"));
+
+    expect(door.posts("needsYou")).toMatchObject([
+      { text: "No answer; asked again tomorrow.", components: [] },
+    ]);
   });
 
   it("says it is out of date to a press after its answer, and changes nothing", async () => {

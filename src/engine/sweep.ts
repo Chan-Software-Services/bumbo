@@ -6,7 +6,7 @@ import { firingState } from "../store/values.ts";
 import { type Day, dayIn, timeIn, weekdayDay } from "../todo/dates.ts";
 import { Refusal } from "../todo/refusal.ts";
 import { threeDayItems } from "../todo/rules.ts";
-import type { openTodo } from "../todo/todo.ts";
+import type { Todo } from "../todo/todo.ts";
 import { type Log, tryPost } from "./activity.ts";
 import type { Board } from "./board.ts";
 import type { Clock } from "./clock.ts";
@@ -26,7 +26,7 @@ export interface SweepDeps {
   door: Door;
   clock: Clock;
   log: Log;
-  todo: ReturnType<typeof openTodo>;
+  todo: Todo;
   board: Board;
   pings: Pinger;
 }
@@ -120,13 +120,28 @@ export function sweeper(deps: SweepDeps): () => Promise<void> {
     for (const { number } of threeDayItems(todo.read())) await ask({ number, day });
   }
 
-  // A card begun and not finished may have been sent, and without its row would keep its buttons,
-  // though its item needs no asking now or its day is over.
-  async function finishAsking(): Promise<void> {
+  async function adopt(day: Day): Promise<void> {
+    await fire("brief", day, async () =>
+      (await board.adoptBrief(day))
+        ? `Found the brief for ${weekdayDay(day)}.`
+        : `No brief for ${weekdayDay(day)}: its day is over.`,
+    );
+  }
+
+  // A firing begun and not finished may have sent its message. Without its row a card would keep its
+  // buttons and a brief would lack its thread, even once neither is due any more.
+  async function finishBegun(today: Day): Promise<void> {
     const begun = db
-      .prepare("SELECT period FROM firings WHERE trigger = 'three-day' AND state = 'started'")
+      .prepare(
+        "SELECT trigger, period FROM firings " +
+          "WHERE trigger IN ('brief', 'three-day') AND state = 'started' ORDER BY period",
+      )
       .all();
-    for (const { period } of begun) await ask(parseSubject(String(period)));
+    for (const { trigger, period } of begun) {
+      if (trigger === "three-day") await ask(parseSubject(String(period)));
+      // The brief of the to-do's own day is still due, and is fired as that.
+      else if (String(period) < currentDay(today)) await adopt(String(period));
+    }
   }
 
   // The to-do's day. One that cannot be read leaves the zone's date, so that its refusal is told.
@@ -164,7 +179,7 @@ export function sweeper(deps: SweepDeps): () => Promise<void> {
     const time = timeIn(zone, now);
 
     // Before the day end, which voids the cards that are there.
-    await attempt("Finishing the cards begun", finishAsking);
+    await attempt("Finishing what was begun", () => finishBegun(day));
     await fire("day-end", day, () => dayEnd(day));
     // After a switch to a zone that is a day behind, the day stays where it was until the zone
     // catches up: there is no brief to post for a day already gone.

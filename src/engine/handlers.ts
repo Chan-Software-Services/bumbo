@@ -7,7 +7,7 @@ import type { DoorEvent, Modal, Respond } from "../door/port.ts";
 import type { Home } from "../home/home.ts";
 import type { Store } from "../store/store.ts";
 import { Refusal } from "../todo/refusal.ts";
-import type { openTodo } from "../todo/todo.ts";
+import type { Todo } from "../todo/todo.ts";
 import type { Log } from "./activity.ts";
 import type { Board } from "./board.ts";
 import { releaseTag } from "./release.ts";
@@ -15,13 +15,15 @@ import { releaseTag } from "./release.ts";
 // An add box holds this many items.
 const AT_MOST = 20;
 
+const OUT_OF_DATE = "This card is out of date.";
+
 const ADD_BOX: Modal = {
   customId: "brief:add",
   title: "Add to the to-do",
   fields: [
     {
       id: "items",
-      label: "One item per line, at most 20",
+      label: `One item per line, at most ${AT_MOST}`,
       style: "paragraph",
       required: true,
       maxLength: 4000,
@@ -51,7 +53,7 @@ export interface HandlerDeps {
   store: Store;
   home: Home;
   log: Log;
-  todo: ReturnType<typeof openTodo>;
+  todo: Todo;
   board: Board;
 }
 
@@ -183,25 +185,37 @@ export function handlers({
 
   // A card that has had its answer, or whose day is over, may still have been shown with buttons.
   async function outOfDate(respond: Respond): Promise<void> {
-    await respond.ack("This card is out of date.", { ephemeral: true });
+    await respond.ack(OUT_OF_DATE, { ephemeral: true });
     await board.refresh();
   }
 
   /** A press on a three-day card, whose id is `card:<button>:<number>:<date>`. */
+  async function answerCard(
+    respond: Respond,
+    subject: CardSubject,
+    change: () => string,
+  ): Promise<void> {
+    await write(respond, () => {
+      // Looked at again where the change is made: another press may have answered it since.
+      if (!board.isAsking(subject)) throw new Refusal(OUT_OF_DATE);
+      return change();
+    });
+  }
+
   async function onCard({ customId, respond }: Press): Promise<void> {
     const [, button, ...rest] = customId.split(":");
     const subject = parseSubject(rest.join(":"));
-    if (!board.isOpen(subject)) return outOfDate(respond);
-    if (button === "keep") return write(respond, () => keep([subject.number]));
-    if (button === "drop") return write(respond, () => drop([subject.number]));
+    if (!board.isAsking(subject)) return outOfDate(respond);
+    if (button === "keep") return answerCard(respond, subject, () => keep([subject.number]));
+    if (button === "drop") return answerCard(respond, subject, () => drop([subject.number]));
     if (button === "date") return respond.openModal(cardDateBox(subject));
   }
 
   /** The box of a card's Date button, whose id is `card-date:<number>:<date>`. */
   async function onCardDate(respond: Respond, written: string, day: string): Promise<void> {
     const subject = parseSubject(written);
-    if (!board.isOpen(subject)) return outOfDate(respond);
-    return write(respond, () => receiptOf("Dated", todo.date(subject.number, day)));
+    if (!board.isAsking(subject)) return outOfDate(respond);
+    return answerCard(respond, subject, () => receiptOf("Dated", todo.date(subject.number, day)));
   }
 
   async function refuse(event: Exclude<DoorEvent, { kind: "message" }>): Promise<void> {
