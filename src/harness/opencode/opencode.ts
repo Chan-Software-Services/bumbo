@@ -1,7 +1,10 @@
-// The OpenCode 2 adapter: each turn is one `opencode run` in a directory of its own, which holds the
+// The OpenCode 2 adapter: each turn is one `opencode run` in a turn directory, which holds the
 // configuration that gives the model its instructions and the turn's tools, and nothing else.
+// OpenCode goes on with a session in the directory it began in, so each of a session's turns makes
+// that one again.
+import { realpathSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Settings } from "../../home/settings.ts";
 import { type Day, dayIn } from "../../todo/dates.ts";
@@ -68,18 +71,25 @@ function isoWeek(day: Day): string {
   return `${year}-W${String(week).padStart(2, "0")}`;
 }
 
-/** OpenCode starts a new session under an ID it does not have, so the adapter looks first. */
-function holds(database: string, session: string): boolean {
+/**
+ * The name of the turn directory a session began in. Undefined when the database does not hold the
+ * session, under whose ID OpenCode would start a new one, or when it began outside `turns`.
+ */
+function startedIn(turns: string, database: string, session: string): string | undefined {
   try {
     const db = new DatabaseSync(database, { readOnly: true, timeout: 5000 });
     try {
-      return db.prepare("SELECT 1 FROM session_v2 WHERE id = ?").get(session) !== undefined;
+      const row = db.prepare("SELECT directory FROM session_v2 WHERE id = ?").get(session);
+      if (row === undefined) return undefined;
+      const directory = String(row.directory);
+      // It is removed after the turn, so nothing anywhere else is to be taken for it.
+      return dirname(directory) === realpathSync(turns) ? basename(directory) : undefined;
     } finally {
       db.close();
     }
   } catch {
     // A database that is not there, or cannot be read, holds no session.
-    return false;
+    return undefined;
   }
 }
 
@@ -91,10 +101,14 @@ export function opencodeHarness(
     async function turn(request: JobRequest, resume?: string): Promise<Answer> {
       const week = isoWeek(dayIn(settings.zone, now()));
       const database = join(paths.databases, `opencode-${week}.db`);
-      if (resume !== undefined && !holds(database, resume)) throw new HarnessError("expired");
+      let began: string | undefined;
+      if (resume !== undefined) {
+        began = startedIn(paths.turns, database, resume);
+        if (began === undefined) throw new HarnessError("expired");
+      }
       await mkdir(paths.databases, { recursive: true, mode: 0o700 });
 
-      return withTurnDirectory(paths.turns, async (directory) => {
+      const inDirectory = async (directory: string) => {
         const written = JSON.stringify(config(request.instructions, request.tools));
         await writeFile(join(directory, "opencode.jsonc"), written, { mode: 0o600 });
         const ran = await run({
@@ -127,7 +141,8 @@ export function opencodeHarness(
         });
         if (ran.timedOut) throw new HarnessError("timeout");
         return answerOf(ran.code, ran.stdout, ran.stderr);
-      });
+      };
+      return withTurnDirectory(paths.turns, inDirectory, began);
     }
 
     return {

@@ -5,13 +5,19 @@ import { spawn } from "node:child_process";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 
-/** Runs `run` with a directory of its own under `root`, open to this user alone, then removes it. */
+/**
+ * Runs `run` with a directory of its own under `root`, open to this user alone, then removes it.
+ * `name` is that of an earlier turn's directory, for a harness that needs the same one again.
+ */
 export async function withTurnDirectory<T>(
   root: string,
   run: (directory: string) => Promise<T>,
+  name?: string,
 ): Promise<T> {
   await mkdir(root, { recursive: true, mode: 0o700 });
-  const directory = await mkdtemp(join(root, "turn-"));
+  const directory = name === undefined ? await mkdtemp(join(root, "turn-")) : join(root, name);
+  // There already when a turn's process was killed before it could remove it.
+  if (name !== undefined) await mkdir(directory, { recursive: true, mode: 0o700 });
   try {
     return await run(directory);
   } finally {

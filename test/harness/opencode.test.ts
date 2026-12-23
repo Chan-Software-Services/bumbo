@@ -13,6 +13,7 @@ import { openHome } from "../../src/home/home.ts";
 import { harnessContract } from "../contract/harness.ts";
 import { say, texts } from "../support/bumbo.ts";
 import { fakeClock } from "../support/clock.ts";
+import { DANIEL } from "../support/daniel.ts";
 import { emptyDir, freshHome } from "../support/home.ts";
 import { scriptedOpencode } from "../support/opencode.ts";
 import { toolTurn } from "../support/turn.ts";
@@ -119,22 +120,55 @@ describe("the OpenCode adapter", () => {
     expect(readdirSync(opencode.paths.turns)).toEqual([]);
   });
 
+  const talk = async (message: string, resume?: string) => ({
+    ...(await job(message)),
+    conversationId: "thread-1",
+    resume,
+  });
+
+  test("gives a resumed turn what was said before, and this turn's instructions and tools", async () => {
+    opencode.script({ reply: "Noted." });
+    const first = await opencode.harness.continueConversation(await talk("remember twine"));
+    const { home, access } = await toolTurn();
+    opencode.script({ calls: [{ tool: "todo_add", args: { texts: ["twine"] } }], reply: "Added." });
+
+    await opencode.harness.continueConversation({
+      ...(await talk("add it", first.resume)),
+      instructions: "You are Bumbo, as later-marker says.",
+      tools: access,
+    });
+
+    const asked = opencode.model.requests.at(-1)?.messages.map(({ text }) => text) ?? [];
+    expect(asked[0]).toContain("later-marker");
+    expect(asked.join("\n")).toContain("remember twine");
+    expect(home.read("todo/2026-12-23.md")).toContain("1. twine");
+    expect(readdirSync(opencode.paths.turns)).toEqual([]);
+  });
+
+  test("answers expired for a session begun outside the turns directory", async () => {
+    opencode.script({ reply: "Noted." });
+    const first = await opencode.harness.continueConversation(await talk("remember twine"));
+    const moved = { ...opencode.paths, turns: join(opencode.paths.turns, "../moved") };
+    const harness = opencodeHarness(moved)(opencode.settings);
+
+    const answer = harness.continueConversation(await talk("what was it?", first.resume));
+
+    await expect(answer).rejects.toMatchObject({ kind: "expired" });
+  });
+
   test("keeps a week's sessions in that week's database, and in no other week's", async () => {
     // A Friday whose ISO week is still the last one of the year before.
     let now = new Date("2027-01-01T12:00:00Z");
     const harness = opencodeHarness(opencode.paths, () => now)(opencode.settings);
-    const talk = async (resume?: string) => ({
-      ...(await job("hello")),
-      conversationId: "thread-1",
-      resume,
-    });
     opencode.script({ reply: "Noted." });
 
-    const first = await harness.continueConversation(await talk());
+    const first = await harness.continueConversation(await talk("hello"));
 
     expect(readdirSync(opencode.paths.databases)).toContain("opencode-2026-W53.db");
     now = new Date("2027-01-04T12:00:00Z");
-    await expect(harness.continueConversation(await talk(first.resume))).rejects.toMatchObject({
+    await expect(
+      harness.continueConversation(await talk("hello", first.resume)),
+    ).rejects.toMatchObject({
       kind: "expired",
     });
   });
@@ -142,7 +176,7 @@ describe("the OpenCode adapter", () => {
   test("has the engine replay a conversation whose database is gone", async () => {
     const door = fakeDoor();
     const bumbo = await startBumbo({
-      homeDir: freshHome({ model: { opencode: "scripted/model" } }),
+      homeDir: freshHome({ danielUserId: DANIEL, model: { opencode: "scripted/model" } }),
       door,
       harnessFactory: opencodeHarness(opencode.paths),
       clock: fakeClock("2026-12-23T01:00:00Z"),
