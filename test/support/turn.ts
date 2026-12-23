@@ -19,7 +19,8 @@ export async function toolTurn({ changed = () => {}, called = () => {} }: TurnHo
   const todo = openTodo(home, () => new Date("2026-12-23T01:00:00Z"));
   const board = { refresh: async () => {}, waitingCards: () => 0 };
   const server = await toolServer(async () => {});
-  const tools = bumboTools({ home, todo, board, changed }).map((tool) => ({
+  const lastSelfCheck = () => "Last self-check: none yet";
+  const tools = bumboTools({ home, todo, board, changed, lastSelfCheck }).map((tool) => ({
     ...tool,
     run: (args: Record<string, unknown>) => {
       called(tool.name);
@@ -27,9 +28,12 @@ export async function toolTurn({ changed = () => {}, called = () => {} }: TurnHo
     },
   }));
   const turn = server.open({ tools, taint: () => {} });
+  const bare = server.open({ tools: [], taint: () => {} });
   onTestFinished(async () => {
     turn.end();
+    bare.end();
     await server.close();
   });
-  return { home, access: turn.access, names: tools.map(({ name }) => name) };
+  const names = tools.map(({ name }) => name);
+  return { home, access: turn.access, noTools: bare.access, names };
 }

@@ -28,14 +28,15 @@ export async function start(
     door = fakeDoor(),
     settings,
     harness = fakeHarness(),
+    harnessFactory = () => harness,
   }: {
     door?: FakeDoor;
     settings?: BumboOptions["settings"];
     harness?: ReturnType<typeof fakeHarness>;
+    harnessFactory?: BumboOptions["harnessFactory"];
   } = {},
 ) {
   doors.add(door);
-  const harnessFactory = () => harness;
   const bumbo = await startBumbo({ homeDir, door, harnessFactory, clock, settings });
   running.push(bumbo);
   return { bumbo, door, harness };

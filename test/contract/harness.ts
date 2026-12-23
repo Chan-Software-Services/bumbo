@@ -54,6 +54,15 @@ export function harnessContract(name: string, make: () => Subject | Promise<Subj
       expect(answer.text).toBe("Twine is on the list.");
     });
 
+    it("answers a job that is given no tools", async () => {
+      subject.script({ reply: "OK" });
+      const job = { ...request("Reply with the single word OK."), tools: turn.noTools };
+
+      const answer = await subject.harness.runJob(job);
+
+      expect(answer.text).toBe("OK");
+    });
+
     it("lets the model call a tool that changes the day file", async () => {
       subject.script({
         calls: [{ tool: "todo_add", args: { texts: ["twine"] } }],

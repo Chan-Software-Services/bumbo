@@ -7,6 +7,7 @@ import type { Board } from "../engine/board.ts";
 import type { Clock } from "../engine/clock.ts";
 import type { JobQueue } from "../engine/jobs.ts";
 import { queue } from "../engine/queue.ts";
+import { lastSelfCheck } from "../engine/selfcheck.ts";
 import { type Answer, HarnessError, type HarnessFactory } from "../harness/port.ts";
 import type { Home } from "../home/home.ts";
 import type { Store } from "../store/store.ts";
@@ -175,7 +176,13 @@ export function conversation(deps: ConversationDeps) {
     const changes: string[] = [];
     const settings = home.settings;
     const turn = tools.open({
-      tools: bumboTools({ home, todo, board, changed: (words) => changes.push(...words) }),
+      tools: bumboTools({
+        home,
+        todo,
+        board,
+        changed: (words) => changes.push(...words),
+        lastSelfCheck: () => lastSelfCheck(store),
+      }),
       taint: () => {
         tainted = true;
         markTainted(id);

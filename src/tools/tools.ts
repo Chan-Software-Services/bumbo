@@ -2,7 +2,6 @@
 import { z } from "zod";
 import { changedWords, type Verb } from "../brief/receipt.ts";
 import type { Board } from "../engine/board.ts";
-import { lastSelfCheck } from "../engine/selfcheck.ts";
 import type { Home } from "../home/home.ts";
 import type { Item } from "../todo/format.ts";
 import type { Change, Todo } from "../todo/todo.ts";
@@ -14,6 +13,8 @@ export interface ToolDeps {
   board: Pick<Board, "refresh" | "waitingCards">;
   /** Told each item a tool has changed, in the receipt's words. */
   changed(words: string[]): void;
+  /** What the last self-check came to, in one line. */
+  lastSelfCheck(): string;
 }
 
 const code = (text: string): Part => ({ origin: "code", text });
@@ -36,7 +37,7 @@ const listed = (item: Item): Part => daniels(`${item.number}. ${item.text} (${st
 
 const numbers = { numbers: z.array(z.int().positive()).min(1) };
 
-export function bumboTools({ home, todo, board, changed }: ToolDeps): Tool[] {
+export function bumboTools({ home, todo, board, changed, lastSelfCheck }: ToolDeps): Tool[] {
   async function report(verb: Verb, { changed: items, skipped }: Change): Promise<Part[]> {
     const words = items.map((item) => changedWords(verb, item));
     changed(words);

@@ -1,0 +1,93 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { claudeCodeHarness } from "../../src/harness/claude-code/claude-code.ts";
+import { fakeHarness } from "../../src/harness/fake.ts";
+import { activity, say, start, texts } from "../support/bumbo.ts";
+import { stubbedClaude } from "../support/claude-code.ts";
+import { fakeClock } from "../support/clock.ts";
+import { command, home, receipt, said } from "../support/daniel.ts";
+import { commits, read } from "../support/home.ts";
+
+const NOW = "2026-12-18T08:00:00+08:00";
+
+let claude: ReturnType<typeof stubbedClaude>;
+
+afterEach(async () => {
+  await claude.close();
+});
+
+/** A Bumbo on OpenCode's stand-in, with the stub `claude` to switch to. */
+async function onOpenCode() {
+  claude = stubbedClaude();
+  const homeDir = home();
+  const opencode = fakeHarness();
+  const { bumbo, door } = await start(homeDir, fakeClock(NOW), {
+    harnessFactory: (settings) =>
+      settings.harness === "claude-code" ? claudeCodeHarness(claude.paths)(settings) : opencode,
+  });
+  const set = async (name: string) => said(await command(door, "harness", "set", { name }));
+  return { homeDir, bumbo, door, opencode, set };
+}
+
+describe("/harness set", () => {
+  it("writes the setting, runs one turn on the new harness and says it passed", async () => {
+    const { homeDir, bumbo, door, opencode, set } = await onOpenCode();
+    claude.script({ reply: "OK" });
+
+    expect(await set("claude-code")).toEqual(receipt("Harness: claude-code", "Self-check passed."));
+
+    expect(JSON.parse(read(homeDir, "settings/bumbo.json")).harness).toBe("claude-code");
+    expect(commits(homeDir)[0]).toContain("settings: set harness");
+    expect(claude.runs().map(({ stdin }) => stdin)).toEqual(["Reply with the single word OK."]);
+    expect(opencode.requests).toEqual([]);
+    expect(texts(door.posts("activity")).at(-1)).toBe("Self-check passed.");
+    const status = said(await command(door, "bumbo", "status"));
+    expect(status).toEqual([["ack", expect.stringContaining("Last self-check: passed")]]);
+    await bumbo.close();
+    expect(activity(homeDir).at(-1)).toMatchObject({
+      kind: "self-check",
+      detail: { harness: "claude-code", passed: true },
+    });
+  });
+
+  it("leaves the switch made when the check fails, and says both", async () => {
+    const { homeDir, door, set } = await onOpenCode();
+    claude.script({ stdout: "", stderr: "boom", code: 1 });
+    const failed = "Self-check: the model turn failed (unavailable).";
+
+    expect(await set("claude-code")).toEqual(
+      receipt("Harness: claude-code", failed, "The switch to claude-code stays made."),
+    );
+
+    expect(JSON.parse(read(homeDir, "settings/bumbo.json")).harness).toBe("claude-code");
+    expect(texts(door.posts("activity")).at(-1)).toBe(failed);
+    const status = said(await command(door, "bumbo", "status"));
+    expect(status).toEqual([["ack", expect.stringContaining("Harness: claude-code")]]);
+    expect(status).toEqual([["ack", expect.stringContaining("Last self-check: failed")]]);
+  });
+
+  it("waits behind a conversation, and says that Bumbo stopped when its turn never came", async () => {
+    const harness = fakeHarness();
+    const gate = Promise.withResolvers<string>();
+    harness.script(() => gate.promise);
+    const { bumbo, door } = await start(home(), fakeClock(NOW), {
+      harness,
+      settings: { maxModelSessions: 1 },
+    });
+    const talk = say(door, "one");
+    await vi.waitFor(() => expect(harness.requests).toHaveLength(1));
+
+    const set = command(door, "harness", "set", { name: "claude-code" });
+    await vi.waitFor(async () => {
+      const status = said(await command(door, "bumbo", "status"));
+      expect(status).toEqual([["ack", expect.stringContaining("Queue: 1")]]);
+    });
+    const closing = bumbo.close();
+    gate.resolve("Done.");
+
+    expect(said(await set)).toEqual(
+      receipt("Harness: claude-code", "Bumbo stopped before the self-check ran."),
+    );
+    await Promise.all([talk, closing]);
+    expect(harness.requests).toHaveLength(1);
+  });
+});

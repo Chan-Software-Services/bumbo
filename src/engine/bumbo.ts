@@ -14,6 +14,7 @@ import type { Clock } from "./clock.ts";
 import { handlers } from "./handlers.ts";
 import { jobQueue } from "./jobs.ts";
 import { pinger } from "./ping.ts";
+import { selfChecker } from "./selfcheck.ts";
 import { sweeper } from "./sweep.ts";
 
 const SWEEP_EVERY = 60_000;
@@ -87,7 +88,22 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
     tools,
     harnessFactory: options.harnessFactory,
   });
-  const handle = handlers({ store, home, log, todo, board: shown, talk: talk.message });
+  const selfCheck = selfChecker({
+    home,
+    jobs,
+    tools,
+    harnessFactory: options.harnessFactory,
+    log,
+  });
+  const handle = handlers({
+    store,
+    home,
+    log,
+    todo,
+    board: shown,
+    talk: talk.message,
+    selfCheck,
+  });
   // The events being answered, each of which may still have the store to write.
   const answering = new Set<Promise<unknown>>();
   function track<T>(work: Promise<T>): Promise<T> {
