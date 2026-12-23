@@ -23,7 +23,7 @@ A release reaches the host and may have to be rolled back, so what runs should b
 - npm with a committed `package-lock.json`, and every dependency pinned to an exact version.
 - SQLite is Node's own `node:sqlite`, whose `backup` can make consistent copies, so there is no native addon.
 - Biome lints and formats, and Vitest runs the tests.
-  A contract suite will be a function in `test/contract/<port>.ts` that takes an adapter factory, and each adapter's test file will call it.
+  A contract suite is a function in `test/contract/<port>.ts` that takes an adapter factory, and each adapter's test file calls it.
 
 ## Consequences
 

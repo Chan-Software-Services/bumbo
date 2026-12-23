@@ -247,5 +247,7 @@ export function board({ store, home, door, clock, todo }: BoardDeps) {
         if (stale) await refresh();
       }),
     isAsking,
+    /** How many cards wait for Daniel on `today`. */
+    waitingCards,
   };
 }

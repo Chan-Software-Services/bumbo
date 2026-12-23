@@ -68,7 +68,7 @@ Code, tests, documents and messages use these words, and a new concept is added 
 ## Sessions and the harness
 
 - **Bumbo**: the assistant, one entity to Daniel.
-- **Engine**: Bumbo's always-running program, plain code: it alone writes the records, and will queue the jobs and start the sessions.
+- **Engine**: Bumbo's always-running program, plain code: it alone writes the records, queues the jobs and starts the sessions.
 - **Session**: one model conversation started by the engine or by Daniel talking, holding only what its job needs.
   There are five kinds, and all but the conversation are one job each, started fresh and gone when the job ends.
   - **Conversation**: answers Daniel in a thread and is continued by replies in it.
@@ -78,7 +78,7 @@ Code, tests, documents and messages use these words, and a new concept is added 
   - **Browser**: one approved visit to a logged-in site; holds none of the records.
 - **Research question**: the one written question a research session gets.
 - **Harness**: the program that runs a session against a model: OpenCode, Claude Code.
-- **Harness port**: the two requests the engine is to make of any harness: "run this job" and "continue this conversation".
+- **Harness port**: the two requests the engine makes of any harness: "run this job" and "continue this conversation".
 - **Model setting**: the plain file naming the harness, the provider and the model; one provider at a time.
 - **Engine tools**: the only hands a session has.
 - **Provider**: whoever runs the model; it sees what a session reads.

@@ -13,8 +13,8 @@ Daniel chose OpenCode first, over a review's advice to start with Claude Code, a
 
 ## Decision
 
-- The engine will talk to a harness through a port with two requests, `runJob` and `continueConversation`, whose errors are typed: unavailable, refused, timeout, bad output and expired.
-  A fake and both adapters will pass one contract suite.
+- The engine talks to a harness through a port with two requests, `runJob` and `continueConversation`, whose errors are typed: unavailable, refused, timeout, bad output and expired.
+  A fake passes its contract suite, and both adapters will pass the same one.
 - OpenCode 2 is the default, and will be pinned to v2.6.3, fetched from the release's assets and checked by sha256.
 - `/harness set claude-code` will switch to Claude Code, pinned exactly in `package.json`, with its own tools off and only Bumbo's MCP server.
 - No message, replayed turn, instructions or token goes on a command line, which any local user can read.

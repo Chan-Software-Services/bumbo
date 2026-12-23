@@ -11,6 +11,7 @@ import type { Todo } from "../todo/todo.ts";
 import type { Log } from "./activity.ts";
 import type { Board } from "./board.ts";
 import { releaseTag } from "./release.ts";
+import { lastSelfCheck } from "./selfcheck.ts";
 
 // An add box holds this many items.
 const AT_MOST = 20;
@@ -47,6 +48,7 @@ const cardDateBox = (subject: CardSubject): Modal => ({
 });
 
 type Command = Extract<DoorEvent, { kind: "command" }>;
+type Said = Extract<DoorEvent, { kind: "message" }>;
 type Press = Extract<DoorEvent, { kind: "button" }>;
 
 export interface HandlerDeps {
@@ -55,6 +57,8 @@ export interface HandlerDeps {
   log: Log;
   todo: Todo;
   board: Board;
+  /** Takes what Daniel says, and resolves once it is answered. */
+  talk: (message: Said) => Promise<void>;
 }
 
 /** What the activity log calls an event someone tried. */
@@ -77,6 +81,7 @@ export function handlers({
   log,
   todo,
   board,
+  talk,
 }: HandlerDeps): (event: DoorEvent) => Promise<void> {
   /** The words of `work`, or else why it could not be done. */
   function outcome(work: () => string): string {
@@ -152,7 +157,7 @@ export function handlers({
       `Release: ${releaseTag()}`,
       `Harness: ${harness}`,
       `Model: ${model[harness]}`,
-      "Last self-check: none yet",
+      lastSelfCheck(),
       `Queue: ${queued?.n}`,
     ].join("\n");
   }
@@ -230,6 +235,8 @@ export function handlers({
       return event.kind === "message" ? undefined : refuse(event);
     }
     switch (event.kind) {
+      case "message":
+        return talk(event);
       case "command":
         return command(event);
       case "button":

@@ -1,14 +1,18 @@
+import { conversation } from "../conversation/conversation.ts";
 import { COMMANDS } from "../door/commands.ts";
 import type { Door } from "../door/port.ts";
 import { guardDoor } from "../door/wrap.ts";
+import type { HarnessFactory } from "../harness/port.ts";
 import { assertHome, openHome } from "../home/home.ts";
 import type { SettingsInput } from "../home/settings.ts";
 import { openStore, type Store } from "../store/store.ts";
 import { openTodo } from "../todo/todo.ts";
+import { toolServer } from "../tools/server.ts";
 import { activityLog } from "./activity.ts";
 import { board } from "./board.ts";
 import type { Clock } from "./clock.ts";
 import { handlers } from "./handlers.ts";
+import { jobQueue } from "./jobs.ts";
 import { pinger } from "./ping.ts";
 import { sweeper } from "./sweep.ts";
 
@@ -21,8 +25,8 @@ const WAIT_FOR_CLOCK = 10 * 60_000;
 export interface BumboOptions {
   homeDir: string;
   door: Door;
-  /** Will make the harness that answers in `#chat`; not used yet. */
-  harnessFactory: () => unknown;
+  /** Makes the harness the settings name, which answers Daniel. */
+  harnessFactory: HarnessFactory;
   clock: Clock;
   /** Read over the home's settings file. */
   settings?: SettingsInput;
@@ -67,7 +71,23 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
     () => trusted,
   );
   const shown = board({ store, home, door, clock, todo });
-  const handle = handlers({ store, home, log, todo, board: shown });
+  const jobs = jobQueue(store, clock, () => home.settings.maxModelSessions);
+  const tools = await toolServer(() =>
+    log("tool-refused", "Refused a tool call with no valid token."),
+  );
+  const talk = conversation({
+    store,
+    home,
+    door,
+    clock,
+    log,
+    todo,
+    board: shown,
+    jobs,
+    tools,
+    harnessFactory: options.harnessFactory,
+  });
+  const handle = handlers({ store, home, log, todo, board: shown, talk });
   // The events being answered, each of which may still have the store to write.
   const answering = new Set<Promise<void>>();
   await door.connect((event) => {
@@ -133,6 +153,7 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
   } catch (error) {
     // The caller gets no Bumbo to close, so the door is let go here, as `close` would.
     await Promise.allSettled(answering);
+    await tools.close();
     await door.close().catch((failure: Error) => {
       console.error(`Could not close the door: ${failure.message}`);
     });
@@ -146,6 +167,7 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
       cancel?.();
       await working;
       await Promise.all(answering);
+      await tools.close();
       try {
         await door.close();
       } finally {

@@ -13,3 +13,5 @@ export const releaseState = read(
   ["offered", "approved", "installing", "checked", "failed", "declined"],
   "declined",
 );
+export const turnRole = read(["daniel", "bumbo", "tool"], "tool");
+export const turnOrigin = read(["daniel", "code", "outside"], "outside");
