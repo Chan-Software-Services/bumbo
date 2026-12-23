@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { claudeCodeHarness } from "../../src/harness/claude-code/claude-code.ts";
@@ -65,6 +65,24 @@ describe("the daily prune", () => {
       "opencode-2026-W50.db-wal",
       "opencode-2026-W51.db",
     ]);
+  });
+
+  it("deletes what it can when one session file cannot be deleted", async () => {
+    const sessions = sessionDirs();
+    filesIn(sessions.claudeCode, {
+      "conversation-1/old.jsonl": EIGHT_DAYS_OLD,
+      "conversation-2/old.jsonl": EIGHT_DAYS_OLD,
+    });
+    filesIn(sessions.openCode, { "opencode-2026-W49.db": EIGHT_DAYS_OLD });
+    const sealed = join(sessions.claudeCode, "conversation-1");
+    chmodSync(sealed, 0o500);
+
+    await start(freshHome(), fakeClock(NOW), { sessions });
+    // So that the directory can be removed with the rest.
+    chmodSync(sealed, 0o700);
+
+    expect(under(sessions.claudeCode)).toEqual(["conversation-1", "conversation-1/old.jsonl"]);
+    expect(under(sessions.openCode)).toEqual([]);
   });
 
   it("runs at a start and once each day after", async () => {

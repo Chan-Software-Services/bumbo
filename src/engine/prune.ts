@@ -36,46 +36,57 @@ const writtenAt = async (path: string) => (await lstat(path)).mtimeMs;
 
 /**
  * Deletes the files under `directory` last written before `before`, and each directory that this
- * empties. It says whether it deleted anything.
+ * empties. It says whether it deleted anything, and adds to `failures` what it could not delete.
  */
-async function pruneFiles(directory: string, before: number): Promise<boolean> {
+async function pruneFiles(directory: string, before: number, failures: Error[]): Promise<boolean> {
   let deleted = false;
   for (const entry of await entriesOf(directory)) {
     const path = join(directory, entry.name);
-    if (entry.isDirectory()) {
-      if (!(await pruneFiles(path, before))) continue;
-      // One that is empty of its own accord may be about to be written to.
-      if ((await readdir(path)).length === 0) await rmdir(path);
-    } else {
-      if ((await writtenAt(path)) >= before) continue;
-      await rm(path);
+    try {
+      if (entry.isDirectory()) {
+        if (!(await pruneFiles(path, before, failures))) continue;
+        // One that is empty of its own accord may be about to be written to.
+        if ((await readdir(path)).length === 0) await rmdir(path);
+      } else {
+        if ((await writtenAt(path)) >= before) continue;
+        await rm(path);
+      }
+      deleted = true;
+    } catch (error) {
+      failures.push(error as Error);
     }
-    deleted = true;
   }
   return deleted;
 }
 
 // A database is written through its log, so it is as new as the newest of its files.
-async function pruneDatabases(directory: string, before: number): Promise<void> {
-  const databases = new Map<string, { files: string[]; written: number }>();
+async function pruneDatabases(directory: string, before: number, failures: Error[]): Promise<void> {
+  const databases = new Map<string, string[]>();
   for (const { name } of await entriesOf(directory)) {
     const database = WEEK_DATABASE.exec(name)?.[1];
     if (database === undefined) continue;
-    const held = databases.get(database) ?? { files: [], written: 0 };
-    const path = join(directory, name);
-    held.files.push(path);
-    held.written = Math.max(held.written, await writtenAt(path));
-    databases.set(database, held);
+    databases.set(database, [...(databases.get(database) ?? []), join(directory, name)]);
   }
-  for (const { files, written } of databases.values()) {
-    if (written >= before) continue;
-    for (const file of files) await rm(file);
+  for (const files of databases.values()) {
+    try {
+      if (Math.max(...(await Promise.all(files.map(writtenAt)))) >= before) continue;
+      for (const file of files) await rm(file);
+    } catch (error) {
+      failures.push(error as Error);
+    }
   }
 }
 
-/** Deletes every session not written in the 7 days before `now`. */
+/**
+ * Deletes every session not written in the 7 days before `now`. What cannot be deleted keeps
+ * nothing else: it is thrown once the rest is done.
+ */
 export async function pruneSessions(paths: SessionPaths, now: Date): Promise<void> {
   const before = now.getTime() - KEPT;
-  await pruneFiles(paths.claudeCode, before);
-  await pruneDatabases(paths.openCode, before);
+  const failures: Error[] = [];
+  const failed = (error: Error) => void failures.push(error);
+  await pruneFiles(paths.claudeCode, before, failures).catch(failed);
+  await pruneDatabases(paths.openCode, before, failures).catch(failed);
+  const [first] = failures;
+  if (first) throw new Error(`${failures.length} not deleted, the first: ${first.message}`);
 }
