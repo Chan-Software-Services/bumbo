@@ -32,7 +32,7 @@ export async function start(
     // Directories that are not there, so that the prune finds nothing of anyone's.
     sessions = {
       claudeCode: join(homeDir, "sessions", "claude-code"),
-      openCode: join(homeDir, "sessions", "opencode"),
+      opencode: join(homeDir, "sessions", "opencode"),
     },
   }: {
     door?: FakeDoor;

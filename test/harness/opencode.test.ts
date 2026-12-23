@@ -204,7 +204,7 @@ describe("the OpenCode adapter", () => {
       homeDir: freshHome({ danielUserId: DANIEL, model: { opencode: "scripted/model" } }),
       door,
       harnessFactory: opencodeHarness(opencode.paths),
-      sessions: { claudeCode: emptyDir(), openCode: opencode.paths.databases },
+      sessions: { claudeCode: emptyDir(), opencode: opencode.paths.databases },
       clock: fakeClock("2026-12-23T01:00:00Z"),
     });
     onTestFinished(() => bumbo.close());

@@ -4,6 +4,13 @@
 import { spawn } from "node:child_process";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
+import { HarnessError } from "./port.ts";
+
+/** What every harness runs with: neither CLI updates itself nor calls home. */
+export const QUIET = {
+  DISABLE_AUTOUPDATER: "1",
+  CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+};
 
 /**
  * Runs `use` with a directory of its own under `root`, open to this user alone, then removes it.
@@ -48,7 +55,7 @@ export interface Command {
  * Runs a command in a process group of its own, and kills the whole group when it takes too long.
  * It rejects only when the command cannot be started.
  */
-export function execute({ command, args, cwd, env, input, timeoutMs }: Command): Promise<Exit> {
+function execute({ command, args, cwd, env, input, timeoutMs }: Command): Promise<Exit> {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, { cwd, env, detached: true });
     let stdout = "";
@@ -85,4 +92,13 @@ export function execute({ command, args, cwd, env, input, timeoutMs }: Command):
     child.stdin.on("error", () => {});
     child.stdin.end(input);
   });
+}
+
+/** Runs the process of one turn of `harness`. A run that did not finish is the port's error. */
+export async function executeTurn(harness: string, command: Command): Promise<Exit> {
+  const exit = await execute(command).catch((error: Error) => {
+    throw new HarnessError("unavailable", `${harness} did not start: ${error.message}`);
+  });
+  if (exit.timedOut) throw new HarnessError("timeout");
+  return exit;
 }

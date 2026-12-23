@@ -5,7 +5,7 @@ import type { Exit } from "../process.ts";
 /** How the CLI says that `--resume` names a session it does not have. */
 const MISSING_SESSION = "No conversation found with session ID";
 
-/** The API's statuses after which the same request would be turned down again. */
+/** The API's statuses with which it said no: to the request, the account or the rate of them. */
 const REFUSED = new Set([400, 401, 402, 403, 429]);
 
 /** The one object the CLI prints, as far as this reads it. */

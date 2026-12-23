@@ -15,8 +15,9 @@ import {
   type JobRequest,
   type ToolAccess,
 } from "../port.ts";
-import { execute, withTurnDirectory } from "../process.ts";
+import { executeTurn, QUIET, withTurnDirectory } from "../process.ts";
 import { answerOf } from "./answer.ts";
+import { weekDatabase } from "./databases.ts";
 
 export interface OpencodePaths {
   /** The pinned `opencode`. */
@@ -108,7 +109,7 @@ export function opencodeHarness(
   return (settings: Settings) => {
     async function turn(request: JobRequest, resume?: string): Promise<Answer> {
       const week = isoWeek(dayIn(settings.zone, now()));
-      const database = join(paths.databases, `opencode-${week}.db`);
+      const database = join(paths.databases, weekDatabase(week));
       let directoryName: string | undefined;
       if (resume !== undefined) {
         directoryName = turnDirectoryOf(paths.turns, database, resume);
@@ -119,7 +120,7 @@ export function opencodeHarness(
       const inDirectory = async (directory: string) => {
         const written = JSON.stringify(config(request.instructions, request.tools));
         await writeFile(join(directory, "opencode.jsonc"), written, { mode: 0o600 });
-        const exit = await execute({
+        const exit = await executeTurn("OpenCode", {
           command: paths.binary,
           args: [
             "run",
@@ -139,15 +140,11 @@ export function opencodeHarness(
             BUMBO_SESSION_TOKEN: request.tools.token,
             OPENCODE_DB: database,
             OPENCODE_CLAUDE_PATH: paths.claude,
-            DISABLE_AUTOUPDATER: "1",
-            CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+            ...QUIET,
           },
           input: request.message,
           timeoutMs: request.timeoutMs,
-        }).catch((error: Error) => {
-          throw new HarnessError("unavailable", `OpenCode did not start: ${error.message}`);
         });
-        if (exit.timedOut) throw new HarnessError("timeout");
         return answerOf(exit.code, exit.stdout, exit.stderr);
       };
       return withTurnDirectory(paths.turns, inDirectory, directoryName);

@@ -3,6 +3,7 @@
 import type { Dirent } from "node:fs";
 import { lstat, readdir, rm, rmdir } from "node:fs/promises";
 import { join } from "node:path";
+import { WEEK_DATABASE_FILE } from "../harness/opencode/databases.ts";
 
 const DAY = 86_400_000;
 
@@ -16,9 +17,6 @@ const KEPT = 7 * DAY;
  */
 export const RESUMABLE = KEPT - DAY;
 
-/** An OpenCode week database, or one of the files SQLite keeps beside it. */
-const WEEK_DATABASE = /^(opencode-\d{4}-W\d{2}\.db)(-wal|-shm)?$/;
-
 /** Where the harnesses keep their sessions. */
 export interface SessionPaths {
   /**
@@ -27,7 +25,7 @@ export interface SessionPaths {
    */
   claudeCode: string;
   /** The directory of OpenCode's week databases. */
-  openCode: string;
+  opencode: string;
 }
 
 /** The entries of a directory, which has none when it is not there yet. */
@@ -72,7 +70,7 @@ async function pruneFiles(directory: string, before: number, failures: Error[]):
 async function pruneDatabases(directory: string, before: number, failures: Error[]): Promise<void> {
   const databases = new Map<string, string[]>();
   for (const { name } of await entriesOf(directory)) {
-    const database = WEEK_DATABASE.exec(name)?.[1];
+    const database = WEEK_DATABASE_FILE.exec(name)?.[1];
     if (database === undefined) continue;
     databases.set(database, [...(databases.get(database) ?? []), join(directory, name)]);
   }
@@ -87,15 +85,15 @@ async function pruneDatabases(directory: string, before: number, failures: Error
 }
 
 /**
- * Deletes every session not written in the 7 days before `now`. What cannot be deleted keeps
- * nothing else: it is thrown once the rest is done.
+ * Deletes every session file and week database not written in the 7 days before `now`. What cannot
+ * be deleted keeps nothing else: it is thrown once the rest is done.
  */
 export async function pruneSessions(paths: SessionPaths, now: Date): Promise<void> {
   const before = now.getTime() - KEPT;
   const failures: Error[] = [];
   const failed = (error: Error) => void failures.push(error);
   await pruneFiles(paths.claudeCode, before, failures).catch(failed);
-  await pruneDatabases(paths.openCode, before, failures).catch(failed);
+  await pruneDatabases(paths.opencode, before, failures).catch(failed);
   const [first] = failures;
   if (first) throw new Error(`${failures.length} not deleted, the first: ${first.message}`);
 }

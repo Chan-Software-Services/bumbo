@@ -5,14 +5,8 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Settings } from "../../home/settings.ts";
-import {
-  type Answer,
-  HarnessError,
-  type HarnessFactory,
-  type JobRequest,
-  type ToolAccess,
-} from "../port.ts";
-import { execute, withTurnDirectory } from "../process.ts";
+import type { Answer, HarnessFactory, JobRequest, ToolAccess } from "../port.ts";
+import { executeTurn, QUIET, withTurnDirectory } from "../process.ts";
 import { answerOf } from "./answer.ts";
 
 export interface ClaudeCodePaths {
@@ -42,7 +36,7 @@ export function claudeCodeHarness(paths: ClaudeCodePaths): HarnessFactory {
           writeFile(join(directory, file), text, { mode: 0o600 });
         await write("mcp.json", JSON.stringify(mcp(request.tools)));
         await write("instructions.md", request.instructions);
-        const exit = await execute({
+        const exit = await executeTurn("Claude Code", {
           command: paths.binary,
           args: [
             "-p",
@@ -50,7 +44,7 @@ export function claudeCodeHarness(paths: ClaudeCodePaths): HarnessFactory {
             "json",
             "--model",
             settings.model["claude-code"],
-            // None of its own tools, and no MCP server or settings but the turn's.
+            // None of its own tools, no MCP server but the turn's, and no user or project settings.
             "--tools",
             "",
             "--strict-mcp-config",
@@ -68,17 +62,10 @@ export function claudeCodeHarness(paths: ClaudeCodePaths): HarnessFactory {
             ...(resume === undefined ? [] : ["--resume", resume]),
           ],
           cwd: directory,
-          env: {
-            ...process.env,
-            DISABLE_AUTOUPDATER: "1",
-            CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
-          },
+          env: { ...process.env, ...QUIET },
           input: request.message,
           timeoutMs: request.timeoutMs,
-        }).catch((error: Error) => {
-          throw new HarnessError("unavailable", `Claude Code did not start: ${error.message}`);
         });
-        if (exit.timedOut) throw new HarnessError("timeout");
         return answerOf(exit);
       };
       return withTurnDirectory(paths.turns, inDirectory, name);

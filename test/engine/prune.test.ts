@@ -34,7 +34,7 @@ function filesIn(root: string, files: Record<string, string>): void {
 
 const under = (root: string) => readdirSync(root, { recursive: true, encoding: "utf8" }).sort();
 
-const sessionDirs = () => ({ claudeCode: emptyDir(), openCode: emptyDir() });
+const sessionDirs = () => ({ claudeCode: emptyDir(), opencode: emptyDir() });
 
 describe("the daily prune", () => {
   it("deletes Claude Code's session files not written for 7 days, and keeps newer ones", async () => {
@@ -53,7 +53,7 @@ describe("the daily prune", () => {
 
   it("deletes OpenCode's week databases not written for 7 days, each with what goes with it", async () => {
     const sessions = sessionDirs();
-    filesIn(sessions.openCode, {
+    filesIn(sessions.opencode, {
       "opencode-2026-W49.db": EIGHT_DAYS_OLD,
       "opencode-2026-W49.db-wal": EIGHT_DAYS_OLD,
       "opencode-2026-W49.db-shm": EIGHT_DAYS_OLD,
@@ -66,7 +66,7 @@ describe("the daily prune", () => {
 
     await start(freshHome(), fakeClock(NOW), { sessions });
 
-    expect(under(sessions.openCode)).toEqual([
+    expect(under(sessions.opencode)).toEqual([
       "notes.txt",
       "opencode-2026-W50.db",
       "opencode-2026-W50.db-wal",
@@ -80,7 +80,7 @@ describe("the daily prune", () => {
       "conversation-1/old.jsonl": EIGHT_DAYS_OLD,
       "conversation-2/old.jsonl": EIGHT_DAYS_OLD,
     });
-    filesIn(sessions.openCode, { "opencode-2026-W49.db": EIGHT_DAYS_OLD });
+    filesIn(sessions.opencode, { "opencode-2026-W49.db": EIGHT_DAYS_OLD });
     const sealed = join(sessions.claudeCode, "conversation-1");
     chmodSync(sealed, 0o500);
 
@@ -89,7 +89,7 @@ describe("the daily prune", () => {
     chmodSync(sealed, 0o700);
 
     expect(under(sessions.claudeCode)).toEqual(["conversation-1", "conversation-1/old.jsonl"]);
-    expect(under(sessions.openCode)).toEqual([]);
+    expect(under(sessions.opencode)).toEqual([]);
   });
 
   it("runs at a start and once each day after", async () => {
@@ -108,7 +108,7 @@ describe("the daily prune", () => {
   it("leaves a conversation whose session it deleted to be replayed from its turns", async () => {
     const claude = stubbedClaude();
     onTestFinished(() => claude.close());
-    const sessions = { claudeCode: claude.projects, openCode: emptyDir() };
+    const sessions = { claudeCode: claude.projects, opencode: emptyDir() };
     const clock = fakeClock("2026-12-23T23:59:00+08:00");
     const { door } = await start(
       freshHome({ harness: "claude-code", danielUserId: DANIEL }),
@@ -138,7 +138,7 @@ describe("the daily prune", () => {
   it("never takes a session from under a turn that is using it", async () => {
     const claude = stubbedClaude();
     onTestFinished(() => claude.close());
-    const sessions = { claudeCode: claude.projects, openCode: emptyDir() };
+    const sessions = { claudeCode: claude.projects, opencode: emptyDir() };
     // A week less two minutes before the turn that is to run across a midnight.
     const clock = fakeClock("2026-12-16T23:58:00+08:00");
     const { door } = await start(
