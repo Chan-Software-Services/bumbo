@@ -1,6 +1,7 @@
 // The self-check: whether the harness the settings name can answer.
 import { HarnessError, type HarnessFactory } from "../harness/port.ts";
 import type { Home } from "../home/home.ts";
+import type { Settings } from "../home/settings.ts";
 import type { Store } from "../store/store.ts";
 import type { ToolServer } from "../tools/server.ts";
 import type { Log } from "./activity.ts";
@@ -25,15 +26,14 @@ export interface SelfCheckDeps {
 }
 
 /**
- * Returns the check: one turn on the harness the settings name, written to the activity log. It ends
- * with nothing when the engine stops before the check's turn in the queue comes.
+ * Returns the check: one turn on the harness the settings name when it is asked for, written to the
+ * activity log. It ends with nothing when the engine stops before the check's turn in the queue comes.
  */
 export function selfChecker({ home, jobs, tools, harnessFactory, log }: SelfCheckDeps) {
   // One that the last run left is closed: whoever asked for it has had no answer to wait on since.
   jobs.takeLeft(KIND);
 
-  async function check(): Promise<SelfCheck> {
-    const settings = home.settings;
+  async function check(settings: Settings): Promise<SelfCheck> {
     const turn = tools.open({ tools: [], taint: () => {} });
     let failure: string | undefined;
     try {
@@ -57,9 +57,11 @@ export function selfChecker({ home, jobs, tools, harnessFactory, log }: SelfChec
   }
 
   return async (): Promise<SelfCheck | undefined> => {
+    // Taken now: by the time the check's turn comes, the harness may have been switched again.
+    const settings = home.settings;
     let result: SelfCheck | undefined;
     await jobs.add({ kind: KIND, priority: PRIORITY, key: KIND, payload: {} }, async () => {
-      result = await check();
+      result = await check(settings);
     });
     return result;
   };

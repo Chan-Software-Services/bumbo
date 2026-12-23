@@ -16,13 +16,14 @@ afterEach(async () => {
 });
 
 /** A Bumbo on OpenCode's stand-in, with the stub `claude` to switch to. */
-async function onOpenCode() {
+async function onOpenCode(settings = {}) {
   claude = stubbedClaude();
   const homeDir = home();
   const opencode = fakeHarness();
   const { bumbo, door } = await start(homeDir, fakeClock(NOW), {
-    harnessFactory: (settings) =>
-      settings.harness === "claude-code" ? claudeCodeHarness(claude.paths)(settings) : opencode,
+    settings,
+    harnessFactory: (from) =>
+      from.harness === "claude-code" ? claudeCodeHarness(claude.paths)(from) : opencode,
   });
   const set = async (name: string) => said(await command(door, "harness", "set", { name }));
   return { homeDir, bumbo, door, opencode, set };
@@ -89,5 +90,36 @@ describe("/harness set", () => {
     );
     await Promise.all([talk, closing]);
     expect(harness.requests).toHaveLength(1);
+  });
+
+  it("checks the harness each switch was to, also when both wait for a model session", async () => {
+    const { door, opencode, set } = await onOpenCode({ maxModelSessions: 1 });
+    const gate = Promise.withResolvers<string>();
+    opencode.script(
+      () => gate.promise,
+      () => "OK",
+    );
+    claude.script({ stdout: "", stderr: "boom", code: 1 });
+    const talk = say(door, "one");
+    await vi.waitFor(() => expect(opencode.requests).toHaveLength(1));
+
+    const toClaude = set("claude-code");
+    const toOpenCode = set("opencode");
+    await vi.waitFor(async () => {
+      const status = said(await command(door, "bumbo", "status"));
+      expect(status).toEqual([["ack", expect.stringContaining("Queue: 2")]]);
+    });
+    gate.resolve("Done.");
+
+    expect(await toClaude).toEqual(
+      receipt(
+        "Harness: claude-code",
+        "Self-check: the model turn failed (unavailable).",
+        "The switch to claude-code stays made.",
+      ),
+    );
+    expect(await toOpenCode).toEqual(receipt("Harness: opencode", "Self-check passed."));
+    expect(claude.runs()).toHaveLength(1);
+    await talk;
   });
 });
