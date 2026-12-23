@@ -1,0 +1,244 @@
+import type {
+  ChannelName,
+  Door,
+  DoorEvent,
+  Message,
+  MessageRef,
+  Modal,
+  ModalRespond,
+  Visibility,
+} from "./port.ts";
+
+/** One call to the door, or one use of a `respond`. */
+export interface FakeCall {
+  name: string;
+  args: unknown[];
+  failed: boolean;
+}
+
+/** An event for a test to raise: the door adds what it makes itself. */
+export type FakeEvent =
+  | { kind: "message"; userId: string; text: string; threadId?: string }
+  | Unanswered<Extract<DoorEvent, { respond: unknown }>>;
+
+type Unanswered<E> = E extends unknown ? Omit<E, "respond"> : never;
+
+export interface Raised {
+  /** What the event's `respond` was used for. */
+  uses: FakeCall[];
+  /** A raised message. */
+  ref?: MessageRef;
+}
+
+/** A door with no Discord behind it, which keeps its messages and records every call. */
+export interface FakeDoor extends Door {
+  readonly calls: FakeCall[];
+  /** Makes the next `count` calls fail. */
+  failNext(count: number): void;
+  raise(event: FakeEvent): Promise<Raised>;
+  /** Bumbo's posts in a channel as they are now, oldest first. */
+  posts(channel: ChannelName): Message[];
+  /** Bumbo's replies in a thread as they are now, oldest first. */
+  replies(threadId: string): Message[];
+  /**
+   * Throws if any event's `respond` was not used, used twice, or left without its follow-up: a
+   * test calls it at its end.
+   */
+  check(): void;
+}
+
+interface Stored {
+  ref: MessageRef;
+  message: Message;
+  own: boolean;
+  threadId?: string;
+}
+
+interface Answer {
+  event: string;
+  uses: FakeCall[];
+  deferred: boolean;
+  followedUp: boolean;
+}
+
+export function fakeDoor(): FakeDoor {
+  const calls: FakeCall[] = [];
+  const messages: Stored[] = [];
+  const threads = new Set<string>();
+  const answers: Answer[] = [];
+  const violations: string[] = [];
+  let failures = 0;
+  let ids = 0;
+  let onEvent: ((event: DoorEvent) => Promise<void>) | undefined;
+
+  function record(name: string, args: unknown[]): FakeCall {
+    const call = { name, args: structuredClone(args), failed: failures > 0 };
+    calls.push(call);
+    if (call.failed) failures -= 1;
+    return call;
+  }
+
+  function throwIfFailed(call: FakeCall): void {
+    if (call.failed) throw new Error(`The fake door was told to fail: ${call.name}`);
+  }
+
+  function called(name: string, ...args: unknown[]): void {
+    throwIfFailed(record(name, args));
+  }
+
+  function keep(channelId: string, message: Message, own: boolean): MessageRef {
+    ids += 1;
+    const ref = { channelId, messageId: `m${ids}` };
+    messages.push({ ref, message: structuredClone(message), own });
+    return { ...ref };
+  }
+
+  function find(ref: MessageRef): Stored {
+    const found = messages.find(
+      (stored) => stored.ref.messageId === ref.messageId && stored.ref.channelId === ref.channelId,
+    );
+    if (!found) throw new Error(`The fake door has no message ${ref.messageId}`);
+    return found;
+  }
+
+  function thread(threadId: string): string {
+    if (!threads.has(threadId)) throw new Error(`The fake door has no thread ${threadId}`);
+    return threadId;
+  }
+
+  const own = (channelId: string): Stored[] =>
+    messages.filter((stored) => stored.own && stored.ref.channelId === channelId);
+
+  const copies = (channelId: string): Message[] =>
+    own(channelId).map((stored) => structuredClone(stored.message));
+
+  function violate(answer: Answer, what: string): never {
+    const violation = `${answer.event}: ${what}`;
+    violations.push(violation);
+    throw new Error(violation);
+  }
+
+  function respondTo(answer: Answer, kind: DoorEvent["kind"]): ModalRespond {
+    function use(name: string, ...args: unknown[]): void {
+      const call = record(name, args);
+      answer.uses.push(call);
+      throwIfFailed(call);
+    }
+    function first(name: string, ...args: unknown[]): void {
+      if (answer.uses.length > 0) violate(answer, "respond was used twice");
+      use(name, ...args);
+    }
+    return {
+      ack: async (text: string, visibility: Visibility) => first("ack", text, visibility),
+      defer: async (visibility: Visibility) => {
+        first("defer", visibility);
+        answer.deferred = true;
+      },
+      followUp: async (text: string) => {
+        if (!answer.deferred) violate(answer, "followUp without a defer");
+        use("followUp", text);
+        answer.followedUp = true;
+      },
+      openModal: async (modal: Modal) => {
+        if (kind !== "command" && kind !== "button") {
+          throw new Error(`${answer.event}: a ${kind} cannot open a form`);
+        }
+        first("openModal", modal);
+      },
+    };
+  }
+
+  return {
+    calls,
+    connect: async (handle) => {
+      called("connect");
+      onEvent = handle;
+    },
+    close: async () => {
+      called("close");
+      onEvent = undefined;
+    },
+    post: async (channel, message) => {
+      called("post", channel, message);
+      return keep(channel, message, true);
+    },
+    edit: async (ref, message) => {
+      called("edit", ref, message);
+      const stored = find(ref);
+      if (!stored.own) throw new Error("The fake door edits only Bumbo's own messages");
+      stored.message = structuredClone(message);
+    },
+    startThread: async (ref, name) => {
+      called("startThread", ref, name);
+      const stored = find(ref);
+      if (stored.threadId) throw new Error(`Message ${ref.messageId} already has a thread`);
+      ids += 1;
+      stored.threadId = `t${ids}`;
+      threads.add(stored.threadId);
+      return stored.threadId;
+    },
+    reply: async (threadId, message) => {
+      called("reply", threadId, message);
+      return keep(thread(threadId), message, true);
+    },
+    typing: async (threadId) => {
+      called("typing", threadId);
+      thread(threadId);
+    },
+    recentOwnPosts: async (channel, limit) => {
+      called("recentOwnPosts", channel, limit);
+      return own(channel)
+        .reverse()
+        .slice(0, limit)
+        .map(({ ref, message, threadId }) => ({
+          ref: { ...ref },
+          text: message.text,
+          ...(threadId ? { threadId } : {}),
+        }));
+    },
+    registerCommands: async (commands) => {
+      called("registerCommands", commands);
+    },
+
+    failNext: (count) => {
+      failures = count;
+    },
+    raise: async (event) => {
+      if (!onEvent) throw new Error("Nothing is connected to the fake door");
+      if (event.kind === "message") {
+        const { userId, text, threadId } = event;
+        const channelId = threadId ? thread(threadId) : "chat";
+        const ref = keep(channelId, { text }, false);
+        await onEvent({ kind: "message", userId, ref, text, topLevel: !threadId });
+        return { uses: [], ref };
+      }
+      const what = event.kind === "command" ? `${event.name} ${event.subcommand}` : event.customId;
+      const answer: Answer = {
+        event: `${event.kind} ${what}`,
+        uses: [],
+        deferred: false,
+        followedUp: false,
+      };
+      answers.push(answer);
+      const before = violations.length;
+      try {
+        await onEvent({ ...event, respond: respondTo(answer, event.kind) } as DoorEvent);
+      } finally {
+        // A handler that threw left its event unanswered all the same.
+        if (answer.uses.length === 0) violations.push(`${answer.event}: respond was not used`);
+      }
+      // A handler that caught a recorded violation does not get away with it.
+      if (violations.length > before) throw new Error(violations[before]);
+      return { uses: answer.uses };
+    },
+    posts: copies,
+    replies: (threadId) => copies(thread(threadId)),
+    check: () => {
+      const unanswered = answers
+        .filter((answer) => answer.deferred && !answer.followedUp)
+        .map((answer) => `${answer.event}: defer was never followed up`);
+      const all = [...violations, ...unanswered];
+      if (all.length > 0) throw new Error(all.join("; "));
+    },
+  };
+}

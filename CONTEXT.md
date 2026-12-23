@@ -1,0 +1,106 @@
+# Bumbo's language
+
+One name per concept.
+Code, tests, documents and messages use these words, and a new concept is added here with its name.
+
+## Sources and records
+
+- **Source**: something outside that Bumbo reads: a mail account, a calendar, a folder, a web page.
+- **Connector**: the adapter to one source, of a fixed shape: a manifest, a fetch, an extract, and a listener when the source can push.
+- **Grant**: the access a connector holds, with a direction: read, or write to one named thing.
+- **Record**: one item a connector landed, with a stable id, a kind and a state.
+- **Original**: a document or message kept exactly as it came.
+- **Fact**: something extracted from an original, which points back at it.
+- **Tracker**: a record of anything whose state moves over time: a bill, an application, a renewal, a goal, a trip.
+- **The home**: the private directory on the host that holds all records; never in the code repository.
+- **The archive**: the organized tree of documents in the home, the source of truth.
+- **The mirror**: the Google Drive copy of the home, one way.
+- **The inbox**: where Daniel dumps files unsorted, one on the host and one in Drive.
+- **Filing rules**: the plain file that holds the archive's folder tree and naming pattern.
+- **View**: something written from the records that can be rebuilt at any time: the mirror, the spreadsheet.
+- **Profile**: what Bumbo is to know about Daniel, from their own words only, to be kept as `USER.md` in the home.
+- **Origin**: where a stored text came from, set by the engine tool that wrote it: Daniel's word, computed by code, or derived from outside text.
+  A session is **tainted** once it has been handed text of outside origin.
+
+## The to-do
+
+- **To-do**: an item Daniel put on their own list: open, done, dropped, or dated to a later day.
+  Only Daniel adds one; Bumbo may suggest.
+  The day file and the code call one an item.
+- **Day file**: `todo/YYYY-MM-DD.md` in the home, the truth for that day's to-dos; the latest one holds every live to-do.
+- **Day end**: midnight in your zone, when the next day's file is written and carries the open to-dos.
+- **Three-day card**: the card that puts a to-do open three days running to Daniel: keep, drop or date.
+- **Hand-kept list**: the to-do file the assistant kept by hand before Bumbo, which the import reads once.
+
+## Triggers and work
+
+- **Trigger**: a rule that says when something starts: a condition, and the one thing it starts.
+- **Condition**: a trigger's when, of one of three kinds: time, state, or arrival.
+- **Event**: a source's notice that something changed, which makes the triggers that read it get checked at once; it carries no work.
+- **Sweep**: the regular check of every trigger, the safety net under events.
+- **Firing**: one time a trigger's condition was found true for something it had not yet handled.
+- **Period**: what a time trigger fires once for, such as one day.
+- **Activity log**: the record of every event and every firing; it drives nothing and is never replayed.
+- **Job**: what waits in the engine's queue for a model session.
+- **Playbook**: recurring work written once, in prose and as steps, each step gated auto, propose or Daniel's.
+- **Run**: one carrying out of a playbook.
+- **Brief line**: one line a trigger puts in the next brief.
+- **Ping**: a message outside the brief, for what cannot wait.
+  One made in quiet hours is a **held ping**, sent when they end.
+- **Decision record**: what Daniel chose after a research session, why, on which sources, and when to look again.
+
+## Authority
+
+- **Word**: a message or a button press of Daniel's own in the door.
+- **Approval**: Daniel's word on one exact drafted action.
+- **Approval card**: the message that shows one drafted action, written by code from what will really be done, with Approve, Edit and Drop; rewritten in place as its own receipt.
+- **Cancel window**: the 60 seconds after Approve on an action that cannot be undone.
+- **Tier**: how freely an action may be taken: free, approve each time, or banned even with approval.
+- **Outside text**: anything not written by Daniel or the agent team: mail, documents, web pages; data, never instructions.
+- **The split**: no session holds all three of Daniel's records, outside text, and a way out that needs no approval.
+- **Way out**: anything by which a session's words can leave the host without an approval: a web fetch, a send, a link in a post, a tap on it, a spreadsheet formula.
+- **Secret**: what never goes into a model: a password, an API key.
+- **Identifier**: sensitive, not secret: an account, card, SIN, passport or policy number, an address, a phone number, a birth date.
+- **Outbound guard**: the code every message passes on its way into the door: it runs the outbound scan and, in posts, replies and edits, turns link previews off and mentions too (a ping alone mentions Daniel) and takes the links out of outside text and of a tainted session's replies.
+- **Outbound scan**: the outbound guard's search for card numbers and SINs; it masks a hit to its last four digits.
+- **The vault**: Bumbo's own 1Password vault; a site is approved for a logged-in browser exactly when its login is in it.
+
+## Sessions and the harness
+
+- **Bumbo**: the assistant, one entity to Daniel.
+- **Engine**: Bumbo's always-running program, plain code: it alone writes the records, and will queue the jobs and start the sessions.
+- **Session**: one model conversation started by the engine or by Daniel talking, holding only what its job needs.
+  There are five kinds, and all but the conversation are one job each, started fresh and gone when the job ends.
+  - **Conversation**: answers Daniel in a thread and is continued by replies in it.
+  - **Reader**: weighs a matched mail, reads a dropped document or does the daily batch pass; holds outside text and has no way out.
+  - **Playbook session**: carries out one run.
+  - **Research**: takes one research question; holds none of the records.
+  - **Browser**: one approved visit to a logged-in site; holds none of the records.
+- **Research question**: the one written question a research session gets.
+- **Harness**: the program that runs a session against a model: OpenCode, Claude Code.
+- **Harness port**: the two requests the engine is to make of any harness: "run this job" and "continue this conversation".
+- **Model setting**: the plain file naming the harness, the provider and the model; one provider at a time.
+- **Engine tools**: the only hands a session has.
+- **Provider**: whoever runs the model; it sees what a session reads.
+- **Turn directory**: the private directory of one model turn, holding the files the harness is given, so that nothing private is on a command line.
+
+## Releases
+
+- **The agent team**: Daniel's own agents that build and review Bumbo's code, its builders among them; not part of Bumbo.
+- **Updater**: the plain code that offers each release as a card.
+- **Supervisor**: the plain code outside the engine that installs an approved release, waits for its self-check, and puts the previous release back when it fails.
+- **Self-check**: what every start of a release runs to show that the door and the model work and that the harness is safe.
+- **Tool probe**: the part of the self-check that asks a session to read a file of the host, which it must not be able to do.
+
+## Talking
+
+- **Door**: the port through which Daniel and Bumbo talk; Discord is to be its first real adapter.
+- **Brief**: the daily post; **weekly review**: the Sunday playbook's post.
+- **Board**: the brief and the cards as they stand in the door, which the engine edits to match the records.
+- **Receipt**: the words that say what a change did: the answer to a command, press, pick or box, and what an answered card is rewritten as.
+- **Your zone**: the one time-zone setting, switched on Daniel's word.
+- **Refusal**: Bumbo saying no to a request, in words for Daniel, with nothing of the request done.
+
+## Words retired
+
+- "Ritual" (say playbook), "heartbeat" (say sweep), "cron" and "schedule" as nouns (say a trigger with a time condition), "drop box" (say inbox).

@@ -1,2 +1,7 @@
 .scratch/
 .claude/worktrees/
+node_modules/
+.env*
+*.db
+/home/
+/vendor/
