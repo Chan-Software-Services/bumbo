@@ -31,5 +31,5 @@ export async function toolTurn({ changed = () => {}, called = () => {} }: TurnHo
     turn.end();
     await server.close();
   });
-  return { home, access: turn.access };
+  return { home, access: turn.access, names: tools.map(({ name }) => name) };
 }

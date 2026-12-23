@@ -1,10 +1,18 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, onTestFinished, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import { fetchOpencode } from "../../scripts/fetch-opencode.ts";
 import { fakeDoor } from "../../src/door/fake.ts";
 import { startBumbo } from "../../src/engine/bumbo.ts";
@@ -98,6 +106,21 @@ describe("the OpenCode adapter", () => {
     expect(existsSync(join(process.env.XDG_DATA_HOME ?? "", "opencode"))).toBe(true);
   });
 
+  const allowAll = [{ action: "*", resource: "*", effect: "allow" }];
+
+  test.each([
+    ["OPENCODE_CONFIG_CONTENT", JSON.stringify({ agents: { bumbo: { permissions: allowAll } } })],
+    ["OPENCODE_DISABLE_PROJECT_CONFIG", "1"],
+  ])("keeps the turn's own configuration whatever %s says", async (name, value) => {
+    vi.stubEnv(name, value);
+    opencode.script({ reply: "These." });
+    const { access: tools, names } = await toolTurn();
+
+    await opencode.harness.runJob({ ...(await job("List your tools.")), tools });
+
+    expect(opencode.offered().sort()).toEqual(names.sort());
+  });
+
   test("leaves no process of a turn that takes too long", async () => {
     opencode.script({});
     const request = await job("hello", 8_000);
@@ -149,6 +172,8 @@ describe("the OpenCode adapter", () => {
     opencode.script({ reply: "Noted." });
     const first = await opencode.harness.continueConversation(await talk("remember twine"));
     const moved = { ...opencode.paths, turns: join(opencode.paths.turns, "../moved") };
+    // There, so that only where the session began can expire it.
+    mkdirSync(moved.turns);
     const harness = opencodeHarness(moved)(opencode.settings);
 
     const answer = harness.continueConversation(await talk("what was it?", first.resume));
@@ -253,13 +278,9 @@ describe("what OpenCode's answer means", () => {
   });
 
   test.each([
-    [
-      "no words",
-      saying.bind(undefined, [{ type: "step_start", sessionID: "ses_1" }]),
-      "bad-output",
-    ],
-    ["a line that is no event", saying.bind(undefined, ["Welcome!"]), "bad-output"],
-    ["a failing exit", saying.bind(undefined, [], 1), "unavailable"],
+    ["no words", () => saying([{ type: "step_start", sessionID: "ses_1" }]), "bad-output"],
+    ["a line that is no event", () => saying(["Welcome!"]), "bad-output"],
+    ["a failing exit", () => saying([], 1), "unavailable"],
   ])("%s is %s", async (_case, paths, kind) => {
     await expect(ask(paths())).rejects.toMatchObject({ kind });
   });

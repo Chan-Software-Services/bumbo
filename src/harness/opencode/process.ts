@@ -1,4 +1,4 @@
-// One turn of a harness's own process: its directory, and the run of it. Nothing private goes in the
+// The process one turn starts, and the directory it starts it in. Nothing private goes in the
 // argument list, which any local user can read: the caller passes it on stdin, in the environment
 // or in a file of the turn directory.
 import { spawn } from "node:child_process";
@@ -6,12 +6,12 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 
 /**
- * Runs `run` with a directory of its own under `root`, open to this user alone, then removes it.
+ * Runs `use` with a directory of its own under `root`, open to this user alone, then removes it.
  * `name` is that of an earlier turn's directory, for a harness that needs the same one again.
  */
 export async function withTurnDirectory<T>(
   root: string,
-  run: (directory: string) => Promise<T>,
+  use: (directory: string) => Promise<T>,
   name?: string,
 ): Promise<T> {
   await mkdir(root, { recursive: true, mode: 0o700 });
@@ -19,13 +19,13 @@ export async function withTurnDirectory<T>(
   // There already when a turn's process was killed before it could remove it.
   if (name !== undefined) await mkdir(directory, { recursive: true, mode: 0o700 });
   try {
-    return await run(directory);
+    return await use(directory);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
 }
 
-export interface Ran {
+export interface Exit {
   /** The exit code, or null when a signal ended it. */
   code: number | null;
   stdout: string;
@@ -34,7 +34,7 @@ export interface Ran {
   timedOut: boolean;
 }
 
-export interface Run {
+export interface Command {
   command: string;
   args: string[];
   cwd: string;
@@ -48,7 +48,7 @@ export interface Run {
  * Runs a command in a process group of its own, and kills the whole group when it takes too long.
  * It rejects only when the command cannot be started.
  */
-export function run({ command, args, cwd, env, input, timeoutMs }: Run): Promise<Ran> {
+export function execute({ command, args, cwd, env, input, timeoutMs }: Command): Promise<Exit> {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, { cwd, env, detached: true });
     let stdout = "";

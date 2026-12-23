@@ -22,6 +22,7 @@ test("the walk's session reads the home's index first", async () => {
   });
 
   expect(called[0]).toBe("home_index");
-  const heard = opencode.model.requests.at(-1)?.messages.map(({ text }) => text);
-  expect(heard?.join("\n")).toContain(home.read("INDEX.md"));
+  // The tool's result as the model got it: the blocks, as JSON.
+  const heard = opencode.model.requests.at(-1)?.messages.at(-1)?.text ?? "";
+  expect(JSON.parse(heard)).toContainEqual({ origin: "code", text: home.read("INDEX.md") });
 });

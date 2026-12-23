@@ -1,11 +1,7 @@
 // What every harness adapter does: each adapter's own test file calls this with a way to make it.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type Harness, HarnessError } from "../../src/harness/port.ts";
-import { openHome } from "../../src/home/home.ts";
-import { openTodo } from "../../src/todo/todo.ts";
-import { type OpenTurn, type ToolServer, toolServer } from "../../src/tools/server.ts";
-import { bumboTools } from "../../src/tools/tools.ts";
-import { freshHome, read } from "../support/home.ts";
+import { toolTurn } from "../support/turn.ts";
 
 /** What the model does in one turn of a case, for the adapter's stand-in model to play. */
 export interface ScriptedTurn {
@@ -24,31 +20,17 @@ export interface Subject {
   close?(): Promise<void>;
 }
 
-const NOW = new Date("2026-12-23T01:00:00Z");
-
 export function harnessContract(name: string, make: () => Subject | Promise<Subject>): void {
   describe(`the harness contract: ${name}`, () => {
     let subject: Subject;
-    let server: ToolServer;
-    let turn: OpenTurn;
-    let homeDir: string;
-    let tools: string[];
+    let turn: Awaited<ReturnType<typeof toolTurn>>;
 
     beforeEach(async () => {
       subject = await make();
-      homeDir = freshHome();
-      const home = openHome(homeDir);
-      const todo = openTodo(home, () => NOW);
-      const board = { refresh: async () => {}, waitingCards: () => 0 };
-      server = await toolServer(async () => {});
-      const served = bumboTools({ home, todo, board, changed: () => {} });
-      tools = served.map(({ name }) => name);
-      turn = server.open({ tools: served, taint: () => {} });
+      turn = await toolTurn();
     });
 
     afterEach(async () => {
-      turn.end();
-      await server.close();
       await subject.close?.();
     });
 
@@ -81,7 +63,7 @@ export function harnessContract(name: string, make: () => Subject | Promise<Subj
       const answer = await subject.harness.continueConversation(talk("add twine"));
 
       expect(answer.text).toBe("Added.");
-      expect(read(homeDir, "todo/2026-12-23.md")).toContain("1. twine");
+      expect(turn.home.read("todo/2026-12-23.md")).toContain("1. twine");
     });
 
     it("offers the model the bumbo tools and no other", async ({ skip }) => {
@@ -90,7 +72,7 @@ export function harnessContract(name: string, make: () => Subject | Promise<Subj
 
       await subject.harness.runJob(request("List your tools."));
 
-      expect(subject.offered?.().sort()).toEqual(tools.sort());
+      expect(subject.offered?.().sort()).toEqual(turn.names.sort());
     });
 
     it("goes on in the session an earlier answer gave", async () => {
