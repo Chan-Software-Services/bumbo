@@ -41,6 +41,18 @@ export function stubbedClaude() {
       const queued = JSON.parse(readFileSync(queue, "utf8"));
       writeFileSync(queue, JSON.stringify([...queued, ...turns]));
     },
+    /** Ends once a run with a held turn is holding. */
+    async held(): Promise<void> {
+      await vi.waitFor(
+        () => {
+          if (!existsSync(join(control, "held"))) throw new Error("No run is held");
+        },
+        { timeout: 10_000 },
+      );
+    },
+    release(): void {
+      writeFileSync(join(control, "release"), "");
+    },
     /** What each run was given, oldest first. */
     runs(): Run[] {
       const log = join(control, "runs.jsonl");

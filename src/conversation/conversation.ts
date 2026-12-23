@@ -6,6 +6,7 @@ import type { Log } from "../engine/activity.ts";
 import type { Board } from "../engine/board.ts";
 import type { Clock } from "../engine/clock.ts";
 import type { JobQueue } from "../engine/jobs.ts";
+import { RESUMABLE } from "../engine/prune.ts";
 import { queue } from "../engine/queue.ts";
 import { lastSelfCheck } from "../engine/selfcheck.ts";
 import { type Answer, HarnessError, type HarnessFactory } from "../harness/port.ts";
@@ -79,7 +80,7 @@ export function conversation(deps: ConversationDeps) {
   const rowOf = (threadId: string) =>
     db
       .prepare(
-        "SELECT id, harness, harness_session, tainted FROM conversations WHERE thread_id = ?",
+        "SELECT id, harness, harness_session, tainted, last_at FROM conversations WHERE thread_id = ?",
       )
       .get(threadId);
 
@@ -193,7 +194,8 @@ export function conversation(deps: ConversationDeps) {
     let failure: string | undefined;
     try {
       const harness = harnessFactory(settings);
-      const last = row?.harness === settings.harness ? row.harness_session : undefined;
+      const recent = clock.now().getTime() - Date.parse(String(row?.last_at)) < RESUMABLE;
+      const last = recent && row?.harness === settings.harness ? row.harness_session : undefined;
       const resume = typeof last === "string" ? last : undefined;
       const think = (from: string | undefined) =>
         harness.continueConversation({

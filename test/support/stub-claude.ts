@@ -26,6 +26,8 @@ export interface CannedTurn {
   stderr?: string;
   /** The exit code of a run that prints `stdout`. */
   code?: number;
+  /** Keeps the run, its session found, from going on until the test releases it. */
+  held?: boolean;
 }
 
 /** What one run of the stub was given. */
@@ -92,6 +94,12 @@ if (resumed !== undefined && !existsSync(sessionFile)) {
   if (!turn) {
     end("", "The stub claude has no turn for this run\n", 2);
   } else {
+    if (turn.held) {
+      writeFileSync(join(control, "held"), "");
+      while (!existsSync(join(control, "release"))) {
+        await new Promise((go) => setTimeout(go, 10));
+      }
+    }
     if (turn.calls) await callTools(turn.calls);
     if (turn.stdout !== undefined) {
       end(turn.stdout, turn.stderr ?? "", turn.code ?? 0);

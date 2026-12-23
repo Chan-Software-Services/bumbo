@@ -4,8 +4,17 @@ import type { Dirent } from "node:fs";
 import { lstat, readdir, rm, rmdir } from "node:fs/promises";
 import { join } from "node:path";
 
+const DAY = 86_400_000;
+
 /** How long after its last write a session is kept. */
-const KEPT = 7 * 86_400_000;
+const KEPT = 7 * DAY;
+
+/**
+ * How recent a conversation's last turn must be for its session to be resumed. It is a day short of
+ * what the prune keeps, so that the prune never takes a session from under the turn using it: the
+ * harness would go on writing it, and leave one that holds only the end of the conversation.
+ */
+export const RESUMABLE = KEPT - DAY;
 
 /** An OpenCode week database, or one of the files SQLite keeps beside it. */
 const WEEK_DATABASE = /^(opencode-\d{4}-W\d{2}\.db)(-wal|-shm)?$/;

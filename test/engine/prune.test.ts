@@ -1,4 +1,11 @@
-import { chmodSync, mkdirSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { claudeCodeHarness } from "../../src/harness/claude-code/claude-code.ts";
@@ -126,5 +133,44 @@ describe("the daily prune", () => {
     expect(resumed?.args).toContain("--resume");
     expect(replayed?.args).not.toContain("--resume");
     expect(replayed?.stdin).toContain("remember twine");
+  });
+
+  it("never takes a session from under a turn that is using it", async () => {
+    const claude = stubbedClaude();
+    onTestFinished(() => claude.close());
+    const sessions = { claudeCode: claude.projects, openCode: emptyDir() };
+    // A week less two minutes before the turn that is to run across a midnight.
+    const clock = fakeClock("2026-12-16T23:58:00+08:00");
+    const { door } = await start(
+      freshHome({ harness: "claude-code", danielUserId: DANIEL }),
+      clock,
+      {
+        harnessFactory: claudeCodeHarness(claude.paths),
+        sessions,
+      },
+    );
+    claude.script({ reply: "Noted." }, { reply: "Twine.", held: true }, { reply: "Still twine." });
+    const thread = await say(door, "remember twine");
+    const session = under(claude.projects).find((name) => name.endsWith(".jsonl")) ?? "";
+    writtenAt(join(claude.projects, session), "2026-12-16T23:58:00+08:00");
+    // Jumped rather than passed, and then on to the day's prune, which still keeps the session.
+    clock.set("2026-12-23T23:50:00+08:00");
+    await clock.advanceTo("2026-12-23T23:59:00+08:00");
+    expect(under(claude.projects)).not.toEqual([]);
+
+    const answered = say(door, "what was it?", thread);
+    await claude.held();
+    await clock.advanceTo("2026-12-24T00:01:00+08:00");
+    claude.release();
+    await answered;
+    await say(door, "and again?", thread);
+
+    // Whatever the last run was given, it or the session it resumed holds what was first said.
+    const { args = [], stdin = "" } = claude.runs().at(-1) ?? {};
+    const resumed = args.includes("--resume") ? args[args.indexOf("--resume") + 1] : "none";
+    const kept = under(claude.projects)
+      .filter((name) => name.endsWith(`${resumed}.jsonl`))
+      .map((name) => readFileSync(join(claude.projects, name), "utf8"));
+    expect([stdin, ...kept].join("\n")).toContain("remember twine");
   });
 });
