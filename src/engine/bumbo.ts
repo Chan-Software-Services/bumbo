@@ -14,6 +14,7 @@ import type { Clock } from "./clock.ts";
 import { handlers } from "./handlers.ts";
 import { jobQueue } from "./jobs.ts";
 import { pinger } from "./ping.ts";
+import type { SessionPaths } from "./prune.ts";
 import { selfChecker } from "./selfcheck.ts";
 import { sweeper } from "./sweep.ts";
 
@@ -28,6 +29,8 @@ export interface BumboOptions {
   door: Door;
   /** Makes the harness the settings name, which answers Daniel. */
   harnessFactory: HarnessFactory;
+  /** Where the harnesses keep their sessions, which the daily prune deletes from. */
+  sessions: SessionPaths;
   clock: Clock;
   /** Read over the home's settings file. */
   settings?: SettingsInput;
@@ -121,7 +124,18 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
     console.error(`Could not register the commands: ${(error as Error).message}`);
   }
   const pings = pinger({ store, home, door, clock });
-  const sweep = sweeper({ store, home, door, clock, startedAt, log, todo, board: shown, pings });
+  const sweep = sweeper({
+    store,
+    home,
+    door,
+    clock,
+    startedAt,
+    log,
+    todo,
+    board: shown,
+    pings,
+    sessions: options.sessions,
+  });
 
   let closed = false;
   let cancel: (() => void) | undefined;

@@ -29,15 +29,21 @@ export async function start(
     settings,
     harness = fakeHarness(),
     harnessFactory = () => harness,
+    // Directories that are not there, so that the prune finds nothing of anyone's.
+    sessions = {
+      claudeCode: join(homeDir, "sessions", "claude-code"),
+      openCode: join(homeDir, "sessions", "opencode"),
+    },
   }: {
     door?: FakeDoor;
     settings?: BumboOptions["settings"];
     harness?: ReturnType<typeof fakeHarness>;
     harnessFactory?: BumboOptions["harnessFactory"];
+    sessions?: BumboOptions["sessions"];
   } = {},
 ) {
   doors.add(door);
-  const bumbo = await startBumbo({ homeDir, door, harnessFactory, clock, settings });
+  const bumbo = await startBumbo({ homeDir, door, harnessFactory, clock, settings, sessions });
   running.push(bumbo);
   return { bumbo, door, harness };
 }
