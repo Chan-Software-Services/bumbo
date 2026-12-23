@@ -19,6 +19,8 @@ export interface Subject {
   harness: Harness;
   /** Tells the stand-in model how to take the next turns, one for each. */
   script(...turns: ScriptedTurn[]): void;
+  /** The tools the model was last offered; a harness with no model offers none. */
+  offered?(): string[];
   close?(): Promise<void>;
 }
 
@@ -30,6 +32,7 @@ export function harnessContract(name: string, make: () => Subject | Promise<Subj
     let server: ToolServer;
     let turn: OpenTurn;
     let homeDir: string;
+    let tools: string[];
 
     beforeEach(async () => {
       subject = await make();
@@ -38,10 +41,9 @@ export function harnessContract(name: string, make: () => Subject | Promise<Subj
       const todo = openTodo(home, () => NOW);
       const board = { refresh: async () => {}, waitingCards: () => 0 };
       server = await toolServer(async () => {});
-      turn = server.open({
-        tools: bumboTools({ home, todo, board, changed: () => {} }),
-        taint: () => {},
-      });
+      const served = bumboTools({ home, todo, board, changed: () => {} });
+      tools = served.map(({ name }) => name);
+      turn = server.open({ tools: served, taint: () => {} });
     });
 
     afterEach(async () => {
@@ -80,6 +82,15 @@ export function harnessContract(name: string, make: () => Subject | Promise<Subj
 
       expect(answer.text).toBe("Added.");
       expect(read(homeDir, "todo/2026-12-23.md")).toContain("1. twine");
+    });
+
+    it("offers the model the bumbo tools and no other", async ({ skip }) => {
+      skip(!subject.offered, "no model is behind this harness");
+      subject.script({ reply: "These." });
+
+      await subject.harness.runJob(request("List your tools."));
+
+      expect(subject.offered?.().sort()).toEqual(tools.sort());
     });
 
     it("goes on in the session an earlier answer gave", async () => {
