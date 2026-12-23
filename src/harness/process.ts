@@ -7,7 +7,7 @@ import { join } from "node:path";
 
 /**
  * Runs `use` with a directory of its own under `root`, open to this user alone, then removes it.
- * `name` is that of an earlier turn's directory, for a harness that needs the same one again.
+ * `name` is for a harness that needs the same directory again in a later turn.
  */
 export async function withTurnDirectory<T>(
   root: string,

@@ -15,8 +15,8 @@ import {
   type JobRequest,
   type ToolAccess,
 } from "../port.ts";
+import { execute, withTurnDirectory } from "../process.ts";
 import { answerOf } from "./answer.ts";
-import { execute, withTurnDirectory } from "./process.ts";
 
 export interface OpencodePaths {
   /** The pinned `opencode`. */
