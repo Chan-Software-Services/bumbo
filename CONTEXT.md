@@ -81,6 +81,9 @@ Code, tests, documents and messages use these words, and a new concept is added 
 - **Harness port**: the two requests the engine makes of any harness: "run this job" and "continue this conversation".
 - **Model setting**: the plain file naming the harness, the provider and the model; one provider at a time.
 - **Engine tools**: the only hands a session has.
+- **Tool server**: the engine's server on 127.0.0.1, through which a session uses the engine tools, each turn with a token of its own.
+- **Turn**: one message given to a session and all it does up to its reply.
+  Also each stored part of a conversation: what Daniel said, what Bumbo answered, or the receipt of what changed.
 - **Provider**: whoever runs the model; it sees what a session reads.
 - **Turn directory**: the private directory of one model turn, holding the files the harness is given, so that nothing private is on a command line.
 
@@ -97,7 +100,7 @@ Code, tests, documents and messages use these words, and a new concept is added 
 - **Door**: the port through which Daniel and Bumbo talk; Discord is to be its first real adapter.
 - **Brief**: the daily post; **weekly review**: the Sunday playbook's post.
 - **Board**: the brief and the cards as they stand in the door, which the engine edits to match the records.
-- **Receipt**: the words that say what a change did: the answer to a command, press, pick or box, and what an answered card is rewritten as.
+- **Receipt**: the words that say what a change did: the answer to a command, press, pick or box, what an answered card is rewritten as, and what is added under a reply whose turn changed the list.
 - **Your zone**: the one time-zone setting, switched on Daniel's word.
 - **Refusal**: Bumbo saying no to a request, in words for Daniel, with nothing of the request done.
 

@@ -14,6 +14,15 @@ export interface Job {
 interface Waiting {
   job: Job;
   start(): Promise<void>;
+  /** Ends the wait of whoever added the job, which stays queued in the store. */
+  leave(): void;
+}
+
+/** A job the last run of the engine did not end. */
+export interface LeftJob {
+  payload: unknown;
+  /** It had started, so it may have done some of its work. */
+  begun: boolean;
 }
 
 /** `atOnce` is how many may run at a time, asked each time one could start. */
@@ -26,13 +35,16 @@ export function jobQueue(store: Store, clock: Clock, atOnce: () => number) {
   const waiting: Waiting[] = [];
   const running = new Set<string>();
 
-  // What the last run of the engine left undone has nobody waiting for it.
-  db.prepare(
-    "UPDATE jobs SET state = 'failed', finished_at = ?, error = ? WHERE state IN ('queued', 'running')",
-  ).run(now(), "The engine stopped before this ended.");
+  // Read before this run adds any of its own.
+  const left = db
+    .prepare(
+      "SELECT id, kind, payload, state FROM jobs WHERE state IN ('queued', 'running') ORDER BY id",
+    )
+    .all();
+  let stopped = false;
 
   function startNext(): void {
-    while (running.size < atOnce()) {
+    while (!stopped && running.size < atOnce()) {
       // The sort is stable, so of one priority the first to come is the first.
       const next = waiting
         .toSorted((one, other) => one.job.priority - other.job.priority)
@@ -55,6 +67,8 @@ export function jobQueue(store: Store, clock: Clock, atOnce: () => number) {
           "INSERT INTO jobs (kind, priority, payload, state, enqueued_at) VALUES (?, ?, ?, 'queued', ?)",
         )
         .run(job.kind, job.priority, JSON.stringify(job.payload), now());
+      // After a stop the job is left in the store for the next run.
+      if (stopped) return Promise.resolve();
       return new Promise((resolve, reject) => {
         const start = async () => {
           try {
@@ -67,9 +81,29 @@ export function jobQueue(store: Store, clock: Clock, atOnce: () => number) {
             reject(error);
           }
         };
-        waiting.push({ job, start });
+        waiting.push({ job, start, leave: resolve });
         startNext();
       });
+    },
+
+    /**
+     * The jobs of `kind` that the last run of the engine left undone, in the order they came. Each is
+     * given once, and is the caller's to do from here on: its row is closed as failed.
+     */
+    takeLeft(kind: string): LeftJob[] {
+      return left
+        .filter((row) => row.kind === kind)
+        .map((row) => {
+          left.splice(left.indexOf(row), 1);
+          ended.run("failed", now(), "The engine stopped before this ended.", Number(row.id));
+          return { payload: JSON.parse(String(row.payload)), begun: row.state === "running" };
+        });
+    },
+
+    /** Starts no more jobs. Those that run are left to end. */
+    stop(): void {
+      stopped = true;
+      for (const { leave } of waiting.splice(0)) leave();
     },
   };
 }

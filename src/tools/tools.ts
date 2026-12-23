@@ -29,11 +29,10 @@ function stateOf(item: Item): string {
   }
 }
 
-/** An item as Daniel wrote it. */
-const daniels = (item: Item): Part => ({
-  origin: "daniel",
-  text: `${item.number}. ${item.text} (${stateOf(item)})`,
-});
+/** A text that holds an item's words, which are Daniel's. */
+const daniels = (text: string): Part => ({ origin: "daniel", text });
+
+const listed = (item: Item): Part => daniels(`${item.number}. ${item.text} (${stateOf(item)})`);
 
 const numbers = { numbers: z.array(z.int().positive()).min(1) };
 
@@ -45,7 +44,10 @@ export function bumboTools({ home, todo, board, changed }: ToolDeps): Tool[] {
     await board.refresh().catch((error: Error) => {
       console.error(`Could not show a change: ${error.message}`);
     });
-    return [...words, ...skipped.map((number) => `Nothing open under ${number}.`)].map(code);
+    return [
+      ...words.map(daniels),
+      ...skipped.map((number) => code(`Nothing open under ${number}.`)),
+    ];
   }
 
   const onNumbers = (
@@ -69,7 +71,7 @@ export function bumboTools({ home, todo, board, changed }: ToolDeps): Tool[] {
     return [
       code(`Day: ${day}`),
       code(`Open items: ${open.length}`),
-      ...(oldest ? [code("The oldest open item:"), daniels(oldest)] : []),
+      ...(oldest ? [code("The oldest open item:"), listed(oldest)] : []),
       code(`Open cards: ${board.waitingCards(day)}`),
       code(lastSelfCheck()),
     ];
@@ -82,7 +84,7 @@ export function bumboTools({ home, todo, board, changed }: ToolDeps): Tool[] {
       input: {},
       run: () => {
         const { day, items } = todo.read();
-        return [code(`The to-do of ${day}, ${items.length} items.`), ...items.map(daniels)];
+        return [code(`The to-do of ${day}, ${items.length} items.`), ...items.map(listed)];
       },
     },
     {

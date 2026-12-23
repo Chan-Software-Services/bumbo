@@ -87,14 +87,17 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
     tools,
     harnessFactory: options.harnessFactory,
   });
-  const handle = handlers({ store, home, log, todo, board: shown, talk });
+  const handle = handlers({ store, home, log, todo, board: shown, talk: talk.message });
   // The events being answered, each of which may still have the store to write.
-  const answering = new Set<Promise<void>>();
-  await door.connect((event) => {
-    const answered = handle(event).finally(() => answering.delete(answered));
-    answering.add(answered);
-    return answered;
-  });
+  const answering = new Set<Promise<unknown>>();
+  function track<T>(work: Promise<T>): Promise<T> {
+    const tracked: Promise<T> = work.finally(() => answering.delete(tracked));
+    answering.add(tracked);
+    return tracked;
+  }
+  await door.connect((event) => track(handle(event)));
+  // At once, so that what was left is answered before anything that now arrives.
+  track(talk.resume());
   // The commands of the last start stay registered, so a failure here must not stop this one.
   try {
     await door.registerCommands(COMMANDS);
@@ -152,6 +155,7 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
     await step(awaitClock);
   } catch (error) {
     // The caller gets no Bumbo to close, so the door is let go here, as `close` would.
+    jobs.stop();
     await Promise.allSettled(answering);
     await tools.close();
     await door.close().catch((failure: Error) => {
@@ -165,6 +169,8 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
       if (closed) return;
       closed = true;
       cancel?.();
+      // What waits for a model is left for the next start; what a model is working on is waited for.
+      jobs.stop();
       await working;
       await Promise.all(answering);
       await tools.close();

@@ -107,6 +107,18 @@ test.each(failures)("%s is answered in words, and the list still changes", async
   expect(read(dir, "todo/2026-12-23.md")).toContain("1. twine");
 });
 
+/** The stored turns of a thread of a home whose Bumbo is closed. */
+function storedTurns(dir: string, threadId: string): string[] {
+  const db = new DatabaseSync(join(dir, "store", "bumbo.db"));
+  const rows = db
+    .prepare(
+      "SELECT turns.text FROM turns JOIN conversations ON conversations.id = conversation_id WHERE thread_id = ? ORDER BY turns.id",
+    )
+    .all(threadId);
+  db.close();
+  return rows.map(({ text }) => String(text));
+}
+
 /**
  * Changes the stored conversations of a home whose Bumbo is closed, which alone may then write to
  * the database. This stores a turn of outside text, as a slice that reads the outside will.
@@ -124,7 +136,15 @@ test("a session that has held outside text has the links of its replies removed"
   const dir = home();
   const harness = fakeHarness();
   const link = () => "Read https://example.com/a first.";
-  harness.script(link, link, link);
+  harness.script(
+    link,
+    async ({ call }) => {
+      await call("todo_add", { texts: ["twine"] });
+      return link();
+    },
+    link,
+    link,
+  );
   const clock = fakeClock(NINE);
   const { bumbo, door } = await start(dir, clock, { harness });
   const thread = await say(door, "what should I read?");
@@ -137,9 +157,15 @@ test("a session that has held outside text has the links of its replies removed"
 
   expect(texts(door.replies(thread))).toEqual([
     "Read https://example.com/a first.",
-    "Read example[.]com (link removed) first.",
+    "Read example[.]com (link removed) first.\n\nChanges: added 33. twine",
   ]);
   expect(texts(door.replies(clean))).toEqual(["Read https://example.com/a first."]);
+  harness.forget();
+  await say(door, "what did I add?", thread);
+  // What a tainted session wrote may be the outside's words, so its receipt is not code's alone.
+  expect(harness.requests.at(-1)?.message).toContain(
+    '{"role":"tool","origin":"outside","text":"Changes: added 33. twine"}',
+  );
 });
 
 test("messages sent while a turn runs are answered in order, one turn at a time", async () => {
@@ -158,7 +184,7 @@ test("messages sent while a turn runs are answered in order, one turn at a time"
     };
   harness.script(turn("First."), turn("Second."), turn("Third."));
   const clock = fakeClock(NINE);
-  const { door } = await start(dir, clock, { harness, settings: { maxModelSessions: 1 } });
+  const { bumbo, door } = await start(dir, clock, { harness, settings: { maxModelSessions: 1 } });
   const [brief] = await door.recentOwnPosts("brief", 1);
   const typed = () => door.calls.filter(({ name }) => name === "typing").length;
 
@@ -179,6 +205,116 @@ test("messages sent while a turn runs are answered in order, one turn at a time"
   expect(texts(door.replies(brief?.threadId ?? ""))).toEqual(["First.", "Second."]);
   expect(texts(door.replies(other))).toEqual(["Third."]);
   expect(typed()).toBe(6);
+  await bumbo.close();
+  // What Daniel says is stored as it arrives, ahead of the answer it waits behind.
+  expect(storedTurns(dir, brief?.threadId ?? "")).toEqual(["one", "two", "First.", "Second."]);
+});
+
+test("a message still waiting when Bumbo stops is answered at its next start", async () => {
+  const dir = home();
+  const harness = fakeHarness();
+  const gate = Promise.withResolvers<void>();
+  harness.script(
+    async () => {
+      await gate.promise;
+      return "First.";
+    },
+    () => "Second.",
+  );
+  const clock = fakeClock(NINE);
+  const { bumbo, door } = await start(dir, clock, { harness });
+  const [brief] = await door.recentOwnPosts("brief", 1);
+  const thread = brief?.threadId ?? "";
+
+  const first = say(door, "one", thread);
+  await vi.waitFor(() => expect(harness.requests).toHaveLength(1));
+  const second = say(door, "two", thread);
+  await vi.waitFor(() =>
+    expect(door.calls.filter(({ name }) => name === "typing")).toHaveLength(2),
+  );
+  const closed = bumbo.close();
+  gate.resolve();
+  await Promise.all([closed, first, second]);
+  // The stop waits for the turn that runs and starts no other.
+  expect(harness.requests).toHaveLength(1);
+
+  await start(dir, clock, { harness, door });
+  await vi.waitFor(() => expect(texts(door.replies(thread))).toEqual(["First.", "Second."]));
+  expect(harness.requests[1]).toMatchObject({ resume: "session-1", message: "two" });
+});
+
+test("a turn cut off by a crash is answered with an apology, and not run again", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const dir = home();
+  const harness = fakeHarness();
+  harness.script(
+    () => "Noted.",
+    () => "Again.",
+  );
+  const clock = fakeClock(NINE);
+  const { bumbo, door } = await start(dir, clock, { harness });
+  const thread = await say(door, "add twine");
+  await bumbo.close();
+  // As a process that died in the middle of the turn leaves it.
+  storeOutside(
+    dir,
+    thread,
+    "UPDATE jobs SET state = 'running'; DELETE FROM turns WHERE role != 'daniel'",
+  );
+
+  const again = await start(dir, clock, { harness, door });
+  await vi.waitFor(() =>
+    expect(texts(door.replies(thread))).toEqual(["Noted.", cannot("unavailable")]),
+  );
+  expect(harness.requests).toHaveLength(1);
+  // The session may hold half of the turn, so the next one starts another.
+  await say(door, "and now?", thread);
+  expect(harness.requests[1]).toMatchObject({ resume: undefined });
+  await again.bumbo.close();
+  expect(activity(dir).map(({ kind }) => kind)).toContain("turn-failed");
+});
+
+test("a message whose thread or answer cannot be posted leaves a line in #activity", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const dir = home();
+  const harness = fakeHarness();
+  const { bumbo, door } = await start(dir, fakeClock(NINE), { harness });
+  const [brief] = await door.recentOwnPosts("brief", 1);
+  harness.script(() => {
+    // The line in #activity and the answer in the thread.
+    door.failNext(2);
+    return Promise.reject(new HarnessError("refused"));
+  });
+
+  await say(door, "add twine", brief?.threadId);
+  door.failNext(1);
+  await door.raise({ kind: "message", userId: DANIEL, text: "add a mole" });
+  await bumbo.close();
+
+  expect(harness.requests).toHaveLength(1);
+  const kinds = activity(dir).map(({ kind }) => String(kind));
+  expect(kinds.filter((kind) => kind.endsWith("-failed"))).toEqual([
+    "turn-failed",
+    "reply-failed",
+    "thread-failed",
+  ]);
+});
+
+test("a turn that failed leaves no session to resume, on any harness", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const harness = fakeHarness();
+  harness.script(
+    () => "Noted.",
+    () => Promise.reject(new HarnessError("refused")),
+    () => "Twine.",
+  );
+  const { door } = await start(home(), fakeClock(NINE), { harness });
+  const thread = await say(door, "the frost is coming");
+  await say(door, "and twine", thread);
+  await say(door, "what did I say?", thread);
+
+  expect(harness.requests[2]).toMatchObject({ resume: undefined });
+  expect(harness.requests[2]?.message).toContain('"text":"and twine"');
 });
 
 test("another user's message and talk in a thread Bumbo does not know start nothing", async () => {

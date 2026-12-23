@@ -1,3 +1,6 @@
+import { once } from "node:events";
+import { type IncomingMessage, request } from "node:http";
+import { text } from "node:stream/consumers";
 import { expect, test, vi } from "vitest";
 import { fakeHarness, type ToolResult } from "../../src/harness/fake.ts";
 import type { ToolAccess } from "../../src/harness/port.ts";
@@ -63,6 +66,40 @@ test("a call with no token, a wrong one or a finished turn's gets 401 and a line
   expect(texts(door.posts("activity"))).toContain("Refused a tool call with no valid token.");
 });
 
+test("a call that arrives as its turn ends is refused and changes nothing", async () => {
+  const server = await toolServer(async () => {});
+  let runs = 0;
+  const run = () => {
+    runs += 1;
+    return [];
+  };
+  const turn = server.open({
+    tools: [{ name: "change", description: "change", input: {}, run }],
+    taint: () => {},
+  });
+  // The server admits the call by its headers, and is asked to say so before the body is sent.
+  const asked = request(turn.access.url, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+      authorization: `Bearer ${turn.access.token}`,
+      expect: "100-continue",
+    },
+  });
+  await once(asked, "continue");
+
+  turn.end();
+  const call = { name: "change", arguments: {} };
+  asked.end(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: call }));
+  const [response] = (await once(asked, "response")) as [IncomingMessage];
+  const answer = await text(response);
+  await server.close();
+
+  expect(answer).toContain("The turn has ended.");
+  expect(runs).toBe(0);
+});
+
 test("each turn has a token of its own", async () => {
   const harness = fakeHarness();
   const tokens: string[] = [];
@@ -109,7 +146,8 @@ test("the tools act on the to-do and say the origin of each text", async () => {
     code("Open cards: 0"),
     code("Last self-check: none yet"),
   ]);
-  expect(parts("drop")).toEqual([code("dropped 2. seed 2"), code("Nothing open under 9.")]);
+  // A changed item is said with the words Daniel wrote it in.
+  expect(parts("drop")).toEqual([daniels("dropped 2. seed 2"), code("Nothing open under 9.")]);
   expect(parts("list")).toEqual([
     code("The to-do of 2026-12-23, 4 items."),
     daniels("1. seed 1 (open since 2026-12-22)"),

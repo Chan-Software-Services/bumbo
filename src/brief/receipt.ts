@@ -7,12 +7,14 @@ export type Verb = "Added" | "Done" | "Dropped" | "Kept" | "Dated";
 
 const until = (item: Item): string => (item.state === "dated" ? ` → ${shortDay(item.until)}` : "");
 
+const words = (verb: string, item: Item): string =>
+  `${verb} ${item.number}. ${item.text}${until(item)}`;
+
 const line = (verb: Verb, item: Item): string =>
-  `${verb === "Added" ? "Added" : `${verb}:`} ${item.number}. ${item.text}${until(item)}`;
+  words(verb === "Added" ? "Added" : `${verb}:`, item);
 
 /** An item of a change, as the receipt under a reply names it: `added 33. birdseed`. */
-export const changedWords = (verb: Verb, item: Item): string =>
-  `${verb.toLowerCase()} ${item.number}. ${item.text}${until(item)}`;
+export const changedWords = (verb: Verb, item: Item): string => words(verb.toLowerCase(), item);
 
 export function receiptOf(verb: Verb, { changed, skipped }: Change): string {
   return [

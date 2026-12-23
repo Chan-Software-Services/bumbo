@@ -1,5 +1,5 @@
 // Talk about the to-do: a thread for each conversation, its stored turns and a model turn for each
-// message of Daniel's.
+// message of Daniel's. A message is stored as it arrives, and its job outlasts a stop of the engine.
 import { readFileSync } from "node:fs";
 import type { Door, DoorEvent } from "../door/port.ts";
 import type { Log } from "../engine/activity.ts";
@@ -12,11 +12,12 @@ import type { Home } from "../home/home.ts";
 import type { Store } from "../store/store.ts";
 import { turnOrigin, turnRole } from "../store/values.ts";
 import type { Todo } from "../todo/todo.ts";
-import type { Origin, ToolServer } from "../tools/server.ts";
+import type { ToolServer } from "../tools/server.ts";
 import { bumboTools } from "../tools/tools.ts";
 
 const INSTRUCTIONS = readFileSync(new URL("./instructions.md", import.meta.url), "utf8");
 
+const KIND = "conversation";
 // Ahead of the engine's own jobs.
 const PRIORITY = 0;
 /** Discord shows the typing indicator for 10 seconds. */
@@ -25,10 +26,17 @@ const NAME_LENGTH = 40;
 
 type Said = Extract<DoorEvent, { kind: "message" }>;
 
+/** One stored turn: what Daniel said, what Bumbo answered, or the receipt under an answer. */
 interface Turn {
-  role: "daniel" | "bumbo" | "tool";
-  origin: Origin;
+  role: ReturnType<typeof turnRole>;
+  origin: ReturnType<typeof turnOrigin>;
   text: string;
+}
+
+/** A conversation job: the thread, and the stored turn of the message it answers. */
+interface Ask {
+  threadId: string;
+  turn: number;
 }
 
 export interface ConversationDeps {
@@ -57,7 +65,11 @@ function replayed(history: Turn[], said: string): string {
   ].join("\n");
 }
 
-export function conversation(deps: ConversationDeps): (message: Said) => Promise<void> {
+/** Why there is no answer, in code's words. */
+const cannotThink = (why: string) =>
+  `I can't think right now (${why}). Your list still works with the buttons and /todo.`;
+
+export function conversation(deps: ConversationDeps) {
   const { store, home, door, clock, log, todo, board, jobs, tools, harnessFactory } = deps;
   const { db } = store;
   // So that two messages reach the job queue in the order they came.
@@ -89,10 +101,13 @@ export function conversation(deps: ConversationDeps): (message: Said) => Promise
     ).run(threadId, home.settings.harness, at, at);
   }
 
-  function historyOf(id: number): Turn[] {
+  /** What was said before the message of turn `ask`, and what was answered since it came. */
+  function historyOf(id: number, ask: number): Turn[] {
     return db
-      .prepare("SELECT role, origin, text FROM turns WHERE conversation_id = ? ORDER BY id")
-      .all(id)
+      .prepare(
+        "SELECT role, origin, text FROM turns WHERE conversation_id = ? AND (id < ? OR role != 'daniel') ORDER BY id",
+      )
+      .all(id, ask)
       .map((row) => ({
         role: turnRole(row.role),
         origin: turnOrigin(row.origin),
@@ -100,10 +115,12 @@ export function conversation(deps: ConversationDeps): (message: Said) => Promise
       }));
   }
 
-  function keep(id: number, { role, origin, text }: Turn): void {
-    db.prepare(
-      "INSERT INTO turns (conversation_id, at, role, origin, text) VALUES (?, ?, ?, ?, ?)",
-    ).run(id, clock.now().toISOString(), role, origin, text);
+  /** Stores a turn and says which it is. */
+  function record(id: number, { role, origin, text }: Turn): number {
+    const { lastInsertRowid } = db
+      .prepare("INSERT INTO turns (conversation_id, at, role, origin, text) VALUES (?, ?, ?, ?, ?)")
+      .run(id, clock.now().toISOString(), role, origin, text);
+    return Number(lastInsertRowid);
   }
 
   const markTainted = (id: number): void => {
@@ -137,12 +154,21 @@ export function conversation(deps: ConversationDeps): (message: Said) => Promise
     };
   }
 
-  async function answer(threadId: string, said: string, answered: () => void): Promise<void> {
+  /** Posts an answer, and says so in `#activity` if the thread would not take it. */
+  async function send(threadId: string, text: string, tainted: boolean): Promise<void> {
+    try {
+      await door.reply(threadId, tainted ? { text, untrusted: true } : { text });
+    } catch (error) {
+      await log("reply-failed", "An answer could not be posted in its thread.");
+      throw error;
+    }
+  }
+
+  async function answer({ threadId, turn: ask }: Ask, answered: () => void): Promise<void> {
     const row = rowOf(threadId);
     const id = Number(row?.id);
-    const history = historyOf(id);
-    // Kept here and not on arrival, so that the turns stay in the order of the conversation.
-    keep(id, { role: "daniel", origin: "daniel", text: said });
+    const history = historyOf(id, ask);
+    const said = String(db.prepare("SELECT text FROM turns WHERE id = ?").get(ask)?.text);
 
     let tainted = row?.tainted !== 0 || history.some(({ origin }) => origin === "outside");
     if (tainted) markTainted(id);
@@ -162,7 +188,7 @@ export function conversation(deps: ConversationDeps): (message: Said) => Promise
       const harness = harnessFactory(settings);
       const last = row?.harness === settings.harness ? row.harness_session : undefined;
       const resume = typeof last === "string" ? last : undefined;
-      const send = (from: string | undefined) =>
+      const think = (from: string | undefined) =>
         harness.continueConversation({
           conversationId: threadId,
           resume: from,
@@ -171,10 +197,10 @@ export function conversation(deps: ConversationDeps): (message: Said) => Promise
           tools: turn.access,
           timeoutMs: settings.turnTimeoutSeconds * 1000,
         });
-      reply = await send(resume).catch((error: unknown) => {
+      reply = await think(resume).catch((error: unknown) => {
         const gone = error instanceof HarnessError && error.kind === "expired";
         if (!gone || resume === undefined) throw error;
-        return send(undefined);
+        return think(undefined);
       });
       if (!reply.text.trim()) throw new HarnessError("bad-output", "The reply was empty.");
     } catch (error) {
@@ -187,45 +213,75 @@ export function conversation(deps: ConversationDeps): (message: Said) => Promise
       turn.end();
     }
 
-    const words =
-      reply?.text ??
-      `I can't think right now (${failure}). Your list still works with the buttons and /todo.`;
+    const words = reply?.text ?? cannotThink(failure ?? "unavailable");
     const receipt = changes.length > 0 ? `Changes: ${changes.join("; ")}` : "";
-    keep(id, { role: "bumbo", origin: tainted ? "outside" : "code", text: words });
-    if (receipt) keep(id, { role: "tool", origin: "code", text: receipt });
-    if (reply) {
-      db.prepare("UPDATE conversations SET harness = ?, harness_session = ? WHERE id = ?").run(
-        settings.harness,
-        reply.resume,
-        id,
-      );
-    }
-    db.prepare("UPDATE conversations SET last_at = ? WHERE id = ?").run(
-      clock.now().toISOString(),
-      id,
-    );
+    // A tainted session chose what the receipt names, so it is no more to be trusted than the reply.
+    const origin = tainted ? "outside" : "code";
+    record(id, { role: "bumbo", origin, text: words });
+    if (receipt) record(id, { role: "tool", origin, text: receipt });
+    // A turn that failed leaves no session: it may hold half of the turn, or none of it, and the
+    // next one is told everything by replay.
+    db.prepare(
+      "UPDATE conversations SET harness = ?, harness_session = ?, last_at = ? WHERE id = ?",
+    ).run(settings.harness, reply?.resume ?? null, clock.now().toISOString(), id);
 
     answered();
-    const text = [words, receipt].filter(Boolean).join("\n\n");
-    await door.reply(threadId, tainted ? { text, untrusted: true } : { text });
+    // Said before the reply, which may fail too.
     if (failure !== undefined) await log("turn-failed", `A turn failed: ${failure}.`);
+    await send(threadId, [words, receipt].filter(Boolean).join("\n\n"), tainted);
   }
 
-  return async (message) => {
-    const said = message.text.trim();
-    if (!said) return;
-    // In a box, so that the order waits for the message to be queued and not for its answer.
-    const queued = await inOrder(async () => {
-      const threadId = await threadOf(message);
-      if (threadId === undefined) return undefined;
-      open(threadId);
-      const answered = typing(threadId);
-      const job = { kind: "conversation", priority: PRIORITY, key: threadId };
-      const done = jobs
-        .add({ ...job, payload: { threadId, text: said } }, () => answer(threadId, said, answered))
-        .finally(answered);
-      return { done };
-    });
-    await queued?.done;
+  /** Answers for a turn that a crash cut off. It is not run again, as it may have changed the list. */
+  async function apologize({ threadId }: Ask): Promise<void> {
+    const row = rowOf(threadId);
+    const id = Number(row?.id);
+    const text = cannotThink("unavailable");
+    record(id, { role: "bumbo", origin: "code", text });
+    db.prepare("UPDATE conversations SET harness_session = NULL WHERE id = ?").run(id);
+    await log("turn-failed", "A turn failed: the engine stopped in the middle of it.");
+    await send(threadId, text, row?.tainted !== 0);
+  }
+
+  /** Queues the answer to a stored message, and ends when it is posted or left for the next run. */
+  function enqueue(ask: Ask): Promise<void> {
+    const answered = typing(ask.threadId);
+    const job = { kind: KIND, priority: PRIORITY, key: ask.threadId, payload: ask };
+    return jobs.add(job, () => answer(ask, answered)).finally(answered);
+  }
+
+  return {
+    /** Answers, or queues, what the last run of the engine left unanswered. */
+    resume(): Promise<unknown> {
+      // Taken and queued before anything new can be.
+      const answers = jobs.takeLeft(KIND).map(({ payload, begun }) => {
+        const ask = payload as Ask;
+        return begun ? apologize(ask) : enqueue(ask);
+      });
+      return Promise.allSettled(answers).then((ends) => {
+        for (const end of ends) {
+          if (end.status === "rejected") {
+            console.error(`Could not answer a message: ${(end.reason as Error).message}`);
+          }
+        }
+      });
+    },
+
+    async message(message: Said): Promise<void> {
+      const said = message.text.trim();
+      if (!said) return;
+      // In a box, so that the order waits for the message to be queued and not for its answer.
+      const queued = await inOrder(async () => {
+        const threadId = await threadOf(message).catch(async (error: unknown) => {
+          await log("thread-failed", "A message got no answer: its thread could not be opened.");
+          throw error;
+        });
+        if (threadId === undefined) return undefined;
+        open(threadId);
+        const id = Number(rowOf(threadId)?.id);
+        const turn = record(id, { role: "daniel", origin: "daniel", text: said });
+        return { done: enqueue({ threadId, turn }) };
+      });
+      await queued?.done;
+    },
   };
 }

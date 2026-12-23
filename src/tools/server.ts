@@ -42,13 +42,15 @@ export interface ToolServer {
 }
 
 /** The server of one request: the SDK's stateless transport serves no more than that. */
-function serverFor({ tools, taint }: TurnTools): McpServer {
+function serverFor({ tools, taint }: TurnTools, over: () => boolean): McpServer {
   const server = new McpServer({ name: "bumbo", version: "1.0.0" });
   for (const { name, description, input, run } of tools) {
     server.registerTool(name, { description, inputSchema: input }, async (args) => {
       let parts: Part[];
       let isError = false;
       try {
+        // Asked here, as the body of a request admitted in time may arrive after its turn.
+        if (over()) throw new Error("The turn has ended.");
         parts = await run(args as Record<string, unknown>);
       } catch (error) {
         parts = [{ origin: "code", text: (error as Error).message }];
@@ -68,20 +70,25 @@ function serverFor({ tools, taint }: TurnTools): McpServer {
  * token that is good.
  */
 export async function toolServer(refused: () => Promise<void>): Promise<ToolServer> {
-  const turns = new Set<{ token: Buffer; turn: TurnTools }>();
+  interface Entry {
+    token: Buffer;
+    turn: TurnTools;
+  }
+  const turns = new Set<Entry>();
 
-  function turnOf(request: IncomingMessage): TurnTools | undefined {
+  function turnOf(request: IncomingMessage): Entry | undefined {
     const [, written] = /^Bearer (\S+)$/i.exec(request.headers.authorization ?? "") ?? [];
     const given = Buffer.from(written ?? "");
-    for (const { token, turn } of turns) {
-      if (token.length === given.length && timingSafeEqual(token, given)) return turn;
+    for (const entry of turns) {
+      const { token } = entry;
+      if (token.length === given.length && timingSafeEqual(token, given)) return entry;
     }
     return undefined;
   }
 
   async function serve(request: IncomingMessage, response: ServerResponse): Promise<void> {
-    const turn = turnOf(request);
-    if (!turn) {
+    const entry = turnOf(request);
+    if (!entry) {
       response.writeHead(401).end();
       return refused();
     }
@@ -90,7 +97,7 @@ export async function toolServer(refused: () => Promise<void>): Promise<ToolServ
       response.writeHead(405, { allow: "POST" }).end();
       return;
     }
-    const server = serverFor(turn);
+    const server = serverFor(entry.turn, () => !turns.has(entry));
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
       enableJsonResponse: true,
