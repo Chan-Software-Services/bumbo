@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { type FakeDoor, fakeDoor } from "../../src/door/fake.ts";
 import { claudeCodeHarness } from "../../src/harness/claude-code/claude-code.ts";
 import { fakeHarness } from "../../src/harness/fake.ts";
 import { activity, say, start, texts } from "../support/bumbo.ts";
@@ -12,21 +13,42 @@ const NOW = "2026-12-18T08:00:00+08:00";
 let claude: ReturnType<typeof stubbedClaude>;
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await claude.close();
 });
 
 /** A Bumbo on OpenCode's stand-in, with the stub `claude` to switch to. */
-async function onOpenCode(settings = {}) {
+async function onOpenCode(settings = {}, door = fakeDoor()) {
   claude = stubbedClaude();
   const homeDir = home();
   const opencode = fakeHarness();
-  const { bumbo, door } = await start(homeDir, fakeClock(NOW), {
+  const clock = fakeClock(NOW);
+  const { bumbo } = await start(homeDir, clock, {
+    door,
     settings,
     harnessFactory: (from) =>
       from.harness === "claude-code" ? claudeCodeHarness(claude.paths)(from) : opencode,
   });
   const set = async (name: string) => said(await command(door, "harness", "set", { name }));
-  return { homeDir, bumbo, door, opencode, set };
+  return { homeDir, bumbo, clock, door, opencode, set };
+}
+
+/** A door whose follow-ups fail, as Discord's do more than 15 minutes after the command. */
+function doorTooLateToFollowUp(): FakeDoor {
+  const door = fakeDoor();
+  const connect = door.connect;
+  door.connect = (handle) =>
+    connect((event) => {
+      if ("respond" in event) {
+        const { followUp } = event.respond;
+        event.respond.followUp = async (text) => {
+          await followUp(text);
+          throw new Error("Unknown interaction");
+        };
+      }
+      return handle(event);
+    });
+  return door;
 }
 
 describe("/harness set", () => {
@@ -120,6 +142,28 @@ describe("/harness set", () => {
     );
     expect(await toOpenCode).toEqual(receipt("Harness: opencode", "Self-check passed."));
     expect(claude.runs()).toHaveLength(1);
+    await talk;
+  });
+
+  it("still says in #activity how the check went when the command can no longer be answered", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const late = doorTooLateToFollowUp();
+    const { door, clock, opencode, set } = await onOpenCode({ maxModelSessions: 1 }, late);
+    const gate = Promise.withResolvers<string>();
+    opencode.script(() => gate.promise);
+    claude.script({ reply: "OK" });
+    const talk = say(door, "one");
+    await vi.waitFor(() => expect(opencode.requests).toHaveLength(1));
+
+    const switching = set("claude-code");
+    await vi.waitFor(() => expect(door.calls.map(({ name }) => name)).toContain("defer"));
+    await clock.advance(16 * 60_000);
+    expect(claude.runs()).toEqual([]);
+    gate.resolve("Done.");
+
+    await switching;
+    expect(texts(door.posts("activity"))).toContain("Self-check passed.");
+    expect(error).toHaveBeenCalledWith("Could not answer a command: Unknown interaction");
     await talk;
   });
 });
