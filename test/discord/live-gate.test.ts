@@ -5,8 +5,9 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type FakeDiscord, type FakeHome, fakeDiscord } from "./fake-discord.ts";
 
-// live.test.ts as each of its two runs starts it, as a Vitest run of its own, turned to a
-// stand-in for Discord on this machine: nothing here reaches Discord.
+// The live contract run as `npm test` and `npm run test:live-discord` each start it, as a Vitest
+// run of its own, through live-stand-in.ts: turned to a stand-in for Discord on this machine, so
+// nothing here reaches Discord.
 const ROOT = join(import.meta.dirname, "..", "..");
 
 let discord: FakeDiscord;
@@ -24,8 +25,8 @@ afterEach(async () => {
   rmSync(dir, { recursive: true });
 });
 
-/** Runs live.test.ts with a token file in place, as `npm test` does or as `npm run test:live-discord`. */
-function vitest(...mode: string[]) {
+/** Starts the run with a token file in place, as `npm test` does or as `npm run test:live-discord`. */
+function start(...mode: string[]) {
   const tokenFile = join(dir, "discord-token");
   writeFileSync(tokenFile, `${discord.token}\n`);
   chmodSync(tokenFile, 0o600);
@@ -33,7 +34,13 @@ function vitest(...mode: string[]) {
   const own = Object.entries(process.env).filter(([name]) => !name.startsWith("VITEST"));
   const child = spawn(
     process.execPath,
-    ["node_modules/vitest/vitest.mjs", "run", ...mode, "test/discord/live.test.ts"],
+    [
+      "node_modules/vitest/vitest.mjs",
+      "run",
+      "--config",
+      "test/discord/live-stand-in.config.ts",
+      ...mode,
+    ],
     {
       cwd: ROOT,
       stdio: ["ignore", "pipe", "pipe"],
@@ -53,11 +60,23 @@ function vitest(...mode: string[]) {
     output += chunk;
   });
   // The stand-in answers from this process, so the run is waited for, not blocked on.
-  return new Promise<{ status: number | null; output: string }>((resolve, reject) => {
+  const ended = new Promise<{ status: number | null; output: string }>((resolve, reject) => {
     child.on("error", reject);
     child.on("close", (status) => resolve({ status, output }));
   });
+  return { child, ended };
 }
+
+const vitest = (...mode: string[]) => start(...mode).ended;
+
+/** Everything the server still holds of the bot's. */
+const left = () => ({
+  messages: Object.values(home.channels).flatMap((id) =>
+    discord.messages(id).map(({ content }) => content),
+  ),
+  threads: discord.threads().map(({ name }) => name),
+  commands: discord.commands(home.guildId).length,
+});
 
 describe("the live contract run", () => {
   it("is left out of `npm test`, which asks Discord nothing", async () => {
@@ -75,10 +94,23 @@ describe("the live contract run", () => {
     expect(output).toMatch(/Tests\s+7 passed \(7\)/);
     expect(status).toBe(0);
     expect(discord.connections).toBe(1);
-    expect(Object.values(home.channels).flatMap((id) => discord.messages(id))).toEqual([]);
-    expect(discord.threads()).toEqual([]);
-    expect(discord.commands(home.guildId)).toEqual([]);
+    expect(left()).toEqual({ messages: [], threads: [], commands: 0 });
     expect(output).not.toContain(discord.token);
+  });
+
+  it("has what a signal cut short taken away by the next run's start", async () => {
+    const cut = start("--mode", "live-discord");
+    await expect
+      .poll(() => discord.requests.some(({ method }) => method === "POST"), { timeout: 20_000 })
+      .toBe(true);
+    cut.child.kill("SIGTERM");
+    await cut.ended;
+
+    const { status, output } = await vitest("--mode", "live-discord");
+
+    expect(output).toMatch(/Tests\s+7 passed \(7\)/);
+    expect(status).toBe(0);
+    expect(left()).toEqual({ messages: [], threads: [], commands: 0 });
   });
 
   it("fails when it is refused, having asked and no more", async () => {
