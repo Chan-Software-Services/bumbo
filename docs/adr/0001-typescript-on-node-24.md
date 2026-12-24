@@ -18,7 +18,7 @@ A release reaches the host and may have to be rolled back, so what runs should b
   The agent team reviews TypeScript well, discord.js is the strongest Discord library and the MCP SDK is TypeScript.
 - `tsconfig.json` sets `strict`, `noEmit`, `erasableSyntaxOnly`, `verbatimModuleSyntax`, `allowImportingTsExtensions` and `nodenext` modules.
   Imports carry their `.ts` extension, and `tsc --noEmit` is the typecheck.
-- Node is pinned to one version in `.nvmrc`, and will be in `deploy/pins.json`, which will also hold the sha256 of its linux-x64 tarball.
+- Node is pinned to one version in `.nvmrc` and in `deploy/pins.json`, which also holds the sha256 of its linux-x64 tarball.
   The host runs that tarball, never the system Node.
 - npm with a committed `package-lock.json`, and every dependency pinned to an exact version.
 - SQLite is Node's own `node:sqlite`, whose `backup` can make consistent copies, so there is no native addon.

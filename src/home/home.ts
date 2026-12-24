@@ -54,8 +54,11 @@ export interface Home {
   save(patch: SettingsInput): void;
 }
 
-/** Makes a home in `dir`. It writes only what is missing, so it never overwrites Daniel's words. */
-export function createHome(dir: string, { soul, settings = {} }: NewHome): void {
+/**
+ * Makes a home in `dir`, and returns the files it wrote. It writes only what is missing, so it
+ * never overwrites Daniel's words.
+ */
+export function createHome(dir: string, { soul, settings = {} }: NewHome): string[] {
   const complete = checkSettings(settings);
   mkdirSync(dir, { recursive: true });
   if (!existsSync(join(dir, ".git"))) git(dir, "init", "--quiet", "--initial-branch=main");
@@ -71,10 +74,9 @@ export function createHome(dir: string, { soul, settings = {} }: NewHome): void 
   for (const [path, content] of missing) writeAtomically(join(dir, path), content);
   // Only what was written: an edit of Daniel's is left for the next start to commit. The guard is
   // needed because git takes no paths to mean every path.
-  if (missing.length > 0) {
-    const written = missing.map(([path]) => path);
-    commit(dir, "home: create", written);
-  }
+  const written = missing.map(([path]) => path);
+  if (written.length > 0) commit(dir, "home: create", written);
+  return written;
 }
 
 /** Throws unless `dir` has a `.git`, as one `createHome` made does. */

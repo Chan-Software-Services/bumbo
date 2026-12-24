@@ -18,5 +18,57 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
+      - run: shellcheck deploy/install.sh
       - run: npm ci
       - run: npm run check
+
+  # The install as Daniel runs it, on a runner in place of the host: `--ci` answers its questions
+  # with a fake token, and stops before the service is started.
+  install:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        # Named, so that a pipe fails when the command before it does.
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install
+        run: sudo ./deploy/install.sh --ci
+      - name: The user, the release and the modes
+        run: |
+          id bumbo
+          sudo test -f "/home/bumbo/app/releases/ci-$(git rev-parse --short HEAD)/package.json"
+          test "$(sudo readlink /home/bumbo/app/current)" = "/home/bumbo/app/releases/ci-$(git rev-parse --short HEAD)"
+          test "$(sudo stat -c %a /home/bumbo)" = 700
+          test "$(sudo stat -c %a /home/bumbo/.config/bumbo/secrets.env)" = 600
+      - name: The unit
+        run: |
+          sudo -u bumbo -H env "XDG_RUNTIME_DIR=/run/user/$(id -u bumbo)" \
+            systemd-analyze --user verify /home/bumbo/.config/systemd/user/bumbo.service
+          test "$(sudo systemctl --user -M bumbo@ is-enabled bumbo.service)" = enabled
+      - name: bumbo doctor
+        run: sudo -iu bumbo /home/bumbo/.local/bin/bumbo doctor
+      - name: A start with the fake token fails at the Discord login
+        run: |
+          sudo systemctl --user -M bumbo@ start bumbo.service
+          for _ in $(seq 30); do
+            journal="$(sudo journalctl "_UID=$(id -u bumbo)" --output cat --no-pager)"
+            if [[ "$journal" == *'Discord login failed: '* ]]; then
+              sudo systemctl --user -M bumbo@ stop bumbo.service
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "$journal" | tail -n 50
+          exit 1
+      - name: A second run changes nothing
+        run: |
+          sudo ./deploy/install.sh --ci | tee "$RUNNER_TEMP/second-run.txt"
+          if grep -E '^[0-9]\. .*: done$' "$RUNNER_TEMP/second-run.txt"; then
+            echo 'A second run changed something.'
+            exit 1
+          fi
+          test "$(grep -c ': already done$' "$RUNNER_TEMP/second-run.txt")" = 5

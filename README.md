@@ -1,6 +1,6 @@
 # Bumbo
 
-Bumbo is to be Daniel's personal assistant, one always-on service on their own machine that they talk to in Discord; the `bumbo` command that runs it is built, and its install on the host is not yet.
+Bumbo is to be Daniel's personal assistant, one always-on service on their own machine that they talk to in Discord; the `bumbo` command that runs it and the script that installs it on the host are built.
 Its first work is Daniel's daily to-do: every morning it posts the day's list, built by code with no model, and Daniel changes it with menus, buttons or slash commands.
 It is to run as its own operating system user, so that no other work on the machine can read its records.
 
@@ -24,15 +24,20 @@ npm run check
 ```
 
 `check` runs the typecheck (`npm run typecheck`), Biome (`npm run lint`), the no-records check (`npm run check:no-records`) and the tests (`npm test`).
-CI runs the same on every push and pull request.
+CI runs the same on every push and pull request, with `shellcheck deploy/install.sh` before it, and in a second job it runs the install itself on the runner, as `sudo ./deploy/install.sh --ci`.
 The tests download the OpenCode release pinned in [`deploy/pins.json`](deploy/pins.json) into `~/.cache/bumbo/` when it is not there yet, or when the binary there is no longer the one that was unpacked.
 
 `npm run test:live-discord` is not part of `check`: it is for the real Discord, which is reached only before the install ([ADR 0008](docs/adr/0008-live-discord-only-before-the-install.md)), and when it may not run it fails with a line saying why.
 
 ## Installing and running
 
-`bin/bumbo` is the command: `bumbo run` is the service, `bumbo todo import <file>` fills an empty list from one kept by hand, and `bumbo invite-url` prints the link that invites the bot to a server.
+`sudo ./deploy/install.sh`, from a checkout whose HEAD is a release tag, installs that release for the user `bumbo`, which it creates: the Node and the OpenCode pinned in [`deploy/pins.json`](deploy/pins.json), the release under `/home/bumbo/app/releases/`, the home, the bot token it asks for, the Claude login, and the `bumbo.service` unit of that user's own systemd, which it enables and starts.
+`--import <file>` also fills the empty list from one kept by hand.
+A rerun changes nothing that is already right, and says "already done" for each step.
+It needs `curl`, `git` and `sudo` on a Linux x64 host with systemd.
+
+`bin/bumbo` is the command, installed as `/home/bumbo/.local/bin/bumbo`: `bumbo run` is the service, `bumbo todo import <file>` fills an empty list from one kept by hand, `bumbo invite-url` prints the link that invites the bot to a server, and `bumbo doctor` checks that the host is as the install leaves it.
 It runs the release it is in with the Node installed beside the releases on the host, never the system's, and reads everything under the home directory of the user who runs it: the home in `~/home`, the bot token as `DISCORD_TOKEN` in `~/.config/bumbo/secrets.env`, and its state in `~/app/state`.
 A checkout has no such Node beside it, so it names its own in `BUMBO_NODE`.
 
-The steps to install Bumbo and run it belong in `deploy/RUNBOOK.md`, which is not written yet.
+The steps around the install, and those to run Bumbo day to day, belong in `deploy/RUNBOOK.md`, which is not written yet.
