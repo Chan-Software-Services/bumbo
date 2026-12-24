@@ -123,7 +123,7 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
     return tracked;
   }
   await door.connect((event) => track(handle(event)));
-  // At once, so that what was left is answered before anything that now arrives.
+  // At once, so that what was left is picked up or queued before any message that now arrives.
   track(talk.resume());
   // The commands of the last start stay registered, so a failure here must not stop this one.
   try {

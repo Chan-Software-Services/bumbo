@@ -58,7 +58,7 @@ export interface HandlerDeps {
   log: Log;
   todo: Todo;
   board: Board;
-  /** Takes what Daniel says, and resolves once it is answered. */
+  /** Takes what Daniel says, and resolves once it is answered or left for the next start. */
   talk: (message: Said) => Promise<void>;
   /** Checks the harness the settings name; nothing when the engine stops first. */
   selfCheck: () => Promise<SelfCheck | undefined>;

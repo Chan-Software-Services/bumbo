@@ -1,5 +1,6 @@
 // The Discord door: discord.js holds the gateway connection and reads what arrives on it, and
-// what Bumbo sends goes to Discord's REST API as wire.ts spells it.
+// what Bumbo sends goes to Discord's REST API, its messages, forms and commands as wire.ts spells
+// them.
 import {
   ApplicationCommandOptionType,
   ChannelType,

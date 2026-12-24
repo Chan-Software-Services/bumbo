@@ -42,7 +42,7 @@ export interface LiveOptions {
   tokenFile?: string;
   /** Discord's REST address, for a test's stand-in. */
   rest?: string;
-  /** Takes each line a run has to tell, in place of the console. */
+  /** Takes each line that names a thread the clean-up spared, in place of the console. */
   say?(line: string): void;
 }
 
