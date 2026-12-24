@@ -1,6 +1,6 @@
 # Bumbo
 
-Bumbo is to be Daniel's personal assistant, one always-on service on their own machine that they talk to in Discord; the Discord door is built, and the program that runs it is not yet.
+Bumbo is to be Daniel's personal assistant, one always-on service on their own machine that they talk to in Discord; the `bumbo` command that runs it is built, and its install on the host is not yet.
 Its first work is Daniel's daily to-do: every morning it posts the day's list, built by code with no model, and Daniel changes it with menus, buttons or slash commands.
 It is to run as its own operating system user, so that no other work on the machine can read its records.
 
@@ -30,5 +30,9 @@ The tests download the OpenCode release pinned in [`deploy/pins.json`](deploy/pi
 `npm run test:live-discord` is not part of `check`: it is for the real Discord, which is reached only before the install ([ADR 0008](docs/adr/0008-live-discord-only-before-the-install.md)), and when it may not run it fails with a line saying why.
 
 ## Installing and running
+
+`bin/bumbo` is the command: `bumbo run` is the service, `bumbo todo import <file>` fills an empty list from one kept by hand, and `bumbo invite-url` prints the link that invites the bot to a server.
+It runs the release it is in with the Node installed beside the releases on the host, never the system's, and reads everything under the home directory of the user who runs it: the home in `~/home`, the bot token as `DISCORD_TOKEN` in `~/.config/bumbo/secrets.env`, and its state in `~/app/state`.
+A checkout has no such Node beside it, so it names its own in `BUMBO_NODE`.
 
 The steps to install Bumbo and run it belong in `deploy/RUNBOOK.md`, which is not written yet.

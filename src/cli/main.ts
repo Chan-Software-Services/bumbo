@@ -1,0 +1,227 @@
+// The `bumbo` command, which `bin/bumbo` runs: the service, and what is done to it by hand.
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { type DiscordDoorOptions, discordDoor } from "../door/discord/discord.ts";
+import { inviteUrl } from "../door/discord/invite.ts";
+import type { Door } from "../door/port.ts";
+import { startBumbo } from "../engine/bumbo.ts";
+import { type Clock, systemClock } from "../engine/clock.ts";
+import { releaseRoot } from "../engine/release.ts";
+import { claudeCodeHarness } from "../harness/claude-code/claude-code.ts";
+import { opencodeHarness } from "../harness/opencode/opencode.ts";
+import type { HarnessFactory } from "../harness/port.ts";
+import { assertHome, type Home, openHome } from "../home/home.ts";
+import { openStore, type Store, StoreHeld } from "../store/store.ts";
+import { openTodo } from "../todo/todo.ts";
+
+/** What a command is run in: the host's, unless a test gives its own. */
+export interface Surroundings {
+  /** The `bumbo` user's home directory, which everything Bumbo keeps on the host is under. */
+  root: string;
+  out(line: string): void;
+  err(line: string): void;
+  /** Makes the door `run` connects. */
+  door(options: DiscordDoorOptions): Door;
+  /** Makes the harness the settings name, when it is not the release's pinned one. */
+  harnessFactory?: HarnessFactory;
+  clock: Clock;
+  /** Resolves when `run` is to stop. */
+  stop(): Promise<void>;
+  /** Discord's REST address, for a test's stand-in. */
+  rest?: string;
+}
+
+const USAGE = `Usage:
+  bumbo run                 runs Bumbo, as its service does
+  bumbo todo import <file>  fills an empty list from the one kept by hand
+  bumbo invite-url          prints the link that invites the bot to a server`;
+
+/** Where Bumbo keeps things under its user's home directory. */
+function pathsOf(root: string) {
+  const state = join(root, "app/state");
+  return {
+    home: join(root, "home"),
+    secrets: join(root, ".config/bumbo/secrets.env"),
+    state,
+    turns: join(state, "turns"),
+    sessions: {
+      claudeCode: join(root, ".claude/projects"),
+      opencode: join(root, ".local/share/bumbo/opencode"),
+    },
+  };
+}
+
+type Paths = ReturnType<typeof pathsOf>;
+
+/** A line of `KEY=value`, whose value may be in quotes. */
+const ASSIGNMENT = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/;
+
+/** The value of `key` in the secrets file, which is read into memory and put nowhere else. */
+function secret(file: string, key: string): string {
+  let content: string;
+  try {
+    content = readFileSync(file, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    throw new Error(`${file}: ${key}: the file is missing`);
+  }
+  for (const line of content.split("\n")) {
+    const [, name, written = ""] = ASSIGNMENT.exec(line) ?? [];
+    if (name !== key) continue;
+    const value = /^(["'])(.*)\1$/.exec(written)?.[2] ?? written;
+    if (value) return value;
+  }
+  throw new Error(`${file}: ${key}: it is not set`);
+}
+
+/** The harnesses a release pins: its own `claude`, and the OpenCode fetched beside it. */
+function pinnedHarness({ turns, sessions }: Paths, clock: Clock): HarnessFactory {
+  const release = releaseRoot();
+  const claude = join(release, "node_modules/.bin/claude");
+  const claudeCode = claudeCodeHarness({ binary: claude, turns });
+  const opencode = opencodeHarness(
+    {
+      binary: join(release, "vendor/opencode/opencode"),
+      claude,
+      turns,
+      databases: sessions.opencode,
+    },
+    () => clock.now(),
+  );
+  return (settings) => (settings.harness === "opencode" ? opencode : claudeCode)(settings);
+}
+
+/** A door whose failure to connect is said as systemd's journal is read for it. */
+function loggingIn(door: Door): Door {
+  return {
+    ...door,
+    connect: async (onEvent) => {
+      try {
+        await door.connect(onEvent);
+      } catch (error) {
+        throw new Error(`Discord login failed: ${(error as Error).message}`, { cause: error });
+      }
+    },
+  };
+}
+
+/** Resolves when systemd, or a terminal, tells the process to stop. */
+function signalled(): Promise<void> {
+  return new Promise((resolve) => {
+    for (const signal of ["SIGTERM", "SIGINT"] as const) process.once(signal, () => resolve());
+  });
+}
+
+async function run(at: Surroundings): Promise<number> {
+  const paths = pathsOf(at.root);
+  const token = secret(paths.secrets, "DISCORD_TOKEN");
+  const bumbo = await startBumbo({
+    homeDir: paths.home,
+    door: (home) =>
+      loggingIn(
+        at.door({
+          token,
+          settings: home.settings,
+          save: (found) => home.save(found),
+          rest: at.rest,
+        }),
+      ),
+    harnessFactory: at.harnessFactory ?? pinnedHarness(paths, at.clock),
+    sessions: paths.sessions,
+    turns: paths.turns,
+    state: paths.state,
+    clock: at.clock,
+  });
+  await at.stop();
+  await bumbo.close();
+  return 0;
+}
+
+/** Thrown with words for the one who ran the command, which exits 1 saying them. */
+class Refused extends Error {}
+
+/** The tag an update is being made to, when one is under way: it owns the store until it ends. */
+function updating(state: string): string | undefined {
+  let update: { tag: string; state: string };
+  try {
+    update = JSON.parse(readFileSync(join(state, "update.json"), "utf8"));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+  return update.state === "running" ? update.tag : undefined;
+}
+
+/** Runs `work` on the store, which no update and no running service may hold. */
+function withStore<T>(paths: Paths, work: (home: Home) => T): T {
+  const tag = updating(paths.state);
+  if (tag) throw new Refused(`An update to ${tag} is running; try again when it ends.`);
+  assertHome(paths.home);
+  let store: Store;
+  try {
+    store = openStore(paths.home);
+  } catch (error) {
+    if (!(error instanceof StoreHeld)) throw error;
+    throw new Refused(
+      "Bumbo is running; stop it first: sudo systemctl --user -M bumbo@ stop bumbo.service",
+    );
+  }
+  try {
+    return work(openHome(paths.home));
+  } finally {
+    store.close();
+  }
+}
+
+function plural(count: number, one: string): string {
+  return `${count} ${one}${count === 1 ? "" : "s"}`;
+}
+
+function importTodo(at: Surroundings, file: string): number {
+  const content = readFileSync(file, "utf8");
+  const { items, skipped } = withStore(pathsOf(at.root), (home) =>
+    openTodo(home, () => at.clock.now()).import(content),
+  );
+  at.out(`Imported ${plural(items.length, "item")}:`);
+  for (const item of items) at.out(`${item.number}. ${item.text}`);
+  if (skipped.length > 0) {
+    at.out(`Not imported, ${plural(skipped.length, "line")} that is no item:`);
+    for (const line of skipped) at.out(line);
+  }
+  return 0;
+}
+
+async function invite(at: Surroundings): Promise<number> {
+  const token = secret(pathsOf(at.root).secrets, "DISCORD_TOKEN");
+  at.out(await inviteUrl({ token, rest: at.rest }));
+  return 0;
+}
+
+/** Runs `bumbo <args>` and returns its exit status. */
+export async function main(args: string[], given: Partial<Surroundings> = {}): Promise<number> {
+  const at: Surroundings = {
+    root: homedir(),
+    out: (line) => console.log(line),
+    err: (line) => console.error(line),
+    door: discordDoor,
+    clock: systemClock(),
+    stop: signalled,
+    ...given,
+  };
+  try {
+    const [command, ...rest] = args;
+    if (command === "run" && rest.length === 0) return await run(at);
+    if (command === "todo" && rest[0] === "import" && rest.length === 2) {
+      return importTodo(at, rest[1] as string);
+    }
+    if (command === "invite-url" && rest.length === 0) return await invite(at);
+    at.err(USAGE);
+    return 2;
+  } catch (error) {
+    at.err((error as Error).message);
+    return 1;
+  }
+}
+
+if (import.meta.main) process.exitCode = await main(process.argv.slice(2));

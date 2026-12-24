@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# The `bumbo` command of the release this file is in, run with the Node the host pins.
+set -euo pipefail
+
+# The install links to this file, so the release is found from where the file really is.
+release="$(dirname "$(dirname "$(realpath "${BASH_SOURCE[0]}")")")"
+
+# Under `sudo -iu bumbo` there is no user bus in the environment, and `systemctl --user` needs one.
+# Linger keeps the user's bus running at this address.
+uid="$(id -u)"
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$uid}"
+export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=/run/user/$uid/bus}"
+
+# Never the system's Node: the one installed beside the releases, at the version `.nvmrc` pins.
+# A checkout, which has no such Node beside it, names its own in BUMBO_NODE.
+node="${BUMBO_NODE:-$release/../../runtime/node-v$(<"$release/.nvmrc")-linux-x64/bin/node}"
+
+exec "$node" "$release/src/cli/main.ts" "$@"

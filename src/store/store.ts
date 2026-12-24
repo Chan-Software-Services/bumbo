@@ -20,6 +20,13 @@ export interface Meta {
   delete(key: string): void;
 }
 
+/** Thrown when another process holds the store's lock, which the running service does. */
+export class StoreHeld extends Error {
+  constructor(options: ErrorOptions) {
+    super("Another Bumbo is running on this home.", options);
+  }
+}
+
 /** Opens and migrates `store/bumbo.db`, and holds its lock until `close`. */
 export function openStore(homeDir: string): Store {
   const directory = join(homeDir, "store");
@@ -33,7 +40,7 @@ export function openStore(homeDir: string): Store {
   } catch (error) {
     db.close();
     if ((error as { errcode?: number }).errcode !== SQLITE_BUSY) throw error;
-    throw new Error("Another Bumbo is running on this home.", { cause: error });
+    throw new StoreHeld({ cause: error });
   }
   return { db, meta: metaOf(db), close: () => db.close() };
 }
