@@ -30,7 +30,8 @@ export interface SelfCheckDeps {
  * activity log. It ends with nothing when the engine stops before the check's turn in the queue comes.
  */
 export function selfChecker({ home, jobs, tools, harnessFactory, log }: SelfCheckDeps) {
-  // One that the last run left is closed: whoever asked for it has had no answer to wait on since.
+  // One the engine left when it last stopped is closed: whoever asked for it has had no answer to
+  // wait on since.
   jobs.takeLeft(KIND);
 
   async function check(settings: Settings): Promise<SelfCheck> {
