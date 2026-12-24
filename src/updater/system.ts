@@ -15,8 +15,9 @@ import { backup, DatabaseSync } from "node:sqlite";
 import { pipeline } from "node:stream/promises";
 import type { Paths } from "../cli/paths.ts";
 import { systemClock } from "../engine/clock.ts";
+import { plainGitEnv } from "../home/git.ts";
 import { parseSettings, SETTINGS_PATH } from "../home/settings.ts";
-import type { Disk, Host, ServiceController, Source } from "./ports.ts";
+import type { Disk, Host, ReleaseSource, ServiceController } from "./port.ts";
 
 const UNIT = "bumbo.service";
 
@@ -108,17 +109,8 @@ export function systemdService(programs: Programs): ServiceController {
   };
 }
 
-/** The environment git runs in: without the machine's or the user's configuration, and never asking. */
-function gitEnv(): NodeJS.ProcessEnv {
-  // Git takes the repository from GIT_* variables, when set, over the working directory.
-  const inherited = Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_"));
-  return {
-    ...Object.fromEntries(inherited),
-    GIT_CONFIG_GLOBAL: "/dev/null",
-    GIT_CONFIG_NOSYSTEM: "1",
-    GIT_TERMINAL_PROMPT: "0",
-  };
-}
+/** The environment a clone runs in: git's plain one, and never asking for a name or a password. */
+const gitEnv = (): NodeJS.ProcessEnv => ({ ...plainGitEnv(), GIT_TERMINAL_PROMPT: "0" });
 
 /** Where Node's releases are fetched from. */
 const NODE_DIST = "https://nodejs.org/dist";
@@ -149,7 +141,7 @@ export function gitSource(
   runtime: string,
   programs: Programs,
   dist: string = NODE_DIST,
-): Source {
+): ReleaseSource {
   // As the install lays a Node out.
   const nodeOf = (version: string) => join(runtime, `node-v${version}-linux-x64`);
   const withNode = (release: string): NodeJS.ProcessEnv => {

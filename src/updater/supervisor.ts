@@ -13,9 +13,16 @@ import {
 } from "node:fs";
 import { basename, join } from "node:path";
 import type { Paths } from "../cli/paths.ts";
-import type { Host } from "./ports.ts";
+import type { Host, ServiceController } from "./port.ts";
 import { rollBack } from "./rollback.ts";
-import { readUpdate, type Step, type Update, writeUpdate } from "./update.ts";
+import {
+  readUpdate,
+  type SelfCheckFile,
+  type Step,
+  selfCheckFile,
+  type Update,
+  writeUpdate,
+} from "./update.ts";
 
 const MINUTE = 60_000;
 const GIB = 1024 ** 3;
@@ -32,7 +39,7 @@ const KEPT_STOPPING = "the supervisor kept stopping";
 const COPIES_KEPT = 2;
 
 /** One start of the supervisor on an update. */
-export interface Run {
+export interface Start {
   paths: Paths;
   host: Host;
   /** The update as `update.json` has it. */
@@ -45,24 +52,15 @@ export interface Run {
   limited<T>(ms: number, what: string, work: (signal: AbortSignal) => Promise<T>): Promise<T>;
 }
 
-/** What the new release's engine wrote of its own start. */
-export interface Check {
-  attemptId: string;
-  door: boolean;
-  model: boolean;
-  probe: "pass" | "fail" | "skipped";
-  detail: string;
-}
-
-function runOf(paths: Paths, host: Host, update: Update): Run {
-  const run: Run = {
+function startOf(paths: Paths, host: Host, update: Update): Start {
+  const start: Start = {
     paths,
     host,
     update,
     late: false,
     write(change) {
-      run.update = { ...run.update, ...change, at: host.clock.now().toISOString() };
-      writeUpdate(paths.state, run.update);
+      start.update = { ...start.update, ...change, at: host.clock.now().toISOString() };
+      writeUpdate(paths.state, start.update);
     },
     async limited(ms, what, work) {
       const limit = new AbortController();
@@ -78,7 +76,7 @@ function runOf(paths: Paths, host: Host, update: Update): Run {
       }
     },
   };
-  return run;
+  return start;
 }
 
 /** A failure that no further try of its step would mend. */
@@ -86,13 +84,13 @@ class Final extends Error {}
 
 const said = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-function sleep(run: Run, ms: number): Promise<void> {
+function sleep(start: Start, ms: number): Promise<void> {
   return new Promise((resolve) => {
-    run.host.clock.after(ms, async () => resolve());
+    start.host.clock.after(ms, async () => resolve());
   });
 }
 
-const releaseOf = (run: Run, name: string) => join(run.paths.releases, name);
+const releaseOf = (start: Start, name: string) => join(start.paths.releases, name);
 
 /** The release a link names, or undefined when there is no such link. */
 function linked(link: string): string | undefined {
@@ -113,22 +111,22 @@ function point(link: string, release: string): void {
 }
 
 /** Step 1: the release's directory holds the tag, at the commit the update names. */
-async function clone(run: Run): Promise<void> {
-  const { source } = run.host;
-  const { tag, commit } = run.update;
-  const release = releaseOf(run, tag);
+async function clone(start: Start): Promise<void> {
+  const { source } = start.host;
+  const { tag, commit } = start.update;
+  const release = releaseOf(start, tag);
   const partial = `${release}.partial`;
   if (existsSync(release)) {
     if (source.head(release) === commit) return;
-    // A release that runs, or that the way back leads to, is never removed.
+    // A release that runs, or that the rollback puts back, is never removed.
     for (const link of ["current", "previous"] as const) {
-      if (linked(run.paths[link]) !== tag) continue;
+      if (linked(start.paths[link]) !== tag) continue;
       throw new Final(`releases/${tag} is the ${link} release at another commit`);
     }
     rmSync(release, { recursive: true });
   }
   rmSync(partial, { recursive: true, force: true });
-  await run.limited(10 * MINUTE, "the clone", (signal) => source.clone(tag, partial, signal));
+  await start.limited(10 * MINUTE, "the clone", (signal) => source.clone(tag, partial, signal));
   const head = source.head(partial);
   if (head !== commit) throw new Error(`${tag} is at ${head ?? "no commit"}, not at ${commit}`);
   renameSync(partial, release);
@@ -139,52 +137,57 @@ function size(file: string): number {
 }
 
 /** Step 2: there is room for the copies of the database, and the release has what it runs on. */
-async function prepare(run: Run): Promise<void> {
-  const { source, disk } = run.host;
-  const database = join(run.paths.home, "store/bumbo.db");
+async function prepare(start: Start): Promise<void> {
+  const { source, disk } = start.host;
+  const database = join(start.paths.home, "store/bumbo.db");
   const needed = 2 * (size(database) + size(`${database}-wal`)) + GIB;
-  const free = disk.free(run.paths.root);
+  const free = disk.free(start.paths.root);
   if (free < needed) {
     throw new Error(`the disk has ${free} bytes free, and the update needs ${needed}`);
   }
-  const release = releaseOf(run, run.update.tag);
-  await run.limited(15 * MINUTE, "npm ci", (signal) => source.install(release, signal));
-  await run.limited(10 * MINUTE, "the OpenCode fetch", (signal) =>
+  const release = releaseOf(start, start.update.tag);
+  await start.limited(15 * MINUTE, "npm ci", (signal) => source.install(release, signal));
+  await start.limited(10 * MINUTE, "the OpenCode fetch", (signal) =>
     source.opencode(release, signal),
   );
 }
 
-/** `3-stop`: nothing writes to the database any more. */
-async function stop(run: Run): Promise<void> {
-  const { service } = run.host;
-  await run.limited(2 * MINUTE, "the stop", (signal) => service.stop(signal));
+/** Asks systemd one thing of the service, `what`, and gives it two minutes to answer. */
+function ask<T>(
+  start: Start,
+  what: string,
+  of: (service: ServiceController, signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  return start.limited(2 * MINUTE, what, (signal) => of(start.host.service, signal));
 }
 
-const isActive = (run: Run) =>
-  run.limited(2 * MINUTE, "the look at the service", (signal) => run.host.service.active(signal));
+/** `3-stop`: nothing writes to the database any more. */
+const stop = (start: Start) => ask(start, "the stop", (service, signal) => service.stop(signal));
 
-/** Starts the service when it does not run. Best effort: its own restarts mend what this cannot. */
-async function startService(run: Run): Promise<void> {
-  const { service } = run.host;
+const isActive = (start: Start) =>
+  ask(start, "the look at the service", (service, signal) => service.active(signal));
+
+/** Starts the service when it is not active. Best effort: its own restarts mend what this cannot. */
+async function startService(start: Start): Promise<void> {
   try {
-    if (await isActive(run)) return;
-    await run.limited(2 * MINUTE, "the start", (signal) => service.start(signal));
+    if (await isActive(start)) return;
+    await ask(start, "the start", (service, signal) => service.start(signal));
   } catch (error) {
-    run.host.log(`bumbo.service was not started: ${said(error)}`);
+    start.host.log(`bumbo.service was not started: ${said(error)}`);
   }
 }
 
 /** `3-copy`: the database as it is before the new release opens it, whole in its one file. */
-async function copy(run: Run): Promise<void> {
-  const { disk } = run.host;
-  const before = join(run.paths.state, `bumbo-before-${run.update.tag}.db`);
+async function copy(start: Start): Promise<void> {
+  const { disk } = start.host;
+  const before = join(start.paths.state, `bumbo-before-${start.update.tag}.db`);
   const partial = `${before}.partial`;
   // A service that a restart of the host brought back would write under the copy.
-  if (await isActive(run)) await stop(run);
+  if (await isActive(start)) await stop(start);
   // What an earlier try left is no part of this one's copy.
   for (const suffix of ["", "-wal", "-shm"]) rmSync(partial + suffix, { force: true });
-  await run.limited(15 * MINUTE, "the copy", (signal) =>
-    disk.copy(join(run.paths.home, "store/bumbo.db"), partial, signal),
+  await start.limited(15 * MINUTE, "the copy", (signal) =>
+    disk.copy(join(start.paths.home, "store/bumbo.db"), partial, signal),
   );
   const busy = disk.checkpoint(partial);
   if (busy !== 0) throw new Error(`the copy's checkpoint was busy (${busy})`);
@@ -193,100 +196,99 @@ async function copy(run: Run): Promise<void> {
 }
 
 /** `3-switch`: `previous` names the old release, then `current` the new one. */
-async function switchOver(run: Run): Promise<void> {
-  const { tag, from } = run.update;
-  if (linked(run.paths.current) === tag) return;
-  point(run.paths.previous, releaseOf(run, from));
-  point(run.paths.current, releaseOf(run, tag));
+async function switchOver(start: Start): Promise<void> {
+  const { tag, from } = start.update;
+  if (linked(start.paths.current) === tag) return;
+  point(start.paths.previous, releaseOf(start, from));
+  point(start.paths.current, releaseOf(start, tag));
 }
 
-const checkFile = (run: Run) => join(run.paths.state, `selfcheck-${run.update.tag}.json`);
+const checkFile = (start: Start) => selfCheckFile(start.paths.state, start.update.tag);
 
 /** `3-start`: the new release starts, and only the self-check of this start will count. */
-async function start(run: Run): Promise<void> {
-  const { service } = run.host;
-  rmSync(checkFile(run), { force: true });
-  run.write({ attemptId: randomUUID() });
-  await run.limited(2 * MINUTE, "the start", (signal) => service.restart(signal));
+async function startRelease(start: Start): Promise<void> {
+  rmSync(checkFile(start), { force: true });
+  start.write({ attemptId: randomUUID() });
+  await ask(start, "the start", (service, signal) => service.restart(signal));
 }
 
 /** The steps that are tried again when they fail, in order. */
-const TRIED: [Step, (run: Run) => Promise<void>][] = [
+const TRIED: [Step, (start: Start) => Promise<void>][] = [
   ["1", clone],
   ["2", prepare],
   ["3-stop", stop],
   ["3-copy", copy],
   ["3-switch", switchOver],
-  ["3-start", start],
+  ["3-start", startRelease],
 ];
 
 /** The steps whose failure leaves the service running and the database as it was. */
 const UNTOUCHED: Step[] = ["1", "2", "3-stop"];
 
 /** Makes the step until it passes, and returns why it failed when its last try does. */
-async function tried(run: Run, step: Step, work: (run: Run) => Promise<void>) {
+async function tried(start: Start, step: Step, work: (start: Start) => Promise<void>) {
   for (;;) {
-    run.host.log(`step ${step}, try ${run.update.attempts + 1}`);
+    start.host.log(`step ${step}, try ${start.update.attempts + 1}`);
     try {
-      await work(run);
+      await work(start);
       return undefined;
     } catch (error) {
-      const attempts = run.update.attempts + 1;
+      const attempts = start.update.attempts + 1;
       if (attempts >= TRIES || error instanceof Final) return said(error);
-      run.write({ attempts });
-      run.host.log(`step ${step} failed, and is tried again: ${said(error)}`);
-      await sleep(run, run.host.retryDelayMs ?? RETRY_DELAY_MS);
+      start.write({ attempts });
+      start.host.log(`step ${step} failed, and is tried again: ${said(error)}`);
+      await sleep(start, start.host.retryDelayMs ?? RETRY_DELAY_MS);
     }
   }
 }
 
 /** The self-check of the start `3-start` made, when the engine has written it. */
-function readCheck(run: Run): Check | undefined {
-  let check: Check;
+function readCheck(start: Start): SelfCheckFile | undefined {
+  let check: SelfCheckFile;
   try {
-    check = JSON.parse(readFileSync(checkFile(run), "utf8"));
+    check = JSON.parse(readFileSync(checkFile(start), "utf8"));
   } catch {
     // Not written yet.
     return undefined;
   }
-  return check.attemptId === run.update.attemptId ? check : undefined;
+  return check.attemptId === start.update.attemptId ? check : undefined;
 }
 
 /** Whether the self-check says the release runs: without its model too, when the update skips that. */
-const passes = (check: Check, skipModelCheck: boolean) =>
+const passes = (check: SelfCheckFile, skipModelCheck: boolean) =>
   check.door === true && (check.model === true || skipModelCheck) && check.probe !== "fail";
 
 /** Step 4: waits for the new release to say that it runs. */
-async function awaitCheck(run: Run): Promise<Check | undefined> {
-  const { clock } = run.host;
+async function awaitCheck(start: Start): Promise<SelfCheckFile | undefined> {
+  const { clock } = start.host;
   const started = clock.monotonic();
   // A supervisor that was killed here may find the service down, with nothing to write the check.
-  await startService(run);
+  await startService(start);
   for (;;) {
-    const check = readCheck(run);
+    const check = readCheck(start);
     if (check) return check;
     if (clock.monotonic() - started >= CHECK_WAIT_MS) return undefined;
-    await sleep(run, CHECK_EVERY_MS);
+    await sleep(start, CHECK_EVERY_MS);
   }
 }
 
-/** Deletes what no way back needs any more. Best effort: the update is made whatever this does. */
-function prune(run: Run): void {
-  const { state } = run.paths;
+/** Deletes what no rollback needs any more. Best effort: the update is made whatever this does. */
+function prune(start: Start): void {
+  const { state } = start.paths;
   const remove = (path: string) => {
     try {
       rmSync(path, { recursive: true, force: true });
     } catch (error) {
-      run.host.log(`${path} was not deleted: ${said(error)}`);
+      start.host.log(`${path} was not deleted: ${said(error)}`);
     }
   };
   try {
-    const kept = [linked(run.paths.current), linked(run.paths.previous)];
-    for (const name of readdirSync(run.paths.releases)) {
-      if (!kept.includes(name)) remove(join(run.paths.releases, name));
+    const kept = [linked(start.paths.current), linked(start.paths.previous)];
+    for (const name of readdirSync(start.paths.releases)) {
+      if (!kept.includes(name)) remove(join(start.paths.releases, name));
     }
   } catch (error) {
-    run.host.log(`the old releases were not deleted: ${said(error)}`);
+    start.host.log(`the old releases were not deleted: ${said(error)}`);
   }
   try {
     const copies = readdirSync(state)
@@ -295,15 +297,15 @@ function prune(run: Run): void {
       .sort((a, b) => b.made - a.made);
     for (const copy of copies.slice(COPIES_KEPT)) remove(copy.path);
   } catch (error) {
-    run.host.log(`the old copies of the database were not deleted: ${said(error)}`);
+    start.host.log(`the old copies of the database were not deleted: ${said(error)}`);
   }
 }
 
 /** `5-end`: the update has failed, and Bumbo runs again. */
-async function end(run: Run): Promise<number> {
-  run.write({ state: "failed" });
-  run.host.log(`the update to ${run.update.tag} failed: ${run.update.reason}`);
-  await startService(run);
+async function end(start: Start): Promise<number> {
+  start.write({ state: "failed" });
+  start.host.log(`the update to ${start.update.tag} failed: ${start.update.reason}`);
+  await startService(start);
   return 0;
 }
 
@@ -314,13 +316,18 @@ function keptStopping(step: Step, reason: string | null): string {
 }
 
 /** Ends an update whose step failed its last try. */
-async function fail(run: Run, step: Step, reason: string, check?: Check): Promise<number> {
+async function fail(
+  start: Start,
+  step: Step,
+  reason: string,
+  check?: SelfCheckFile,
+): Promise<number> {
   if (UNTOUCHED.includes(step)) {
-    run.write({ step: "5-end", reason, db: "untouched", attempts: 0 });
+    start.write({ step: "5-end", reason, db: "untouched", attempts: 0 });
   } else {
-    await rollBack(run, { step, reason, check });
+    await rollBack(start, { step, reason, check });
   }
-  return end(run);
+  return end(start);
 }
 
 /**
@@ -337,41 +344,41 @@ export async function supervise(tag: string, paths: Paths, host: Host): Promise<
     host.log(`the update is to ${found.tag}, not to ${tag}: nothing is done`);
     return 0;
   }
-  const run = runOf(paths, host, found);
+  const start = startOf(paths, host, found);
   if (found.state !== "running") {
     // The outcome is written, and final: all that may be left to do is to bring Bumbo back.
-    await startService(run);
+    await startService(start);
     return 0;
   }
-  run.write({ runs: found.runs + 1 });
-  run.late = run.update.runs >= LATE_START;
-  const named = run.update.step;
-  if (named === "5-end") return end(run);
+  start.write({ runs: found.runs + 1 });
+  start.late = start.update.runs >= LATE_START;
+  const named = start.update.step;
+  if (named === "5-end") return end(start);
   if (named.startsWith("5-")) {
-    await rollBack(run);
-    return end(run);
+    await rollBack(start);
+    return end(start);
   }
-  if (run.late) return fail(run, named, keptStopping(named, run.update.reason));
-  const from = TRIED.findIndex(([step]) => step === run.update.step);
+  if (start.late) return fail(start, named, keptStopping(named, start.update.reason));
+  const from = TRIED.findIndex(([step]) => step === start.update.step);
   for (const [step, work] of from < 0 ? [] : TRIED.slice(from)) {
-    if (run.update.step !== step) {
-      const previousBefore = run.update.previousBefore ?? linked(paths.previous) ?? "none";
-      run.write({ step, attempts: 0, ...(step === "3-switch" ? { previousBefore } : {}) });
+    if (start.update.step !== step) {
+      const previousBefore = start.update.previousBefore ?? linked(paths.previous) ?? "none";
+      start.write({ step, attempts: 0, ...(step === "3-switch" ? { previousBefore } : {}) });
     }
-    const why = await tried(run, step, work);
-    if (why !== undefined) return fail(run, step, `step ${step}: ${why}`);
+    const why = await tried(start, step, work);
+    if (why !== undefined) return fail(start, step, `step ${step}: ${why}`);
     host.log(`step ${step} is made`);
   }
-  if (run.update.step !== "4") run.write({ step: "4", attempts: 0 });
+  if (start.update.step !== "4") start.write({ step: "4", attempts: 0 });
   host.log("step 4, waiting for the self-check");
-  const check = await awaitCheck(run);
-  if (!check || !passes(check, run.update.skipModelCheck)) {
+  const check = await awaitCheck(start);
+  if (!check || !passes(check, start.update.skipModelCheck)) {
     const why = check ? `the self-check failed: ${check.detail}` : "no self-check was written";
-    return fail(run, "4", `step 4: ${why}`, check);
+    return fail(start, "4", `step 4: ${why}`, check);
   }
   host.log(`the self-check passed: ${check.detail}`);
-  run.write({ state: "checked" });
+  start.write({ state: "checked" });
   host.log(`the update to ${tag} is made`);
-  prune(run);
+  prune(start);
   return 0;
 }

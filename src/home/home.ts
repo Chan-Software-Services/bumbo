@@ -149,8 +149,8 @@ function takeBack(dir: string, path: string, before: string | undefined, staged:
   }
 }
 
-// A crash leaves the old file or the new one whole, never a part of either.
-function writeAtomically(path: string, content: string): void {
+/** Writes the file so that a crash leaves the old one or the new one whole, never a part of either. */
+export function writeAtomically(path: string, content: string): void {
   const temporary = join(dirname(path), `.${basename(path)}.tmp`);
   const file = openSync(temporary, "w");
   try {

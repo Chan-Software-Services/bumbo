@@ -1,8 +1,9 @@
 // `app/state/update.json`: the one record of an update, which its supervisor writes before each
 // sub-step and the engine reads.
-import { closeSync, fsyncSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { z } from "zod";
+import { writeAtomically } from "../home/home.ts";
 
 /** The sub-steps of an update, in the order an update that fails at step 4 passes through them. */
 export const STEPS = [
@@ -80,24 +81,23 @@ export function readUpdate(state: string): Update | undefined {
 
 /** Writes the update whole, so that a crash leaves the one before it or this one. */
 export function writeUpdate(state: string, update: Update): void {
-  const path = fileIn(state);
-  const temporary = join(state, ".update.json.tmp");
-  const file = openSync(temporary, "w", 0o600);
-  try {
-    writeFileSync(file, `${JSON.stringify(Shape.parse(update), null, 2)}\n`);
-    fsyncSync(file);
-  } finally {
-    closeSync(file);
-  }
-  renameSync(temporary, path);
-  // The rename lasts through a power cut only once its directory is synced too.
-  const directory = openSync(dirname(path), "r");
-  try {
-    fsyncSync(directory);
-  } finally {
-    closeSync(directory);
-  }
+  writeAtomically(fileIn(state), `${JSON.stringify(Shape.parse(update), null, 2)}\n`);
 }
+
+/** What the engine of a release writes of its start's self-check, for the supervisor to read. */
+export interface SelfCheckFile {
+  tag: string;
+  /** The `attemptId` of the update that started the release, or empty when no update did. */
+  attemptId: string;
+  at: string;
+  door: boolean;
+  model: boolean;
+  probe: "pass" | "fail" | "skipped";
+  detail: string;
+}
+
+/** Where the self-check of the release `tag` is written. */
+export const selfCheckFile = (state: string, tag: string) => join(state, `selfcheck-${tag}.json`);
 
 /** An update as it is before its supervisor first starts. */
 export function freshUpdate(given: {

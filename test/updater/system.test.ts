@@ -9,9 +9,10 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
-import { gitSource, programs } from "../../src/updater/system.ts";
+import { gitSource, programs, systemDisk } from "../../src/updater/system.ts";
 import { emptyDir } from "../support/home.ts";
 
 const VERSION = "9.9.9";
@@ -108,6 +109,39 @@ describe("what a release runs on", () => {
 
     await expect(source.install(dir, never())).rejects.toThrow(
       `${dir}/deploy/pins.json pins no Node`,
+    );
+  });
+});
+
+describe("the copy of a database", () => {
+  /** A database of far more pages than one step of a copy takes. */
+  function database(): string {
+    const file = join(emptyDir(), "bumbo.db");
+    const made = new DatabaseSync(file);
+    made.exec("CREATE TABLE cards (text TEXT)");
+    const insert = made.prepare("INSERT INTO cards VALUES (?)");
+    for (let card = 0; card < 500; card++) insert.run("a card ".repeat(500));
+    made.close();
+    return file;
+  }
+
+  it("holds what the database holds", async () => {
+    const from = database();
+    const to = join(emptyDir(), "copy.db");
+
+    await systemDisk().copy(from, to, never());
+
+    const copy = new DatabaseSync(to, { readOnly: true });
+    expect(copy.prepare("SELECT count(*) AS cards FROM cards").get()).toEqual({ cards: 500 });
+    copy.close();
+  });
+
+  it("ends where it is once it is stopped", async () => {
+    const from = database();
+    const to = join(emptyDir(), "copy.db");
+
+    await expect(systemDisk().copy(from, to, AbortSignal.abort())).rejects.toThrow(
+      "the copy was stopped",
     );
   });
 });

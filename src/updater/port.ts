@@ -11,7 +11,7 @@ export interface ServiceController {
 }
 
 /** Where a release comes from, and what makes its directory ready to run. */
-export interface Source {
+export interface ReleaseSource {
   /** Clones the tag alone into `into`, which does not exist. */
   clone(tag: string, into: string, signal: AbortSignal): Promise<void>;
   /** The commit `release` is at, or undefined when it is no clone. */
@@ -34,7 +34,7 @@ export interface Disk {
 
 export interface Host {
   service: ServiceController;
-  source: Source;
+  source: ReleaseSource;
   disk: Disk;
   clock: Clock;
   log(line: string): void;

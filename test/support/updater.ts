@@ -4,7 +4,7 @@ import { mkdirSync, readlinkSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { type Paths, pathsOf } from "../../src/cli/paths.ts";
-import type { Host } from "../../src/updater/ports.ts";
+import type { Host } from "../../src/updater/port.ts";
 import { supervise } from "../../src/updater/supervisor.ts";
 import { gitSource, programs, systemDisk } from "../../src/updater/system.ts";
 import { freshUpdate, readUpdate, type Update, writeUpdate } from "../../src/updater/update.ts";

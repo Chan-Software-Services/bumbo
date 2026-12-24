@@ -9,6 +9,7 @@ import type { Store } from "../store/store.ts";
 import type { Todo } from "../todo/todo.ts";
 import type { ToolServer } from "../tools/server.ts";
 import { bumboTools } from "../tools/tools.ts";
+import { type SelfCheckFile, selfCheckFile } from "../updater/update.ts";
 import type { Log } from "./activity.ts";
 import { onACommandLine } from "./argv.ts";
 import type { Board } from "./board.ts";
@@ -40,11 +41,7 @@ export interface SelfCheck {
 }
 
 /** What a check found, as its file says it. */
-interface Found {
-  model: boolean;
-  probe: "pass" | "fail" | "skipped";
-  detail: string;
-}
+type Found = Pick<SelfCheckFile, "model" | "probe" | "detail">;
 
 /** What the check's turns showed: how the harness is unsafe, or the kind of failure of a turn that did not answer. */
 interface Shown {
@@ -170,8 +167,8 @@ export function selfChecker(deps: SelfCheckDeps) {
   }
 
   function write(found: Found): void {
-    const file = join(state, `selfcheck-${release.tag}.json`);
-    const check = {
+    const file = selfCheckFile(state, release.tag);
+    const check: SelfCheckFile = {
       tag: release.tag,
       attemptId: attemptOf(state, release.tag),
       at: clock.now().toISOString(),

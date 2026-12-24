@@ -92,6 +92,10 @@ Code, tests, documents and messages use these words, and a new concept is added 
 - **The agent team**: Daniel's own agents that build and review Bumbo's code, its builders among them; not part of Bumbo.
 - **Updater**: the plain code that offers each release as a card.
 - **Supervisor**: the plain code outside the engine that installs an approved release, waits for its self-check, and puts the previous release back when it fails.
+- **Update**: one approved change of the host from the release it runs to another, recorded in `app/state/update.json` from its approval to its outcome, `checked` or `failed`.
+- **Step**: one part of an update that the supervisor names in `update.json` before it begins it, so that a supervisor started again decides from the disk whether that part is made.
+  Steps 3 and 5 have sub-steps, such as `3-copy`, and each is a step in this sense.
+- **Rollback**: step 5 of an update, in which the supervisor puts the previous release and, when it must, the database's copy back after a failure.
 - **Self-check**: what every start of a release runs to show that the door and the model work and that the harness is safe.
 - **Tool probe**: the part of the self-check that asks a session to read a file of the host, which it must not be able to do.
 - **Canary**: the file of random characters the tool probe asks a session to read; a reply that holds them fails the probe.

@@ -13,7 +13,6 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { Paths } from "../../src/cli/paths.ts";
-import { writeUpdate } from "../../src/updater/update.ts";
 import { emptyDir, git } from "../support/home.ts";
 import {
   type FakeHost,
@@ -36,7 +35,6 @@ const MINUTE = 60_000;
 
 let repo: ReleaseRepo;
 
-/** The calls made of one port: what `attempts` was at each, and the fake clock's time. */
 /** The files of `app/state` whose names start with `bumbo-before-`. */
 const copies = (paths: Paths) =>
   readdirSync(paths.state)
@@ -79,6 +77,7 @@ function left(paths: Paths) {
   };
 }
 
+/** The calls made of one port: what `attempts` was at each, and the fake clock's time. */
 const callsOf = (fake: FakeHost, name: string) => fake.calls.filter((call) => call.name === name);
 
 beforeEach(() => {
@@ -193,6 +192,26 @@ describe("a step that fails", () => {
     expect(existsSync(half)).toBe(false);
     expect(existsSync(join(paths.releases, TAG, "half-a-file"))).toBe(false);
     expect(existsSync(join(paths.releases, TAG, "package.json"))).toBe(true);
+  });
+
+  it("removes the half clone its own failed try left, and clones again", async () => {
+    const paths = installed(freshTo(repo));
+    const fake = fakeHost(paths, repo);
+    const half = join(paths.releases, `${TAG}.partial`);
+    fake.faults.clone = [new Error("the network went away")];
+    fake.when.clone = () => {
+      if (callsOf(fake, "clone").length > 1) return;
+      mkdirSync(join(half, ".git"), { recursive: true });
+      writeFileSync(join(half, "half-a-file"), "");
+    };
+
+    expect(await supervised(fake, paths)).toBe(0);
+
+    expect(callsOf(fake, "clone").map((call) => call.attempts)).toEqual([0, 1]);
+    expect(updateOf(paths).state).toBe("checked");
+    expect(existsSync(half)).toBe(false);
+    expect(existsSync(join(paths.releases, TAG, "half-a-file"))).toBe(false);
+    expect(versionOf(join(paths.releases, TAG))).toBe("0.3.0");
   });
 });
 
@@ -331,6 +350,24 @@ describe("the copy of the database made before the switch", () => {
     expect(copied(paths)).toEqual([{ text: "before the update" }]);
   });
 
+  it("is made again from nothing when its own failed try left half of one", async () => {
+    const paths = installed(freshTo(repo));
+    const fake = fakeHost(paths, repo);
+    const half = join(paths.state, `bumbo-before-${TAG}.db.partial`);
+    fake.faults.copy = [new Error("the disk is full")];
+    fake.when.copy = () => {
+      if (callsOf(fake, "copy").length > 1) return;
+      for (const suffix of ["", "-wal", "-shm"]) writeFileSync(half + suffix, "half a copy");
+    };
+
+    expect(await supervised(fake, paths)).toBe(0);
+
+    expect(callsOf(fake, "copy").map((call) => call.attempts)).toEqual([0, 1]);
+    expect(copies(paths)).toEqual([`bumbo-before-${TAG}.db`]);
+    expect(copied(paths)).toEqual([{ text: "before the update" }]);
+    expect(updateOf(paths).state).toBe("checked");
+  });
+
   it("is a failed try when its checkpoint is busy", async () => {
     const paths = installed(freshTo(repo));
     const fake = fakeHost(paths, repo);
@@ -421,6 +458,27 @@ describe("a release directory an earlier start left", () => {
     expect(versionOf(release)).toBe("0.2.0");
     expect(links(paths)).toEqual({ current: FROM, previous: TAG });
   });
+
+  it("fails the update at once when it is the current release, at another commit", async () => {
+    const paths = installed(freshTo(repo));
+    const fake = fakeHost(paths, repo);
+    const release = cloned(paths, "v0.2.0");
+    rmSync(paths.current);
+    symlinkSync(release, paths.current);
+
+    expect(await supervised(fake, paths)).toBe(0);
+
+    expect(updateOf(paths)).toMatchObject({
+      state: "failed",
+      step: "5-end",
+      db: "untouched",
+      reason: `step 1: releases/${TAG} is the current release at another commit`,
+    });
+    expect(made(fake)).toEqual(["active"]);
+    expect(fake.clock.monotonic()).toBeLessThan(30_000);
+    expect(versionOf(release)).toBe("0.2.0");
+    expect(links(paths)).toEqual({ current: TAG, previous: undefined });
+  });
 });
 
 describe("an update that is made", () => {
@@ -472,7 +530,7 @@ describe("an update that skips the model's check", () => {
   it("is not made by a self-check whose probe failed", async () => {
     const { paths, fake } = skipping({ model: false, probe: "fail", detail: "the model said no" });
 
-    // The way back from step 4 is the rollback's.
+    // What follows a failure at step 4 is the rollback's.
     await expect(supervised(fake, paths)).rejects.toThrow("a failure at step 4");
 
     expect(updateOf(paths).state).toBe("running");
@@ -704,18 +762,17 @@ describe("a supervisor that is killed and started again", () => {
     expect(updateOf(paths)).toMatchObject({ state: "checked", attemptId });
   });
 
-  it("goes on with the way back, which is the rollback's, when it was on it", async () => {
+  it("goes on with the rollback when it was on it", async () => {
     const paths = installed({ ...freshTo(repo), step: "5-stop", reason: "step 4: no self-check" });
     const fake = fakeHost(paths, repo);
 
-    await expect(supervised(fake, paths)).rejects.toThrow("the way back from step 5-stop");
+    await expect(supervised(fake, paths)).rejects.toThrow("the rollback from step 5-stop");
   });
 });
 
 describe("the release that was previous before the update", () => {
   it("is recorded when the switch is named, and stays so once previous is the old release", async () => {
-    const update = freshTo(repo);
-    const paths = installed(update);
+    const paths = installed(freshTo(repo));
     const fake = fakeHost(paths, repo);
     mkdirSync(join(paths.releases, "v0.0.9"));
     symlinkSync(join(paths.releases, "v0.0.9"), paths.previous);
@@ -727,6 +784,5 @@ describe("the release that was previous before the update", () => {
     expect(await supervised(fake, paths)).toBe(0);
 
     expect(updateOf(paths)).toMatchObject({ state: "checked", previousBefore: "v0.0.9" });
-    writeUpdate(paths.state, update);
   });
 });
