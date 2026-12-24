@@ -37,6 +37,21 @@ jobs:
           persist-credentials: false
       - name: Install
         run: sudo ./deploy/install.sh --ci
+      - name: What the install left
+        if: always()
+        run: |
+          sudo ls -ld /home /home/bumbo /home/bumbo/.config /home/bumbo/.config/bumbo \
+            /home/bumbo/.config/bumbo/secrets.env /home/bumbo/.config/opencode/opencode.jsonc \
+            /home/bumbo/app/state || true
+          sudo getfacl --absolute-names /home /home/bumbo /home/bumbo/.config/bumbo \
+            /home/bumbo/.config/bumbo/secrets.env || true
+          sudo -u bumbo -H -- bash -c \
+            'umask; umask 077; umask; echo x >"$HOME/probe"; stat -c "%a %n" "$HOME/probe"; rm -f "$HOME/probe"' || true
+          printf 'x\n' | sudo -u bumbo -H -- bash -eu -o pipefail -c \
+            "$(sed -n '/^bumbo_write() {$/,/^}$/p' deploy/install.sh)"$'\n''bumbo_write "$@"; stat -c "%a %n" "$HOME/$1" "$(dirname "$HOME/$1")"' \
+            bumbo_write probe-dir/probe private || true
+          sudo grep -rn umask /etc/sudoers /etc/sudoers.d /etc/login.defs /etc/pam.d || true
+          findmnt -T /home || true
       - name: The user, the release and the modes
         run: |
           id bumbo
