@@ -14,6 +14,8 @@ import type { HarnessFactory } from "../harness/port.ts";
 import { assertHome, type Home, openHome } from "../home/home.ts";
 import { openStore, type Store, StoreHeld } from "../store/store.ts";
 import { openTodo } from "../todo/todo.ts";
+import { doctor } from "./doctor.ts";
+import { type Paths, pathsOf } from "./paths.ts";
 
 /** What a command is run in: the host's, unless a test gives its own. */
 export interface Surroundings {
@@ -35,24 +37,8 @@ export interface Surroundings {
 const USAGE = `Usage:
   bumbo run                 runs Bumbo, as its service does
   bumbo todo import <file>  fills an empty list from the one kept by hand
-  bumbo invite-url          prints the link that invites the bot to a server`;
-
-/** Where Bumbo keeps things under its user's home directory. */
-function pathsOf(root: string) {
-  const state = join(root, "app/state");
-  return {
-    home: join(root, "home"),
-    secrets: join(root, ".config/bumbo/secrets.env"),
-    state,
-    turns: join(state, "turns"),
-    sessions: {
-      claudeCode: join(root, ".claude/projects"),
-      opencode: join(root, ".local/share/bumbo/opencode"),
-    },
-  };
-}
-
-type Paths = ReturnType<typeof pathsOf>;
+  bumbo invite-url          prints the link that invites the bot to a server
+  bumbo doctor              checks that the host is as the install leaves it`;
 
 /** A line of `KEY=value`, whose value may be in quotes. */
 const ASSIGNMENT = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/;
@@ -216,6 +202,7 @@ export async function main(args: string[], given: Partial<Surroundings> = {}): P
       return importTodo(at, rest[1] as string);
     }
     if (command === "invite-url" && rest.length === 0) return await invite(at);
+    if (command === "doctor" && rest.length === 0) return doctor(pathsOf(at.root), at.out);
     at.err(USAGE);
     return 2;
   } catch (error) {

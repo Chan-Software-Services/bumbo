@@ -20,7 +20,8 @@ const TOKEN = "made-up-token";
 const USAGE = `Usage:
   bumbo run                 runs Bumbo, as its service does
   bumbo todo import <file>  fills an empty list from the one kept by hand
-  bumbo invite-url          prints the link that invites the bot to a server`;
+  bumbo invite-url          prints the link that invites the bot to a server
+  bumbo doctor              checks that the host is as the install leaves it`;
 
 const HAND_KEPT = fileURLToPath(new URL("../fixtures/hand-kept-today.md", import.meta.url));
 
