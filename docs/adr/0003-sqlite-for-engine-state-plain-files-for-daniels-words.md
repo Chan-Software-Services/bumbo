@@ -22,7 +22,7 @@ A rollback runs an older release on a database a newer one has written.
 - A write is atomic (a temporary file, fsync, rename) and followed by a git commit in the home by `Bumbo <bumbo@localhost>`.
 - Daniel's hand edit is honoured when it parses.
   When it does not, the engine refuses every to-do write and says which line it cannot read.
-- The engine's own record of a conversation is to be the truth, and a harness's session a cache.
+- The engine's own record of a conversation is the truth, and a harness's session a cache.
 
 ## Consequences
 

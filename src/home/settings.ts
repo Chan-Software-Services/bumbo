@@ -17,7 +17,7 @@ const schema = z.strictObject({
   pingsPerDay: z.int().nonnegative().default(3),
   /** To be set by the install. */
   danielUserId: discordId.optional(),
-  /** This and the channels are to be found at the first start; nothing uses them yet. */
+  /** This and the channels are what the Discord door finds at its first start; nothing saves them here yet. */
   guildId: discordId.optional(),
   channels: z
     .strictObject({

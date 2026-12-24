@@ -21,8 +21,8 @@ A thread of the bot's that holds someone else's message will be left where it is
 The bot's token for these runs will be the token alone in `~/.config/bumbo-test/discord-token`, at mode 600 in a directory at mode 700.
 It will be in no environment variable, command line, log, transcript or pull request, and Bumbo itself will never read the file.
 
-`openLiveDoor()` in `test/discord/live.ts` will be the only code that reads it and the only way a test reaches the real Discord.
-Before it connects it will check, by GET requests alone, and refuse at the first check that fails:
+`openLiveDoor()` in `test/discord/live.ts` is the only code that reads it and the only way a test reaches the real Discord.
+Before it connects it checks, by GET requests alone, and refuses at the first check that fails:
 
 1. the file exists, is at mode 600 and is not empty;
 2. Discord still takes the token;
