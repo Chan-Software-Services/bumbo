@@ -19,7 +19,7 @@ import { startBumbo } from "../../src/engine/bumbo.ts";
 import { type OpencodePaths, opencodeHarness } from "../../src/harness/opencode/opencode.ts";
 import { openHome } from "../../src/home/home.ts";
 import { harnessContract } from "../contract/harness.ts";
-import { say, texts } from "../support/bumbo.ts";
+import { answeringChecks, say, texts } from "../support/bumbo.ts";
 import { fakeClock } from "../support/clock.ts";
 import { DANIEL } from "../support/daniel.ts";
 import { emptyDir, freshHome } from "../support/home.ts";
@@ -203,10 +203,11 @@ describe("the OpenCode adapter", () => {
     const door = fakeDoor();
     const bumbo = await startBumbo({
       homeDir: freshHome({ danielUserId: DANIEL, model: { opencode: "scripted/model" } }),
-      door,
-      harnessFactory: opencodeHarness(opencode.paths),
+      door: () => door,
+      harnessFactory: answeringChecks(opencodeHarness(opencode.paths)),
       sessions: { claudeCode: emptyDir(), opencode: opencode.paths.databases },
       turns: opencode.paths.turns,
+      state: emptyDir(),
       clock: fakeClock("2026-12-23T01:00:00Z"),
     });
     onTestFinished(() => bumbo.close());

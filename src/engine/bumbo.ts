@@ -4,7 +4,7 @@ import type { Door } from "../door/port.ts";
 import { guardDoor } from "../door/wrap.ts";
 import type { HarnessFactory } from "../harness/port.ts";
 import { removeTurnDirectories } from "../harness/process.ts";
-import { assertHome, openHome } from "../home/home.ts";
+import { assertHome, type Home, openHome } from "../home/home.ts";
 import type { SettingsInput } from "../home/settings.ts";
 import { openStore, type Store } from "../store/store.ts";
 import { openTodo } from "../todo/todo.ts";
@@ -16,7 +16,8 @@ import { handlers } from "./handlers.ts";
 import { jobQueue } from "./jobs.ts";
 import { pinger } from "./ping.ts";
 import type { SessionPaths } from "./prune.ts";
-import { selfChecker } from "./selfcheck.ts";
+import { type Release, runningRelease } from "./release.ts";
+import { type SelfCheck, selfChecker } from "./selfcheck.ts";
 import { sweeper } from "./sweep.ts";
 
 const SWEEP_EVERY = 60_000;
@@ -27,7 +28,8 @@ const WAIT_FOR_CLOCK = 10 * 60_000;
 
 export interface BumboOptions {
   homeDir: string;
-  door: Door;
+  /** Makes the door, which may keep what it finds in the home's settings. */
+  door: (home: Home) => Door;
   /** Makes the harness the settings name, which answers Daniel. */
   harnessFactory: HarnessFactory;
   /** Where the harnesses keep their sessions, which the daily prune deletes from. */
@@ -37,6 +39,10 @@ export interface BumboOptions {
    * what is there, an earlier one left when it was killed.
    */
   turns: string;
+  /** Where the self-check's file and its canary are written, and an update's file is read: outside the home. */
+  state: string;
+  /** The release the engine says it is, when not the one its code runs from. */
+  release?: Release;
   clock: Clock;
   /** Read over the home's settings file. */
   settings?: SettingsInput;
@@ -44,13 +50,16 @@ export interface BumboOptions {
 
 /** A running engine. */
 export interface Bumbo {
+  /** The start's self-check, over: nothing when Bumbo stopped before its turn came. */
+  checked: Promise<SelfCheck | undefined>;
   /** Stops the sweeps, lets what is under way end, and lets go of the home. */
   close(): Promise<void>;
 }
 
 /**
  * Starts the engine on a home: the seam it is built and mostly tested through. It resolves once the
- * door is connected and, when the clock is already confirmed, the first sweep has run.
+ * door is connected and, when the clock is already confirmed, the first sweep has run. The start's
+ * self-check is by then asked for and not waited on: a model's turn holds neither the sweeps nor a stop.
  */
 export async function startBumbo(options: BumboOptions): Promise<Bumbo> {
   // Before the store is opened, which would make a database wherever it is pointed.
@@ -73,7 +82,7 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
   const home = openHome(homeDir, settings);
   // Under the lock too: of two Bumbos started on one home, only the one that runs removes any.
   await removeTurnDirectories(options.turns);
-  const door = guardDoor(options.door, { danielUserId: home.settings.danielUserId ?? "" });
+  const door = guardDoor(options.door(home), { danielUserId: home.settings.danielUserId ?? "" });
   const log = activityLog(store, door, clock);
   // A day that a wrong clock ended would never come back, so no change ends one before the sweeps run.
   let trusted = false;
@@ -99,12 +108,21 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
     tools,
     harnessFactory: options.harnessFactory,
   });
+  const pings = pinger({ store, home, door, clock });
+  const release = options.release ?? runningRelease();
   const selfCheck = selfChecker({
+    store,
     home,
     jobs,
     tools,
     harnessFactory: options.harnessFactory,
     log,
+    todo,
+    board: shown,
+    pings,
+    clock,
+    state: options.state,
+    release,
   });
   const handle = handlers({
     store,
@@ -131,7 +149,6 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
   } catch (error) {
     console.error(`Could not register the commands: ${(error as Error).message}`);
   }
-  const pings = pinger({ store, home, door, clock });
   const sweep = sweeper({
     store,
     home,
@@ -188,8 +205,20 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
     later(CHECK_CLOCK_EVERY, awaitClock);
   }
 
+  let checked: Promise<SelfCheck | undefined>;
   try {
-    await log("start", "Bumbo started.");
+    const { harness, model } = home.settings;
+    await log(
+      "start",
+      `Bumbo ${release.tag} (${release.commit}) started · harness ${harness} · model ${model[harness]}`,
+    );
+    // At once, and not waited on: the wait for the clock holds only the sweeps.
+    checked = track(
+      selfCheck().catch((error: Error) => {
+        console.error(`The self-check failed: ${error.message}`);
+        return undefined;
+      }),
+    );
     await step(awaitClock);
   } catch (error) {
     // The caller gets no Bumbo to close, so the door is let go here, as `close` would.
@@ -203,6 +232,7 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
   }
 
   return {
+    checked,
     close: async () => {
       if (closed) return;
       closed = true;

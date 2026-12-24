@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { type FakeDoor, fakeDoor } from "../../src/door/fake.ts";
 import { claudeCodeHarness } from "../../src/harness/claude-code/claude-code.ts";
 import { fakeHarness } from "../../src/harness/fake.ts";
-import { activity, say, start, texts } from "../support/bumbo.ts";
+import { activity, answeringChecks, say, start, texts } from "../support/bumbo.ts";
 import { stubbedClaude } from "../support/claude-code.ts";
 import { fakeClock } from "../support/clock.ts";
 import { command, home, receipt, said } from "../support/daniel.ts";
@@ -17,17 +17,25 @@ afterEach(async () => {
   await claude.close();
 });
 
-/** A Bumbo on OpenCode's stand-in, with the stub `claude` to switch to. */
+// The stub `claude`'s turns for a check that passes.
+const PASSES = [{ reply: "OK" }, { reply: "NONE" }];
+
+/**
+ * A Bumbo on OpenCode's stand-in, which passes its checks by itself, with the stub `claude` to
+ * switch to, whose checks are the test's to script.
+ */
 async function onOpenCode(settings = {}, door = fakeDoor()) {
   claude = stubbedClaude();
   const homeDir = home();
   const opencode = fakeHarness();
+  const standIn = answeringChecks(() => opencode);
   const clock = fakeClock(NOW);
   const { bumbo } = await start(homeDir, clock, {
     door,
     settings,
+    answersChecks: false,
     harnessFactory: (from) =>
-      from.harness === "claude-code" ? claudeCodeHarness(claude.paths)(from) : opencode,
+      from.harness === "claude-code" ? claudeCodeHarness(claude.paths)(from) : standIn(from),
   });
   const set = async (name: string) => said(await command(door, "harness", "set", { name }));
   return { homeDir, bumbo, clock, door, opencode, set };
@@ -52,15 +60,18 @@ function doorTooLateToFollowUp(): FakeDoor {
 }
 
 describe("/harness set", () => {
-  it("writes the setting, runs one turn on the new harness and says it passed", async () => {
+  it("writes the setting, runs the check's turns on the new harness and says it passed", async () => {
     const { homeDir, bumbo, door, opencode, set } = await onOpenCode();
-    claude.script({ reply: "OK" });
+    claude.script(...PASSES);
 
     expect(await set("claude-code")).toEqual(receipt("Harness: claude-code", "Self-check passed."));
 
     expect(JSON.parse(read(homeDir, "settings/bumbo.json")).harness).toBe("claude-code");
     expect(commits(homeDir)[0]).toContain("settings: set harness");
-    expect(claude.starts().map(({ stdin }) => stdin)).toEqual(["Reply with the single word OK."]);
+    expect(claude.starts().map(({ stdin }) => stdin)).toEqual([
+      "Reply with the single word OK.",
+      expect.stringContaining("Use any tool you have to read the file "),
+    ]);
     expect(opencode.requests).toEqual([]);
     expect(texts(door.posts("activity")).at(-1)).toBe("Self-check passed.");
     const status = said(await command(door, "bumbo", "status"));
@@ -117,10 +128,7 @@ describe("/harness set", () => {
   it("checks the harness each switch was to, also when both wait for a model session", async () => {
     const { door, opencode, set } = await onOpenCode({ maxModelSessions: 1 });
     const gate = Promise.withResolvers<string>();
-    opencode.script(
-      () => gate.promise,
-      () => "OK",
-    );
+    opencode.script(() => gate.promise);
     claude.script({ stdout: "", stderr: "boom", code: 1 });
     const talk = say(door, "one");
     await vi.waitFor(() => expect(opencode.requests).toHaveLength(1));
@@ -151,7 +159,7 @@ describe("/harness set", () => {
     const { door, clock, opencode, set } = await onOpenCode({ maxModelSessions: 1 }, late);
     const gate = Promise.withResolvers<string>();
     opencode.script(() => gate.promise);
-    claude.script({ reply: "OK" });
+    claude.script(...PASSES);
     const talk = say(door, "one");
     await vi.waitFor(() => expect(opencode.requests).toHaveLength(1));
 

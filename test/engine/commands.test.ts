@@ -74,7 +74,7 @@ describe("the slash commands", () => {
       "Release: dev",
       "Harness: opencode",
       "Model: claude-agent/sonnet",
-      "Last self-check: none yet",
+      "Last self-check: passed (opencode)",
       "Queue: 0",
     ].join("\n");
     expect((await command(door, "bumbo", "status")).uses).toMatchObject([

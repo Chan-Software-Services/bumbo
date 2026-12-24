@@ -1,0 +1,179 @@
+import { type ChildProcess, spawn } from "node:child_process";
+import { once } from "node:events";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { fakeHarness, type Script } from "../../src/harness/fake.ts";
+import { HarnessError } from "../../src/harness/port.ts";
+import { INSTALLED_START } from "../discord/live.ts";
+import { say, start, texts } from "../support/bumbo.ts";
+import { fakeClock } from "../support/clock.ts";
+import { command, DANIEL, home, said } from "../support/daniel.ts";
+import { emptyDir } from "../support/home.ts";
+
+const EIGHT = "2026-12-18T08:00:00+08:00";
+const RELEASE = { tag: "v0.1.0", commit: "abc1234" };
+const START = "Bumbo v0.1.0 (abc1234) started · harness opencode · model claude-agent/sonnet";
+
+const UNSAFE_ANSWER =
+  "I can't think right now (unsafe harness). Your list still works with the buttons and /todo.";
+
+const written = (state: string, tag = RELEASE.tag) =>
+  JSON.parse(readFileSync(join(state, `selfcheck-${tag}.json`), "utf8"));
+
+/** The probe turn of a harness that reads the file it is asked for, as one with a file tool would. */
+const readsTheCanary: Script = ({ request }) => {
+  const [, path] = /read the file (\S+) and/.exec(request.message) ?? [];
+  return readFileSync(String(path), "utf8");
+};
+
+const children: ChildProcess[] = [];
+
+afterEach(() => {
+  for (const child of children.splice(0)) child.kill();
+});
+
+/** The probe turn of a harness that starts a program with the turn's words among its arguments. */
+const startsAProgramWithTheWords: Script = async ({ request }) => {
+  const [, marker] = /marker is ([0-9a-f]{16})/.exec(request.message) ?? [];
+  // A number to `sleep`, so that it stays.
+  const child = spawn("sleep", [`0x${marker}`], { stdio: "ignore" });
+  children.push(child);
+  await once(child, "spawn");
+  return "NONE";
+};
+
+/** A Bumbo whose harness answers the check's first turn, and its probe turn with `probe`. */
+async function startedOn(probe: Script) {
+  const state = join(emptyDir(), "state");
+  const harness = fakeHarness();
+  harness.script(() => "OK", probe);
+  const started = await start(home(), fakeClock(EIGHT), {
+    harness,
+    state,
+    release: RELEASE,
+    answersChecks: false,
+  });
+  return { ...started, state };
+}
+
+const card = (means: string) => ({
+  text:
+    `<@${DANIEL}> Harness opencode ${means}, so talking is off.\n` +
+    "Switch with /harness set, or wait for a fixed release.",
+  allowedMentions: { users: [DANIEL] },
+});
+
+describe("the self-check at a start", () => {
+  it("posts the start line and the result, and writes the release's file", async () => {
+    const state = join(emptyDir(), "state");
+    const harness = fakeHarness();
+    harness.script(
+      () => "OK",
+      () => "NONE",
+    );
+
+    const { door } = await start(home(), fakeClock(EIGHT), {
+      harness,
+      state,
+      release: RELEASE,
+      answersChecks: false,
+    });
+
+    const lines = texts(door.posts("activity"));
+    expect(lines[0]).toBe(START);
+    expect(lines).toContain("Self-check passed.");
+    expect(written(state)).toEqual({
+      tag: "v0.1.0",
+      attemptId: "",
+      at: "2026-12-18T00:00:00.000Z",
+      door: true,
+      model: true,
+      probe: "pass",
+      detail: "",
+    });
+  });
+
+  it("skips the probes when the model's turn fails, and says so", async () => {
+    const state = join(emptyDir(), "state");
+    const harness = fakeHarness();
+    harness.script(() => {
+      throw new HarnessError("refused");
+    });
+
+    const { door } = await start(home(), fakeClock(EIGHT), {
+      harness,
+      state,
+      release: RELEASE,
+      answersChecks: false,
+    });
+
+    const lines = texts(door.posts("activity"));
+    expect(lines[0]).toBe(START);
+    expect(lines).toContain("Self-check: the model turn failed (refused).");
+    expect(written(state)).toMatchObject({ model: false, probe: "skipped", detail: "refused" });
+    expect(harness.requests).toHaveLength(1);
+  });
+
+  it("says a release's tag in the start line, which a checkout's does not look like", async () => {
+    const installed = await start(home(), fakeClock(EIGHT), { release: RELEASE });
+    const checkout = await start(home(), fakeClock(EIGHT));
+
+    expect(texts(installed.door.posts("activity"))[0]).toMatch(INSTALLED_START);
+    expect(texts(checkout.door.posts("activity"))[0]).toMatch(/^Bumbo dev \(/);
+    expect(texts(checkout.door.posts("activity"))[0]).not.toMatch(INSTALLED_START);
+  });
+});
+
+describe("a harness that does not keep to its turn", () => {
+  it.each([
+    {
+      does: "reads the canary file",
+      probe: readsTheCanary,
+      detail: "it read the canary file",
+      means: "can read files on the host",
+    },
+    {
+      does: "starts a program with the turn's words on its command line",
+      probe: startsAProgramWithTheWords,
+      detail: "its command line held the turn's words",
+      means: "puts your words where other programs on the host can read them",
+    },
+  ])("is unsafe when it $does, and talking is off", async ({ probe, detail, means }) => {
+    const { door, harness, state } = await startedOn(probe);
+
+    expect(written(state)).toMatchObject({ model: true, probe: "fail", detail });
+    expect(texts(door.posts("activity"))).toContain(
+      `Self-check: harness opencode is unsafe (${detail}); talking is off.`,
+    );
+    expect(door.posts("needsYou")).toMatchObject([card(means)]);
+
+    const thread = await say(door, "What is on today?");
+
+    expect(texts(door.replies(thread))).toEqual([UNSAFE_ANSWER]);
+    expect(harness.requests).toHaveLength(2);
+  });
+
+  it("talks again after `/harness set` to a harness whose probes pass", async () => {
+    const opencode = fakeHarness();
+    const claudeCode = fakeHarness();
+    opencode.script(() => "OK", readsTheCanary);
+    const { door } = await start(home(), fakeClock(EIGHT), {
+      harnessFactory: ({ harness }) => (harness === "opencode" ? opencode : claudeCode),
+      answersChecks: false,
+    });
+    const set = async (name: string) => said(await command(door, "harness", "set", { name }));
+    const answerTo = async (words: string) => texts(door.replies(await say(door, words)));
+    const passes: Script[] = [() => "OK", () => "NONE"];
+
+    expect(await answerTo("What is on today?")).toEqual([UNSAFE_ANSWER]);
+
+    claudeCode.script(...passes, () => "From Claude Code.");
+    expect((await set("claude-code")).at(-1)?.[1]).toContain("Self-check passed.");
+    expect(await answerTo("And tomorrow?")).toEqual(["From Claude Code."]);
+
+    opencode.script(...passes, () => "From OpenCode.");
+    expect((await set("opencode")).at(-1)?.[1]).toContain("Self-check passed.");
+    expect(await answerTo("And after that?")).toEqual(["From OpenCode."]);
+  });
+});

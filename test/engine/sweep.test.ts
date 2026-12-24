@@ -219,13 +219,15 @@ describe("the sweep", () => {
 
     await clock.advance(120_000);
 
-    expect(texts(door.posts("activity"))).toEqual([
-      "Bumbo started.",
+    // The start's self-check goes on beside the sweep, so where its line falls is not said here.
+    const lines = texts(door.posts("activity")).filter((line) => line !== "Self-check passed.");
+    expect(lines).toEqual([
+      "Bumbo dev (0000000) started · harness opencode · model claude-agent/sonnet",
       "Ran the day end for Fri 2026-12-18.",
       "Posted the brief for Fri 2026-12-18.",
     ]);
     await bumbo.close();
-    expect(activity(home)).toEqual([
+    expect(activity(home).filter(({ kind }) => kind !== "self-check")).toEqual([
       { at: "2026-12-17T23:59:00.000Z", kind: "start", detail: {} },
       {
         at: "2026-12-17T23:59:00.000Z",
