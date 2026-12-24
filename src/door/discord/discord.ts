@@ -41,9 +41,43 @@ export interface DiscordDoorOptions {
   rest?: string;
 }
 
+type Unanswered<E> = E extends unknown ? Omit<E, "respond"> : never;
+
+/** An event to raise: a message whole, anything else without its `respond`, which the door makes. */
+export type Raisable =
+  Extract<DoorEvent, { kind: "message" }> | Unanswered<Extract<DoorEvent, { respond: unknown }>>;
+
+/** One use of a raised event's `respond`. */
+export interface Use {
+  name: keyof ModalRespond;
+  args: unknown[];
+}
+
+export interface DiscordDoor extends Door {
+  /**
+   * Feeds an event to the listener as if Discord had sent it, for a run in which nobody can
+   * press anything. Its answers go to the `uses` it returns and never to Discord.
+   */
+  raise(event: Raisable): Promise<{ uses: Use[] }>;
+}
+
 interface Connected {
   client: Client<true>;
   channels: Record<ChannelName, string>;
+  onEvent(event: DoorEvent): Promise<void>;
+}
+
+function recording(uses: Use[]): ModalRespond {
+  const use =
+    (name: Use["name"]) =>
+    async (...args: unknown[]) =>
+      void uses.push({ name, args });
+  return {
+    ack: use("ack"),
+    defer: use("defer"),
+    followUp: use("followUp"),
+    openModal: use("openModal"),
+  };
 }
 
 function onlyGuild(client: Client<true>): Guild {
@@ -164,7 +198,7 @@ function heard(interaction: Interaction): DoorEvent | undefined {
   return undefined;
 }
 
-export function discordDoor(options: DiscordDoorOptions): Door {
+export function discordDoor(options: DiscordDoorOptions): DiscordDoor {
   let connected: Connected | undefined;
 
   function now(): Connected {
@@ -222,7 +256,7 @@ export function discordDoor(options: DiscordDoorOptions): Door {
       );
       try {
         await client.login(options.token);
-        connected = { client: await ready, channels: place(await ready) };
+        connected = { client: await ready, channels: place(await ready), onEvent };
       } catch (error) {
         await client.destroy();
         throw error;
@@ -240,5 +274,11 @@ export function discordDoor(options: DiscordDoorOptions): Door {
     typing: notYet,
     recentOwnPosts: notYet,
     registerCommands: notYet,
+    async raise(event) {
+      const uses: Use[] = [];
+      const respond = recording(uses);
+      await now().onEvent(event.kind === "message" ? event : ({ ...event, respond } as DoorEvent));
+      return { uses };
+    },
   };
 }

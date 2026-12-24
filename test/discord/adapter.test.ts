@@ -398,3 +398,58 @@ describe("an answer through the Discord door", () => {
     said.mockRestore();
   });
 });
+
+describe("an event raised at the Discord door", () => {
+  it("reaches the listener with a respond that records its use, and sends Discord nothing", async () => {
+    discord.home();
+    const { door } = open();
+    const got: DoorEvent[] = [];
+    await door.connect(async (event) => {
+      got.push(event);
+      if (event.kind !== "button") return;
+      await event.respond.defer({ ephemeral: true });
+      await event.respond.followUp("[test] Kept.");
+      await event.respond.openModal({ customId: "test-why", title: "Why", fields: [] });
+    });
+    const before = discord.requests.length;
+
+    const { uses } = await door.raise({ kind: "button", userId: DANIEL, customId: "test-keep" });
+
+    expect(got).toMatchObject([{ kind: "button", userId: DANIEL, customId: "test-keep" }]);
+    expect(uses).toEqual([
+      { name: "defer", args: [{ ephemeral: true }] },
+      { name: "followUp", args: ["[test] Kept."] },
+      { name: "openModal", args: [{ customId: "test-why", title: "Why", fields: [] }] },
+    ]);
+    expect(discord.requests).toHaveLength(before);
+  });
+
+  it("hands on a raised message as it is", async () => {
+    const home = discord.home();
+    const { door } = open();
+    const got: DoorEvent[] = [];
+    await door.connect(async (event) => void got.push(event));
+    const message = {
+      kind: "message" as const,
+      userId: DANIEL,
+      ref: { channelId: home.channels.chat, messageId: "1000000000000000099" },
+      text: "[test] Add buy twine",
+      topLevel: true,
+    };
+
+    expect(await door.raise(message)).toEqual({ uses: [] });
+    expect(got).toEqual([message]);
+  });
+
+  it("fails when the listener does, since whoever raised it is there to be told", async () => {
+    discord.home();
+    const { door } = open();
+    await door.connect(async () => {
+      throw new Error("made to fail");
+    });
+
+    await expect(
+      door.raise({ kind: "select", userId: DANIEL, customId: "test-done", values: ["1"] }),
+    ).rejects.toThrow("made to fail");
+  });
+});
