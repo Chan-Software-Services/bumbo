@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  createReadStream,
   createWriteStream,
   existsSync,
   mkdirSync,
@@ -35,9 +36,16 @@ export function opencodePin(): OpencodePin {
   return pins.parse(JSON.parse(readFileSync(file, "utf8"))).opencode;
 }
 
+async function sumOf(file: string): Promise<string> {
+  const hash = createHash("sha256");
+  await pipeline(createReadStream(file), hash);
+  return hash.digest("hex");
+}
+
 /**
  * Puts the pinned OpenCode binary at `<into>/opencode` and returns that path.
- * A directory already holding that download is left alone.
+ * A directory already holding that download is left alone, when the binary still has the bytes
+ * that were unpacked from it.
  */
 export async function fetchOpencode(
   pin: OpencodePin,
@@ -46,7 +54,13 @@ export async function fetchOpencode(
 ): Promise<string> {
   const binary = join(into, "opencode");
   const record = join(into, "opencode.sha256");
-  if (existsSync(binary) && existsSync(record) && readFileSync(record, "utf8") === pin.sha256) {
+  // The record: the download's sum, then the sum of the binary unpacked from it.
+  const recorded = (unpacked: string) => `${pin.sha256}\n${unpacked}\n`;
+  if (
+    existsSync(binary) &&
+    existsSync(record) &&
+    readFileSync(record, "utf8") === recorded(await sumOf(binary))
+  ) {
     return binary;
   }
   mkdirSync(into, { recursive: true });
@@ -75,9 +89,10 @@ export async function fetchOpencode(
       );
     }
     execFileSync("tar", ["-xzf", archive, "-C", work, "opencode"]);
+    const unpacked = await sumOf(join(work, "opencode"));
     rmSync(record, { force: true });
     renameSync(join(work, "opencode"), binary);
-    writeFileSync(record, pin.sha256);
+    writeFileSync(record, recorded(unpacked));
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

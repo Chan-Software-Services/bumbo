@@ -377,4 +377,21 @@ describe("fetching the pinned OpenCode", () => {
     expect(served.asked).toHaveLength(1);
     expect(readdirSync(into).sort()).toEqual(["opencode", "opencode.sha256"]);
   });
+
+  test("fetches again a binary that is no longer what was unpacked", async () => {
+    const packed = emptyDir();
+    writeFileSync(join(packed, "opencode"), "a made-up binary");
+    execFileSync("tar", ["-czf", "release.tar.gz", "opencode"], { cwd: packed });
+    const body = readFileSync(join(packed, "release.tar.gz"));
+    const served = await releases(body);
+    const pin = { tag: "v9.9.9", sha256: sha(body) };
+    const into = join(emptyDir(), "opencode");
+    const binary = await fetchOpencode(pin, into, served.url);
+    writeFileSync(binary, "changed where it lies");
+
+    await fetchOpencode(pin, into, served.url);
+
+    expect(readFileSync(binary, "utf8")).toBe("a made-up binary");
+    expect(served.asked).toHaveLength(2);
+  });
 });
