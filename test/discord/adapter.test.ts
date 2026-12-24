@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type DiscordDoorOptions, discordDoor } from "../../src/door/discord/discord.ts";
 import type { DoorEvent } from "../../src/door/port.ts";
-import { type FakeDiscord, type FakeHome, fakeDiscord } from "./fake-discord.ts";
+import { type FakeDiscord, type FakeServer, fakeDiscord } from "./fake-discord.ts";
 import {
   buttonInteraction,
   commandInteraction,
@@ -43,19 +43,19 @@ const nothing = async () => {};
  * A door connected to a server with the four channels, and the events that reach its listener.
  * `first` sets the server up as the door is to find it.
  */
-async function connected(first: (home: FakeHome) => void = () => {}) {
-  const home = discord.home();
-  first(home);
+async function connected(first: (server: FakeServer) => void = () => {}) {
+  const server = discord.server();
+  first(server);
   const { door } = open();
   const events: DoorEvent[] = [];
   await door.connect(async (event) => void events.push(event));
   return {
     door,
-    home,
+    server,
     where: {
       applicationId: discord.applicationId,
-      guildId: home.guildId,
-      channelId: home.channels.needsYou,
+      guildId: server.guildId,
+      channelId: server.channels.needsYou,
     },
     /** The next event, of the kind the test expects. */
     async next<K extends DoorEvent["kind"]>(kind: K): Promise<Extract<DoorEvent, { kind: K }>> {
@@ -76,16 +76,16 @@ const EPHEMERAL = 64;
 
 describe("the Discord door's start", () => {
   it("finds its server and the four channels by name, and saves their ids", async () => {
-    const home = discord.home();
-    discord.channel(home.guildId, "general");
+    const server = discord.server();
+    discord.channel(server.guildId, "general");
     const { door, saved } = open();
 
     await door.connect(nothing);
 
-    expect(saved).toEqual([home]);
+    expect(saved).toEqual([server]);
     const ref = await door.post("needsYou", { text: "[test] Found." });
-    expect(ref.channelId).toBe(home.channels.needsYou);
-    expect(discord.messages(home.channels.needsYou).map((message) => message.content)).toEqual([
+    expect(ref.channelId).toBe(server.channels.needsYou);
+    expect(discord.messages(server.channels.needsYou).map((message) => message.content)).toEqual([
       "[test] Found.",
     ]);
   });
@@ -115,8 +115,8 @@ describe("the Discord door's start", () => {
   });
 
   it("stops when the bot is in two servers, saying so", async () => {
-    discord.home();
-    discord.home();
+    discord.server();
+    discord.server();
     const { door } = open();
 
     await expect(door.connect(nothing)).rejects.toThrow(
@@ -134,7 +134,7 @@ describe("the Discord door's start", () => {
   });
 
   it("fails with Discord's reason when the token is not taken", async () => {
-    discord.home();
+    discord.server();
     const { door } = open({ token: "made-up-wrong-token" });
 
     await expect(door.connect(nothing)).rejects.toThrow("An invalid token was provided.");
@@ -164,9 +164,9 @@ describe("what someone does in Discord", () => {
   });
 
   it("hands on a select's chosen values", async () => {
-    const { where, home, next } = await connected();
-    discord.say(home.channels.needsYou, "[test] Which are done?");
-    const [message] = discord.messages(home.channels.needsYou);
+    const { where, server, next } = await connected();
+    discord.say(server.channels.needsYou, "[test] Which are done?");
+    const [message] = discord.messages(server.channels.needsYou);
     if (!message) throw new Error("no message");
 
     discord.dispatch(
@@ -184,9 +184,9 @@ describe("what someone does in Discord", () => {
   });
 
   it("hands on a button press", async () => {
-    const { where, home, next } = await connected();
-    discord.say(home.channels.needsYou, "[test] Keep it?");
-    const [message] = discord.messages(home.channels.needsYou);
+    const { where, server, next } = await connected();
+    discord.say(server.channels.needsYou, "[test] Keep it?");
+    const [message] = discord.messages(server.channels.needsYou);
     if (!message) throw new Error("no message");
 
     discord.dispatch("INTERACTION_CREATE", buttonInteraction(where, message, "test-keep"));
@@ -215,14 +215,14 @@ describe("what someone does in Discord", () => {
 
 describe("what someone writes in Discord", () => {
   it("hands on a message in #chat as a top-level one, with who wrote it", async () => {
-    const { home, next } = await connected();
+    const { server, next } = await connected();
 
-    const id = discord.say(home.channels.chat, "[test] Add buy twine", { by: discord.someone });
+    const id = discord.say(server.channels.chat, "[test] Add buy twine", { by: discord.someone });
 
     expect(await next("message")).toEqual({
       kind: "message",
       userId: discord.someone.id,
-      ref: { channelId: home.channels.chat, messageId: id },
+      ref: { channelId: server.channels.chat, messageId: id },
       text: "[test] Add buy twine",
       topLevel: true,
     });
@@ -230,9 +230,9 @@ describe("what someone writes in Discord", () => {
 
   it("hands on a message in a thread there was before the door connected", async () => {
     let threadId = "";
-    const { next } = await connected((home) => {
-      const brief = discord.say(home.channels.brief, "[test] Today");
-      threadId = discord.thread(home.channels.brief, brief);
+    const { next } = await connected((server) => {
+      const brief = discord.say(server.channels.brief, "[test] Today");
+      threadId = discord.thread(server.channels.brief, brief);
     });
 
     const id = discord.say(threadId, "[test] Drop 22", { by: discord.someone });
@@ -247,11 +247,13 @@ describe("what someone writes in Discord", () => {
   });
 
   it("hands on a message in a thread started since", async () => {
-    const { home, next } = await connected();
-    const asked = discord.say(home.channels.chat, "[test] Add buy twine", { by: discord.someone });
+    const { server, next } = await connected();
+    const asked = discord.say(server.channels.chat, "[test] Add buy twine", {
+      by: discord.someone,
+    });
     await next("message");
 
-    const threadId = discord.thread(home.channels.chat, asked);
+    const threadId = discord.thread(server.channels.chat, asked);
     const id = discord.say(threadId, "[test] On Friday", { by: discord.someone });
 
     expect(await next("message")).toEqual({
@@ -265,18 +267,18 @@ describe("what someone writes in Discord", () => {
 
   it("lets go what the bot wrote, what Discord wrote and what is written elsewhere", async () => {
     let general = "";
-    const { door, home, next } = await connected((home) => {
-      general = discord.channel(home.guildId, "general");
+    const { door, server, next } = await connected((server) => {
+      general = discord.channel(server.guildId, "general");
     });
     const by = discord.someone;
 
     await door.post("chat", { text: "[test] The bot's own" });
-    discord.say(home.channels.chat, "", { by, type: 18 });
-    discord.say(home.channels.brief, "[test] Top-level in #brief", { by });
+    discord.say(server.channels.chat, "", { by, type: 18 });
+    discord.say(server.channels.brief, "[test] Top-level in #brief", { by });
     discord.say(general, "[test] In another channel", { by });
     discord.thread(general, discord.say(general, "[test] Elsewhere", { by }), { by });
     discord.say(discord.threads()[0]?.id ?? "", "[test] In a thread elsewhere", { by });
-    const id = discord.say(home.channels.chat, "[test] The one that counts", { by });
+    const id = discord.say(server.channels.chat, "[test] The one that counts", { by });
 
     expect((await next("message")).ref.messageId).toBe(id);
   });
@@ -422,9 +424,9 @@ describe("an answer through the Discord door", () => {
   });
 
   it("answers a select, a button and a form each on its own interaction", async () => {
-    const { where, home, next } = await connected();
-    discord.say(home.channels.needsYou, "[test] Which?");
-    const [message] = discord.messages(home.channels.needsYou);
+    const { where, server, next } = await connected();
+    discord.say(server.channels.needsYou, "[test] Which?");
+    const [message] = discord.messages(server.channels.needsYou);
     if (!message) throw new Error("no message");
 
     discord.dispatch("INTERACTION_CREATE", selectInteraction(where, message, "test-done", ["22"]));
@@ -449,7 +451,7 @@ describe("an answer through the Discord door", () => {
   });
 
   it("goes on handing events on after a listener fails on one", async () => {
-    const home = discord.home();
+    const server = discord.server();
     const { door } = open();
     const seen: string[] = [];
     const said = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -459,8 +461,8 @@ describe("an answer through the Discord door", () => {
     });
     const where = {
       applicationId: discord.applicationId,
-      guildId: home.guildId,
-      channelId: home.channels.chat,
+      guildId: server.guildId,
+      channelId: server.channels.chat,
     };
 
     discord.dispatch("INTERACTION_CREATE", modalInteraction(where, "test-one", {}));
@@ -477,7 +479,7 @@ describe("what the Discord door sends", () => {
   const sent = () => discord.requests.filter((request) => request.method !== "GET");
 
   it("posts text with its selects and buttons, a select on a row of its own", async () => {
-    const { door, home } = await connected();
+    const { door, server } = await connected();
 
     const ref = await door.post("needsYou", {
       text: "[test] Which are done? <@100000000000000001>",
@@ -513,7 +515,7 @@ describe("what the Discord door sends", () => {
     expect(sent()).toEqual([
       {
         method: "POST",
-        path: `/channels/${home.channels.needsYou}/messages`,
+        path: `/channels/${server.channels.needsYou}/messages`,
         body: {
           content: "[test] Which are done? <@100000000000000001>",
           flags: SUPPRESS_EMBEDS,
@@ -565,8 +567,8 @@ describe("what the Discord door sends", () => {
       },
     ]);
     expect(ref).toEqual({
-      channelId: home.channels.needsYou,
-      messageId: discord.messages(home.channels.needsYou)[0]?.id,
+      channelId: server.channels.needsYou,
+      messageId: discord.messages(server.channels.needsYou)[0]?.id,
     });
   });
 
@@ -586,7 +588,7 @@ describe("what the Discord door sends", () => {
   });
 
   it("edits a post, taking away the components the new one does not have", async () => {
-    const { door, home } = await connected();
+    const { door, server } = await connected();
     const ref = await door.post("needsYou", {
       text: "[test] Keep it?",
       components: [{ kind: "button", customId: "test-keep", label: "Keep", style: "primary" }],
@@ -596,7 +598,7 @@ describe("what the Discord door sends", () => {
 
     expect(sent()[1]).toEqual({
       method: "PATCH",
-      path: `/channels/${home.channels.needsYou}/messages/${ref.messageId}`,
+      path: `/channels/${server.channels.needsYou}/messages/${ref.messageId}`,
       body: {
         content: "[test] Kept.",
         flags: SUPPRESS_EMBEDS,
@@ -607,7 +609,7 @@ describe("what the Discord door sends", () => {
   });
 
   it("starts a thread on a post that Discord puts away after a day, and replies in it", async () => {
-    const { door, home } = await connected();
+    const { door, server } = await connected();
     const ref = await door.post("brief", { text: "[test] Today" });
 
     const threadId = await door.startThread(ref, "[test] Monday");
@@ -617,7 +619,7 @@ describe("what the Discord door sends", () => {
     expect(sent().slice(1)).toEqual([
       {
         method: "POST",
-        path: `/channels/${home.channels.brief}/messages/${ref.messageId}/threads`,
+        path: `/channels/${server.channels.brief}/messages/${ref.messageId}/threads`,
         body: { name: "[test] Monday", auto_archive_duration: 1440 },
       },
       { method: "POST", path: `/channels/${threadId}/typing`, body: undefined },
@@ -637,8 +639,8 @@ describe("what the Discord door sends", () => {
   });
 
   it("finds its own latest posts in a channel, newest first, with the thread on each", async () => {
-    const { door, home } = await connected();
-    const { activity } = home.channels;
+    const { door, server } = await connected();
+    const { activity } = server.channels;
     const oldest = discord.say(activity, "[test] Oldest");
     const older = discord.say(activity, "[test] Older");
     for (let each = 0; each < 120; each += 1) {
@@ -661,8 +663,8 @@ describe("what the Discord door sends", () => {
   });
 
   it("registers its commands in its own server alone, in place of what was there", async () => {
-    const { door, home } = await connected();
-    discord.leaveCommand(home.guildId, "left-over");
+    const { door, server } = await connected();
+    discord.leaveCommand(server.guildId, "left-over");
 
     await door.registerCommands([
       {
@@ -704,7 +706,7 @@ describe("what the Discord door sends", () => {
     expect(sent()).toEqual([
       {
         method: "PUT",
-        path: `/applications/${discord.applicationId}/guilds/${home.guildId}/commands`,
+        path: `/applications/${discord.applicationId}/guilds/${server.guildId}/commands`,
         body: [
           {
             type: 1,
@@ -751,12 +753,12 @@ describe("what the Discord door sends", () => {
       },
     ]);
     expect(
-      discord.commands(home.guildId).map((command) => (command as { name: string }).name),
+      discord.commands(server.guildId).map((command) => (command as { name: string }).name),
     ).toEqual(["test-todo", "test-harness"]);
   });
 
   it("says it is not connected when it is used before its start or after its end", async () => {
-    discord.home();
+    discord.server();
     const { door } = open();
 
     await expect(door.post("chat", { text: "[test] Early" })).rejects.toThrow(
@@ -772,7 +774,7 @@ describe("what the Discord door sends", () => {
 
 describe("an event raised at the Discord door", () => {
   it("reaches the listener with a respond that records its use, and sends Discord nothing", async () => {
-    discord.home();
+    discord.server();
     const { door } = open();
     const got: DoorEvent[] = [];
     await door.connect(async (event) => {
@@ -796,14 +798,14 @@ describe("an event raised at the Discord door", () => {
   });
 
   it("hands on a raised message as it is", async () => {
-    const home = discord.home();
+    const server = discord.server();
     const { door } = open();
     const got: DoorEvent[] = [];
     await door.connect(async (event) => void got.push(event));
     const message = {
       kind: "message" as const,
       userId: DANIEL,
-      ref: { channelId: home.channels.chat, messageId: "1000000000000000099" },
+      ref: { channelId: server.channels.chat, messageId: "1000000000000000099" },
       text: "[test] Add buy twine",
       topLevel: true,
     };
@@ -813,7 +815,7 @@ describe("an event raised at the Discord door", () => {
   });
 
   it("fails when the listener does, since whoever raised it is there to be told", async () => {
-    discord.home();
+    discord.server();
     const { door } = open();
     await door.connect(async () => {
       throw new Error("made to fail");

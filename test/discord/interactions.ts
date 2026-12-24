@@ -3,10 +3,10 @@
 // and text made up. Nobody presses anything in a live run, so none of these was taken from one.
 import type { FakeMessage, FakeUser } from "./fake-discord.ts";
 
-/** A made-up id for Daniel, the one the dev run of ticket 16 uses too. */
+/** A made-up id for Daniel. */
 export const DANIEL = "100000000000000001";
 
-export const daniel: FakeUser = {
+const daniel: FakeUser = {
   id: DANIEL,
   username: "daniel",
   discriminator: "0",

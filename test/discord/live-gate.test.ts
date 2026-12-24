@@ -1,9 +1,10 @@
 import { spawn } from "node:child_process";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { type FakeDiscord, type FakeHome, fakeDiscord } from "./fake-discord.ts";
+import { type FakeDiscord, type FakeServer, fakeDiscord } from "./fake-discord.ts";
+import { tokenFileIn } from "./token-file.ts";
 
 // The live contract run as `npm test` and `npm run test:live-discord` each start it, as a Vitest
 // run of its own, through live-stand-in.ts: turned to a stand-in for Discord on this machine, so
@@ -11,12 +12,12 @@ import { type FakeDiscord, type FakeHome, fakeDiscord } from "./fake-discord.ts"
 const ROOT = join(import.meta.dirname, "..", "..");
 
 let discord: FakeDiscord;
-let home: FakeHome;
+let server: FakeServer;
 let dir: string;
 
 beforeEach(async () => {
   discord = await fakeDiscord();
-  home = discord.home();
+  server = discord.server();
   dir = mkdtempSync(join(tmpdir(), "bumbo-live-"));
 });
 
@@ -27,9 +28,7 @@ afterEach(async () => {
 
 /** Starts the run with a token file in place, as `npm test` does or as `npm run test:live-discord`. */
 function start(...mode: string[]) {
-  const tokenFile = join(dir, "discord-token");
-  writeFileSync(tokenFile, `${discord.token}\n`);
-  chmodSync(tokenFile, 0o600);
+  const tokenFile = tokenFileIn(dir, `${discord.token}\n`);
   // The run is its own, not a worker of this one.
   const own = Object.entries(process.env).filter(([name]) => !name.startsWith("VITEST"));
   const child = spawn(
@@ -71,11 +70,11 @@ const vitest = (...mode: string[]) => start(...mode).ended;
 
 /** Everything the server still holds of the bot's. */
 const left = () => ({
-  messages: Object.values(home.channels).flatMap((id) =>
+  messages: Object.values(server.channels).flatMap((id) =>
     discord.messages(id).map(({ content }) => content),
   ),
   threads: discord.threads().map(({ name }) => name),
-  commands: discord.commands(home.guildId).length,
+  commands: discord.commands(server.guildId).length,
 });
 
 describe("the live contract run", () => {
@@ -114,8 +113,8 @@ describe("the live contract run", () => {
   });
 
   it("fails when it is refused, having asked and no more", async () => {
-    discord.say(home.channels.activity, "[test] A leftover post.");
-    discord.say(home.channels.activity, "Bumbo v0.1.0 (abc1234) started", {
+    discord.say(server.channels.activity, "[test] A leftover post.");
+    discord.say(server.channels.activity, "Bumbo v0.1.0 (abc1234) started", {
       at: "2027-01-05T12:00:00.000Z",
     });
 

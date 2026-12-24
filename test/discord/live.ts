@@ -130,7 +130,7 @@ function readToken(file: string): string {
 const statusOf = (error: unknown): number | undefined =>
   error instanceof DiscordAPIError || error instanceof HTTPError ? error.status : undefined;
 
-function answer(error: unknown): string {
+function whyFailed(error: unknown): string {
   const status = statusOf(error);
   return status ? `Discord answered ${status}` : "Discord gave no answer";
 }
@@ -146,7 +146,7 @@ async function ask<T>(doing: string, request: Promise<unknown>): Promise<T> {
         "The Bumbo test token no longer works: it was reset. After the install that is meant (docs/adr/0008); before it, ask the coordinator.",
       );
     }
-    throw new Error(`The live run stopped while ${doing}: ${answer(error)}.`);
+    throw new Error(`The live run stopped while ${doing}: ${whyFailed(error)}.`);
   }
 }
 
@@ -182,7 +182,9 @@ async function findPlace(discord: REST): Promise<Found> {
   return { guildId: guild.id, channels: Object.fromEntries(found) as Record<ChannelName, string> };
 }
 
-// A channel's or thread's messages back to its beginning, newest first.
+// A channel's or thread's messages back to its beginning, newest first. The checks and the
+// clean-up page for themselves and borrow none of the adapter's reading, so a fault in the
+// adapter cannot hide what a run left.
 async function everyMessage(discord: REST, channelId: string, doing: string): Promise<Listed[]> {
   const all: Listed[] = [];
   let before: string | undefined;
@@ -257,7 +259,7 @@ async function cleanUp(
     try {
       await request;
     } catch (error) {
-      stuck.push(`- ${what} (${answer(error)})`);
+      stuck.push(`- ${what} (${whyFailed(error)})`);
     }
   };
 

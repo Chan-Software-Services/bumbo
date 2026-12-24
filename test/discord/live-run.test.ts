@@ -1,20 +1,21 @@
 import { spawn } from "node:child_process";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { COMMANDS } from "../../src/door/commands.ts";
-import { type FakeDiscord, type FakeHome, fakeDiscord } from "./fake-discord.ts";
+import { type FakeDiscord, type FakeServer, fakeDiscord } from "./fake-discord.ts";
+import { tokenFileIn } from "./token-file.ts";
 
 // A plain script on the live door, run as a child against a stand-in for Discord on this
 // machine: nothing here reaches Discord, and the token is a made-up one in a temporary file.
 let discord: FakeDiscord;
-let home: FakeHome;
+let server: FakeServer;
 let dir: string;
 
 beforeEach(async () => {
   discord = await fakeDiscord();
-  home = discord.home();
+  server = discord.server();
   dir = mkdtempSync(join(tmpdir(), "bumbo-live-"));
 });
 
@@ -30,9 +31,7 @@ interface Ended {
 
 /** Starts the script; `posted` settles once it has posted, and `ended` when it is gone. */
 function script(mode: "ends" | "throws" | "waits" | "sends") {
-  const tokenFile = join(dir, "discord-token");
-  writeFileSync(tokenFile, `${discord.token}\n`);
-  chmodSync(tokenFile, 0o600);
+  const tokenFile = tokenFileIn(dir, `${discord.token}\n`);
   const child = spawn(
     process.execPath,
     [join(import.meta.dirname, "live-child.ts"), tokenFile, discord.api, mode],
@@ -58,11 +57,11 @@ function script(mode: "ends" | "throws" | "waits" | "sends") {
 
 /** Everything of the bot's that the server still holds. */
 const left = () => ({
-  messages: Object.values(home.channels).flatMap((id) =>
+  messages: Object.values(server.channels).flatMap((id) =>
     discord.messages(id).map(({ content }) => content),
   ),
   threads: discord.threads().map(({ name }) => name),
-  commands: discord.commands(home.guildId).length,
+  commands: discord.commands(server.guildId).length,
 });
 
 const NOTHING = { messages: [], threads: [], commands: 0 };
@@ -106,7 +105,7 @@ describe("a plain script on the live door", () => {
   });
 
   it("takes away what it was still sending when the signal came", async () => {
-    const late = new RegExp(`^/channels/${home.channels.chat}/messages$`);
+    const late = new RegExp(`^/channels/${server.channels.chat}/messages$`);
     discord.slow("POST", late, 500);
     const { child, ended } = script("sends");
     await expect
@@ -123,8 +122,8 @@ describe("a plain script on the live door", () => {
   });
 
   it("prints the line of a refused run and exits 1, having asked and no more", async () => {
-    discord.say(home.channels.activity, "[test] A leftover post.");
-    discord.say(home.channels.activity, "Bumbo v0.1.0 (abc1234) started", {
+    discord.say(server.channels.activity, "[test] A leftover post.");
+    discord.say(server.channels.activity, "Bumbo v0.1.0 (abc1234) started", {
       at: "2027-01-05T12:00:00.000Z",
     });
 

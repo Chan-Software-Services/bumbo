@@ -1,10 +1,11 @@
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { COMMANDS } from "../../src/door/commands.ts";
-import { CHANNEL_NAMES, type FakeDiscord, type FakeHome, fakeDiscord } from "./fake-discord.ts";
+import { CHANNEL_NAMES, type FakeDiscord, type FakeServer, fakeDiscord } from "./fake-discord.ts";
 import { type LiveDoor, openLiveDoor } from "./live.ts";
+import { tokenFileIn } from "./token-file.ts";
 
 // The way to the real Discord, tried on a stand-in for Discord on this machine: nothing here
 // reaches Discord, and the token is a made-up one in a temporary file.
@@ -30,12 +31,8 @@ afterEach(async () => {
 });
 
 /** A token file as Daniel saves it: the token alone on one line, at mode 600. */
-function tokenFile(content = `${discord.token}\n`, mode = 0o600): string {
-  const path = join(dir, "discord-token");
-  writeFileSync(path, content);
-  chmodSync(path, mode);
-  return path;
-}
+const tokenFile = (content = `${discord.token}\n`, mode = 0o600): string =>
+  tokenFileIn(dir, content, mode);
 
 /** Keeps what a run refused with, for the look every test ends with, and refuses with it still. */
 function kept(error: unknown): never {
@@ -54,7 +51,7 @@ async function open(file = tokenFile()): Promise<LiveDoor> {
 }
 
 /** Every message left in the four channels, as `#channel: text`. */
-const left = ({ channels }: FakeHome): string[] =>
+const left = ({ channels }: FakeServer): string[] =>
   Object.entries(channels).flatMap(([key, id]) =>
     discord
       .messages(id)
@@ -72,7 +69,7 @@ const NO_TOKEN = (why: string) =>
 
 describe("the checks before a live run", () => {
   it("refuses when there is no token file", async () => {
-    discord.home();
+    discord.server();
 
     await expect(open(join(dir, "discord-token"))).rejects.toThrow(NO_TOKEN("missing"));
 
@@ -81,7 +78,7 @@ describe("the checks before a live run", () => {
   });
 
   it("refuses a token file that others may read", async () => {
-    discord.home();
+    discord.server();
 
     await expect(open(tokenFile(`${discord.token}\n`, 0o644))).rejects.toThrow(
       NO_TOKEN("mode 644"),
@@ -91,7 +88,7 @@ describe("the checks before a live run", () => {
   });
 
   it("refuses an empty token file", async () => {
-    discord.home();
+    discord.server();
 
     await expect(open(tokenFile("\n"))).rejects.toThrow(NO_TOKEN("empty"));
 
@@ -99,7 +96,7 @@ describe("the checks before a live run", () => {
   });
 
   it("refuses a token Discord no longer takes", async () => {
-    discord.home();
+    discord.server();
 
     await expect(open(tokenFile("a-made-up-token-that-was-reset\n"))).rejects.toThrow(
       "The Bumbo test token no longer works: it was reset. After the install that is meant (docs/adr/0008); before it, ask the coordinator.",
@@ -123,8 +120,8 @@ describe("the checks before a live run", () => {
   });
 
   it("refuses a bot that is in two servers", async () => {
-    discord.home();
-    discord.home();
+    discord.server();
+    discord.server();
 
     await expect(open()).rejects.toThrow(
       "The Bumbo test bot is in 2 servers: a live run needs it in Bumbo's alone.",
@@ -150,7 +147,7 @@ describe("the checks before a live run", () => {
   }
 
   it("refuses once an installed Bumbo has started, however far back", async () => {
-    const { channels } = discord.home();
+    const { channels } = discord.server();
     discord.say(channels.activity, "Bumbo v0.1.0 (abc1234) started", {
       at: "2027-01-05T23:30:00.000-08:00",
     });
@@ -167,14 +164,14 @@ describe("the checks before a live run", () => {
   });
 
   it("lets a start line of someone else's be", async () => {
-    const { channels } = discord.home();
+    const { channels } = discord.server();
     discord.say(channels.activity, "Bumbo v0.1.0 (abc1234) started", { by: discord.someone });
 
     await expect(open()).resolves.toBeDefined();
   });
 
   it("passes a checkout's start line", async () => {
-    const { channels } = discord.home();
+    const { channels } = discord.server();
     discord.say(channels.activity, "Bumbo dev (abc1234) started");
 
     await expect(open()).resolves.toBeDefined();
@@ -187,7 +184,7 @@ describe("the checks before a live run", () => {
     ["a 500", 500, "Discord answered 500"],
     ["a dropped connection", "drop", "Discord gave no answer"],
   ] as const)("refuses on %s", async (_, how, why) => {
-    const { channels } = discord.home();
+    const { channels } = discord.server();
     discord.fail("GET", new RegExp(`^/channels/${channels.activity}/messages$`), how);
 
     await expect(open()).rejects.toThrow(`The live run stopped while reading #activity: ${why}.`);
@@ -196,7 +193,7 @@ describe("the checks before a live run", () => {
   });
 
   it("waits out a rate limit", async () => {
-    discord.home();
+    discord.server();
     const limited = discord.fail("GET", /^\/users\/@me$/, 429, 1);
 
     await expect(open()).resolves.toBeDefined();
@@ -207,8 +204,8 @@ describe("the checks before a live run", () => {
 
 describe("the clean-up before a live run connects", () => {
   it("takes away what a run of the bot's left, and nothing of anyone else's", async () => {
-    const home = discord.home();
-    const { guildId, channels } = home;
+    const server = discord.server();
+    const { guildId, channels } = server;
     discord.say(channels.chat, "Someone's own line.", { by: discord.someone });
     discord.say(channels.brief, "[test] A leftover brief.");
     const day = discord.say(channels.activity, "[test] A leftover day.");
@@ -222,7 +219,7 @@ describe("the clean-up before a live run connects", () => {
 
     await open();
 
-    expect(left(home)).toEqual(["#chat: Someone's own line.", "#chat: Someone's question."]);
+    expect(left(server)).toEqual(["#chat: Someone's own line.", "#chat: Someone's question."]);
     expect(discord.threads()).toEqual([]);
     expect(discord.commands(guildId)).toEqual([]);
     expect(said).toEqual([]);
@@ -230,7 +227,7 @@ describe("the clean-up before a live run connects", () => {
   });
 
   it("leaves a thread of someone else's, and one of the bot's outside the four channels", async () => {
-    const { guildId, channels } = discord.home();
+    const { guildId, channels } = discord.server();
     const asked = discord.say(channels.chat, "Someone's question.", { by: discord.someone });
     discord.thread(channels.chat, asked, { by: discord.someone, name: "Someone's thread" });
     const shelved = discord.say(channels.chat, "Someone's older question.", {
@@ -261,7 +258,7 @@ describe("the clean-up before a live run connects", () => {
   });
 
   it("finds every archived thread, a page at a time", async () => {
-    const { channels } = discord.home();
+    const { channels } = discord.server();
     discord.archivedPage = 1;
     for (const text of ["[test] One.", "[test] Two.", "[test] Three."]) {
       discord.thread(channels.activity, discord.say(channels.activity, text), { archived: true });
@@ -273,9 +270,11 @@ describe("the clean-up before a live run connects", () => {
   });
 
   it("spares a thread that holds someone else's reply, and names it", async () => {
-    const home = discord.home();
-    const day = discord.say(home.channels.activity, "[test] A leftover day.");
-    const thread = discord.thread(home.channels.activity, day, { name: "[test] A made-up thread" });
+    const server = discord.server();
+    const day = discord.say(server.channels.activity, "[test] A leftover day.");
+    const thread = discord.thread(server.channels.activity, day, {
+      name: "[test] A made-up thread",
+    });
     discord.say(thread, "[test] A leftover reply.");
     discord.say(thread, "Someone's reply.", { by: discord.someone });
 
@@ -289,8 +288,8 @@ describe("the clean-up before a live run connects", () => {
   });
 
   it("names a delete that fails, fails the run, and still takes the rest away", async () => {
-    const home = discord.home();
-    const { guildId, channels } = home;
+    const server = discord.server();
+    const { guildId, channels } = server;
     const stuck = discord.say(channels.activity, "[test] A stuck post.");
     discord.say(channels.activity, "[test] A leftover post.");
     discord.leaveCommand(guildId, "todo");
@@ -300,13 +299,13 @@ describe("the clean-up before a live run connects", () => {
       'The clean-up could not take away:\n- the message "[test] A stuck post." in #activity (Discord answered 403)',
     );
 
-    expect(left(home)).toEqual(["#activity: [test] A stuck post."]);
+    expect(left(server)).toEqual(["#activity: [test] A stuck post."]);
     expect(discord.commands(guildId)).toEqual([]);
     expect(discord.connections).toBe(0);
   });
 
   it("names a thread and the commands it could not take away", async () => {
-    const { guildId, channels } = discord.home();
+    const { guildId, channels } = discord.server();
     const day = discord.say(channels.activity, "[test] A leftover day.");
     const thread = discord.thread(channels.activity, day, { name: "[test] A stuck thread" });
     discord.fail("DELETE", new RegExp(`^/channels/${thread}$`), 403);
@@ -320,15 +319,15 @@ describe("the clean-up before a live run connects", () => {
 
 describe("the end of a live run", () => {
   /** A run as far as its first post, with a thread on it and the commands registered. */
-  async function run(home: FakeHome): Promise<LiveDoor> {
+  async function run(server: FakeServer): Promise<LiveDoor> {
     const live = await open();
     await live.door.connect(async () => {});
     const ref = await live.door.post("activity", { text: "[test] A made-up day." });
     const thread = await live.door.startThread(ref, "[test] A made-up thread");
     await live.door.reply(thread, { text: "[test] A made-up reply." });
     await live.door.registerCommands(COMMANDS);
-    expect(left(home)).toEqual(["#activity: [test] A made-up day."]);
-    expect(discord.commands(home.guildId)).toHaveLength(COMMANDS.length);
+    expect(left(server)).toEqual(["#activity: [test] A made-up day."]);
+    expect(discord.commands(server.guildId)).toHaveLength(COMMANDS.length);
     return live;
   }
 
@@ -340,21 +339,21 @@ describe("the end of a live run", () => {
       .map(({ method, path }) => `${method} ${path}`);
 
   it("takes away what the run left", async () => {
-    const home = discord.home();
-    const live = await run(home);
+    const server = discord.server();
+    const live = await run(server);
 
     await live.close();
 
-    expect(left(home)).toEqual([]);
+    expect(left(server)).toEqual([]);
     expect(discord.threads()).toEqual([]);
-    expect(discord.commands(home.guildId)).toEqual([]);
+    expect(discord.commands(server.guildId)).toEqual([]);
     expect(discord.connections).toBe(1);
   });
 
   it("looks once more for an installed Bumbo's start, and then takes nothing away", async () => {
-    const home = discord.home();
-    const live = await run(home);
-    discord.say(home.channels.activity, "Bumbo v0.1.0 (abc1234) started", {
+    const server = discord.server();
+    const live = await run(server);
+    discord.say(server.channels.activity, "Bumbo v0.1.0 (abc1234) started", {
       at: "2027-01-05T12:00:00.000Z",
     });
     const from = discord.requests.length;
@@ -364,17 +363,17 @@ describe("the end of a live run", () => {
     );
 
     expect(changes(from)).toEqual([]);
-    expect(left(home)).toEqual([
+    expect(left(server)).toEqual([
       "#activity: [test] A made-up day.",
       "#activity: Bumbo v0.1.0 (abc1234) started",
     ]);
     expect(discord.threads()).toHaveLength(1);
-    expect(discord.commands(home.guildId)).toHaveLength(COMMANDS.length);
+    expect(discord.commands(server.guildId)).toHaveLength(COMMANDS.length);
   });
 
   it("names what would not go, and fails the run", async () => {
-    const home = discord.home();
-    const live = await run(home);
+    const server = discord.server();
+    const live = await run(server);
     discord.fail("DELETE", /\/messages\/\d+$/, 500);
 
     await expect(live.close().catch(kept)).rejects.toThrow(
@@ -383,8 +382,8 @@ describe("the end of a live run", () => {
   });
 
   it("cleans up once, however often it is asked to", async () => {
-    const home = discord.home();
-    const live = await run(home);
+    const server = discord.server();
+    const live = await run(server);
     const from = discord.requests.length;
 
     await Promise.all([live.close(), live.close()]);

@@ -48,7 +48,10 @@ export interface FakeChannel {
   [more: string]: unknown;
 }
 
-/** The four channels as Bumbo's server names them. */
+/**
+ * The four channels as Bumbo's server names them: the fake's own list, not the adapter's, so a
+ * name the adapter gets wrong is a channel it does not find here.
+ */
 export const CHANNEL_NAMES = {
   brief: "brief",
   needsYou: "needs-you",
@@ -56,7 +59,7 @@ export const CHANNEL_NAMES = {
   activity: "activity",
 } as const;
 
-export interface FakeHome {
+export interface FakeServer {
   guildId: string;
   channels: Record<keyof typeof CHANNEL_NAMES, string>;
 }
@@ -66,7 +69,6 @@ export interface FakeDiscord {
   readonly api: string;
   /** What the bot logs in with: not shaped like a real token. */
   readonly token: string;
-  readonly bot: FakeUser;
   readonly applicationId: string;
   /** Someone who is not the bot. */
   readonly someone: FakeUser;
@@ -77,7 +79,7 @@ export interface FakeDiscord {
   guild(name?: string): string;
   channel(guildId: string, name: string): string;
   /** Adds one server with the four channels. */
-  home(): FakeHome;
+  server(): FakeServer;
   /** Puts a message in a channel or thread, the bot's unless `by` says whose, an ordinary one unless `type` says. */
   say(
     channelId: string,
@@ -679,7 +681,6 @@ export async function fakeDiscord(): Promise<FakeDiscord> {
   const fake: FakeDiscord = {
     api: `http://127.0.0.1:${port}/api`,
     token,
-    bot,
     applicationId,
     someone,
     requests,
@@ -695,7 +696,7 @@ export async function fakeDiscord(): Promise<FakeDiscord> {
     channel(guildId, name) {
       return addChannel({ id: nextId(), guild_id: guildId, name, type: 0 }).id;
     },
-    home() {
+    server() {
       const guildId = fake.guild();
       const made = Object.entries(CHANNEL_NAMES).map(([key, name]) => [
         key,
