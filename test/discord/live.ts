@@ -388,3 +388,42 @@ export async function openLiveDoor(options: LiveOptions = {}): Promise<LiveDoor>
     },
   };
 }
+
+const told = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+/**
+ * A plain script's whole live run: opens the door, hands it to `run`, and cleans up when `run`
+ * ends, throws, or is cut short by SIGINT or SIGTERM. Whatever fails is printed, and then the
+ * script exits 1: a refused run with its line, and before anything but GET requests.
+ */
+export async function liveRun(
+  run: (live: LiveDoor) => Promise<void>,
+  options: LiveOptions = {},
+): Promise<void> {
+  const failed = (error: unknown) => {
+    console.error(told(error));
+    process.exitCode = 1;
+  };
+  let live: LiveDoor;
+  try {
+    live = await openLiveDoor(options);
+  } catch (error) {
+    return failed(error);
+  }
+  // A second signal finds the clean-up under way, and waits for it like the first.
+  const cut = () =>
+    void live
+      .close()
+      .catch(failed)
+      .finally(() => process.exit(1));
+  process.on("SIGINT", cut);
+  process.on("SIGTERM", cut);
+  try {
+    await run(live);
+  } catch (error) {
+    failed(error);
+  }
+  await live.close().catch(failed);
+  process.off("SIGINT", cut);
+  process.off("SIGTERM", cut);
+}
