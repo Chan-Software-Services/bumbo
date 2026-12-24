@@ -139,7 +139,8 @@ describe("the OpenCode adapter", () => {
       )
       .toBeGreaterThanOrEqual(2);
     await timedOut;
-    await expect.poll(() => started.flatMap(argv)).toEqual([]);
+    // A second is not always enough for them to go when the whole suite runs beside this.
+    await expect.poll(() => started.flatMap(argv), { timeout: 8_000 }).toEqual([]);
     expect(readdirSync(opencode.paths.turns)).toEqual([]);
   });
 
