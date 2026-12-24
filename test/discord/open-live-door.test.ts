@@ -391,4 +391,17 @@ describe("the end of a live run", () => {
 
     expect(changes(from).filter((change) => change.startsWith("PUT"))).toHaveLength(1);
   });
+
+  it("refuses a connect that comes after it", async () => {
+    discord.server();
+    const live = await open();
+
+    await live.close();
+
+    await expect(live.door.connect(async () => {})).rejects.toThrow(
+      "The live door is closed, so it does not connect.",
+    );
+    expect(discord.open).toBe(0);
+    expect(discord.connections).toBe(0);
+  });
 });

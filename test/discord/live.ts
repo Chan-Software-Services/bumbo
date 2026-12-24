@@ -369,14 +369,19 @@ export async function openLiveDoor(options: LiveOptions = {}): Promise<LiveDoor>
     sending.add(settled);
     return call;
   }
+  let closing: Promise<void> | undefined;
   const door: DiscordDoor = {
     ...adapter,
+    // A run cut short by a signal before it connected must not connect while the clean-up runs.
+    async connect(onEvent) {
+      if (closing) throw new Error("The live door is closed, so it does not connect.");
+      await adapter.connect(onEvent);
+    },
     post: (channel, message) => sent(adapter.post(channel, message)),
     startThread: (ref, name) => sent(adapter.startThread(ref, name)),
     reply: (threadId, message) => sent(adapter.reply(threadId, message)),
     registerCommands: (commands) => sent(adapter.registerCommands(commands)),
   };
-  let closing: Promise<void> | undefined;
   return {
     door,
     botId: bot.id,
