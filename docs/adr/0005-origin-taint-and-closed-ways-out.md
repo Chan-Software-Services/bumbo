@@ -18,7 +18,7 @@ A way out is more than a fetch or a send, since Discord itself fetches a link it
 - The engine serves every tool a session has, over an MCP server on `127.0.0.1` with a token per turn.
   Each tool result carries the origin of each text in it, and the engine marks a session tainted the moment it hands it text of outside origin.
 - A session has no way out.
-  A closed list `WAYS_OUT` in `src/tools/ways-out.ts` starts empty; adding to it is a reviewed change with a line in a decision record, and a test holds that.
+  A closed list `WAYS_OUT` in `src/tools/ways-out.ts` starts empty, and a test holds that it is; adding to it is a reviewed change with a line in a decision record.
 - The outbound guard applies to every message into the door: card and SIN numbers are masked to their last four digits, and in posts, replies and edits link previews are off and so are mentions, but for a ping to Daniel, and every link in outside text or in a tainted session's reply is rewritten so that it is neither fetched nor tappable.
   An answer to a command or a press is masked, and one too long for a message is cut when it is an `ack` and sent as several when it is a `followUp`.
   The door port's `ack` and `followUp` carry no settings for previews or mentions, so the Discord door turns both off on every answer.

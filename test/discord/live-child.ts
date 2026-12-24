@@ -1,5 +1,5 @@
-// A plain script on the live door, as the dev run is one, for live-run.test.ts to start, cut
-// short and watch. It is given a temporary token file and a stand-in's address, never Discord's.
+// A plain script on the live door, for live-run.test.ts to start, cut short and watch. It is
+// given a temporary token file and a stand-in's address, never Discord's.
 import { COMMANDS } from "../../src/door/commands.ts";
 import { liveRun } from "./live.ts";
 

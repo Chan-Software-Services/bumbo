@@ -139,7 +139,7 @@ describe("the daily prune", () => {
     const claude = stubbedClaude();
     onTestFinished(() => claude.close());
     const sessions = { claudeCode: claude.projects, opencode: emptyDir() };
-    // A week less two minutes before the turn that is to run across a midnight.
+    // A week and one minute before the turn that is to run across a midnight.
     const clock = fakeClock("2026-12-16T23:58:00+08:00");
     const { door } = await start(
       freshHome({ harness: "claude-code", danielUserId: DANIEL }),

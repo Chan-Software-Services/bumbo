@@ -34,7 +34,7 @@ import type { Seen } from "../contract/door.ts";
 /** Where Daniel saves the Bumbo test token for the build. */
 const TOKEN_FILE = join(homedir(), ".config", "bumbo-test", "discord-token");
 
-/** The line an installed Bumbo posts in `#activity` at every start; a checkout's reads `Bumbo dev (`. */
+/** The start line an installed Bumbo is to post in `#activity`, with its release's tag; the engine's line does not carry the tag yet. */
 export const INSTALLED_START = /^Bumbo v\d/;
 
 export interface LiveOptions {

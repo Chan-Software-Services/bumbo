@@ -26,7 +26,7 @@ export async function scriptedOpencode() {
   vi.stubEnv("OPENCODE_DISABLE_MODELS_FETCH", "1");
 
   const model = await scriptedModel();
-  // Where the install puts the settings OpenCode takes only from its global configuration.
+  // The settings OpenCode takes only from its global configuration.
   mkdirSync(join(root, "config", "opencode"), { recursive: true });
   writeFileSync(
     join(root, "config", "opencode", "opencode.jsonc"),
