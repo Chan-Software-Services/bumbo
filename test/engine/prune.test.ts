@@ -128,8 +128,8 @@ describe("the daily prune", () => {
     await say(door, "what was it?", thread);
 
     expect(texts(door.replies(thread)).at(-1)).toBe("Twine.");
-    // The run that found no session, and the one that was told everything.
-    const [, resumed, replayed] = claude.runs();
+    // The start that found no session, and the one that was told everything.
+    const [, resumed, replayed] = claude.starts();
     expect(resumed?.args).toContain("--resume");
     expect(replayed?.args).not.toContain("--resume");
     expect(replayed?.stdin).toContain("remember twine");
@@ -165,8 +165,8 @@ describe("the daily prune", () => {
     await answered;
     await say(door, "and again?", thread);
 
-    // Whatever the last run was given, it or the session it resumed holds what was first said.
-    const { args = [], stdin = "" } = claude.runs().at(-1) ?? {};
+    // Whatever the stub was last given, it or the session it resumed holds what was first said.
+    const { args = [], stdin = "" } = claude.starts().at(-1) ?? {};
     const resumed = args.includes("--resume") ? args[args.indexOf("--resume") + 1] : "none";
     const kept = under(claude.projects)
       .filter((name) => name.endsWith(`${resumed}.jsonl`))

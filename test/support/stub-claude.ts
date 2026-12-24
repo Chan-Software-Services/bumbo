@@ -16,7 +16,7 @@ import { text } from "node:stream/consumers";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
-/** What one run of the stub does. One with no `reply` and no `stdout` never ends. */
+/** What the stub does when it is started. With no `reply` and no `stdout` it never ends. */
 export interface CannedTurn {
   calls?: { tool: string; args: Record<string, unknown> }[] | undefined;
   /** The model's words. */
@@ -24,14 +24,14 @@ export interface CannedTurn {
   /** Printed as it is, in place of a result. */
   stdout?: string;
   stderr?: string;
-  /** The exit code of a run that prints `stdout`. */
+  /** The exit code when it prints `stdout`. */
   code?: number;
-  /** Keeps the run, its session found, from going on until the test releases it. */
+  /** Keeps the stub, its session found, from going on until the test releases it. */
   held?: boolean;
 }
 
-/** What one run of the stub was given. */
-export interface Run {
+/** What the stub was given when it was started: of its environment, what `RECORDED` names. */
+export interface Start {
   args: string[];
   stdin: string;
   env: Record<string, string>;
@@ -41,15 +41,28 @@ export interface Run {
   files: Record<string, { mode: number; text: string }>;
 }
 
+/** The variables a test reads. The rest of the environment, a login of whoever runs the tests
+ * among it, is written nowhere. */
+const RECORDED = [
+  "DISABLE_AUTOUPDATER",
+  "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
+  "DISCORD_TOKEN",
+];
+
 const [control = "", ...args] = process.argv.slice(2);
 const cwd = process.cwd();
 const stdin = await text(process.stdin);
 const mode = (path: string) => statSync(path).mode & 0o777;
 
-const run = {
+const start: Start = {
   args,
   stdin,
-  env: process.env,
+  env: Object.fromEntries(
+    RECORDED.flatMap((name) => {
+      const value = process.env[name];
+      return value === undefined ? [] : [[name, value]];
+    }),
+  ),
   cwd,
   cwdMode: mode(cwd),
   files: Object.fromEntries(
@@ -59,7 +72,7 @@ const run = {
     ]),
   ),
 };
-appendFileSync(join(control, "runs.jsonl"), `${JSON.stringify(run)}\n`, { mode: 0o600 });
+appendFileSync(join(control, "starts.jsonl"), `${JSON.stringify(start)}\n`, { mode: 0o600 });
 
 // Claude Code files a session under the directory it began in, and resumes it from there alone.
 const sessions = join(process.env.HOME ?? "", ".claude/projects", cwd.replace(/[^a-z0-9]/gi, "-"));
@@ -85,14 +98,14 @@ async function callTools(calls: NonNullable<CannedTurn["calls"]>): Promise<void>
 }
 
 if (resumed !== undefined && !existsSync(sessionFile)) {
-  // As the CLI says it, and before a canned turn is taken, so that the next run gets this one's.
+  // As the CLI says it, and before a canned turn is taken, so that the next start gets this one's.
   end("", `No conversation found with session ID: ${resumed}\n`, 1);
 } else {
   const queue = join(control, "turns.json");
   const [turn, ...rest]: CannedTurn[] = JSON.parse(readFileSync(queue, "utf8"));
   writeFileSync(queue, JSON.stringify(rest));
   if (!turn) {
-    end("", "The stub claude has no turn for this run\n", 2);
+    end("", "The stub claude has no turn for this start\n", 2);
   } else {
     if (turn.held) {
       writeFileSync(join(control, "held"), "");

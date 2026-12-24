@@ -60,7 +60,7 @@ describe("/harness set", () => {
 
     expect(JSON.parse(read(homeDir, "settings/bumbo.json")).harness).toBe("claude-code");
     expect(commits(homeDir)[0]).toContain("settings: set harness");
-    expect(claude.runs().map(({ stdin }) => stdin)).toEqual(["Reply with the single word OK."]);
+    expect(claude.starts().map(({ stdin }) => stdin)).toEqual(["Reply with the single word OK."]);
     expect(opencode.requests).toEqual([]);
     expect(texts(door.posts("activity")).at(-1)).toBe("Self-check passed.");
     const status = said(await command(door, "bumbo", "status"));
@@ -141,7 +141,7 @@ describe("/harness set", () => {
       ),
     );
     expect(await toOpenCode).toEqual(receipt("Harness: opencode", "Self-check passed."));
-    expect(claude.runs()).toHaveLength(1);
+    expect(claude.starts()).toHaveLength(1);
     await talk;
   });
 
@@ -158,7 +158,7 @@ describe("/harness set", () => {
     const switching = set("claude-code");
     await vi.waitFor(() => expect(door.calls.map(({ name }) => name)).toContain("defer"));
     await clock.advance(16 * 60_000);
-    expect(claude.runs()).toEqual([]);
+    expect(claude.starts()).toEqual([]);
     gate.resolve("Done.");
 
     await switching;

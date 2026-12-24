@@ -32,7 +32,7 @@ describe("the Claude Code adapter", () => {
     resume,
   });
 
-  /** The arguments every run has, before any `--resume`. */
+  /** The arguments `claude` is always started with, before any `--resume`. */
   const ARGS = [
     "-p",
     "--output-format",
@@ -64,14 +64,17 @@ describe("the Claude Code adapter", () => {
 
     await claude.harness.runJob(request);
 
-    const [run] = claude.runs();
-    expect(run?.args).toEqual(ARGS);
+    const [start] = claude.starts();
+    expect(start?.args).toEqual(ARGS);
     for (const secret of ["message-marker", "instructions-marker", request.tools.token]) {
-      expect(run?.args.join(" ")).not.toContain(secret);
+      expect(start?.args.join(" ")).not.toContain(secret);
     }
-    expect(run?.stdin).toBe("add twine, as message-marker says");
-    expect(run?.env.DISABLE_AUTOUPDATER).toBe("1");
-    expect(run?.env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC).toBe("1");
+    expect(start?.stdin).toBe("add twine, as message-marker says");
+    // All the stub writes down of its environment: the variables a test here reads.
+    expect(start?.env).toEqual({
+      DISABLE_AUTOUPDATER: "1",
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+    });
   });
 
   test("keeps the service's Discord token from claude", async () => {
@@ -80,9 +83,9 @@ describe("the Claude Code adapter", () => {
 
     await claude.harness.runJob(await job("hello"));
 
-    const [run] = claude.runs();
-    expect(run?.env).not.toHaveProperty("DISCORD_TOKEN");
-    expect(run?.env.DISABLE_AUTOUPDATER).toBe("1");
+    const [start] = claude.starts();
+    expect(start?.env).not.toHaveProperty("DISCORD_TOKEN");
+    expect(start?.env.DISABLE_AUTOUPDATER).toBe("1");
   });
 
   test("gives the turn its files in a directory of its own, which it then removes", async () => {
@@ -91,16 +94,16 @@ describe("the Claude Code adapter", () => {
 
     await claude.harness.runJob(request);
 
-    const [run] = claude.runs();
-    expect(dirname(run?.cwd ?? "")).toBe(claude.paths.turns);
-    expect(run?.cwdMode).toBe(0o700);
-    expect(Object.keys(run?.files ?? {}).sort()).toEqual(["instructions.md", "mcp.json"]);
-    expect(run?.files["instructions.md"]).toEqual({
+    const [start] = claude.starts();
+    expect(dirname(start?.cwd ?? "")).toBe(claude.paths.turns);
+    expect(start?.cwdMode).toBe(0o700);
+    expect(Object.keys(start?.files ?? {}).sort()).toEqual(["instructions.md", "mcp.json"]);
+    expect(start?.files["instructions.md"]).toEqual({
       mode: 0o600,
       text: "You are Bumbo, as instructions-marker says.",
     });
-    expect(run?.files["mcp.json"]?.mode).toBe(0o600);
-    expect(JSON.parse(run?.files["mcp.json"]?.text ?? "")).toEqual({
+    expect(start?.files["mcp.json"]?.mode).toBe(0o600);
+    expect(JSON.parse(start?.files["mcp.json"]?.text ?? "")).toEqual({
       mcpServers: {
         bumbo: {
           type: "http",
@@ -121,9 +124,9 @@ describe("the Claude Code adapter", () => {
       instructions: "You are Bumbo, as later-marker says.",
     });
 
-    const [, run] = claude.runs();
-    expect(run?.args).toEqual([...ARGS, "--resume", first.resume]);
-    expect(run?.files["instructions.md"]?.text).toContain("later-marker");
+    const [, start] = claude.starts();
+    expect(start?.args).toEqual([...ARGS, "--resume", first.resume]);
+    expect(start?.files["instructions.md"]?.text).toContain("later-marker");
     expect(second).toEqual({ text: "Twine.", resume: first.resume });
   });
 
@@ -171,7 +174,7 @@ describe("what Claude Code's answer means", () => {
     ["a server error", failed(529), 1, "unavailable"],
     ["an error of no status", failed(), 0, "unavailable"],
     [
-      "a run cut short",
+      "a turn cut short",
       result({ subtype: "error_during_execution", is_error: true }),
       1,
       "unavailable",
