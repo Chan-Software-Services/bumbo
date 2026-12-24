@@ -5,7 +5,7 @@ import type { Door, DoorEvent } from "../door/port.ts";
 import type { Log } from "../engine/activity.ts";
 import type { Board } from "../engine/board.ts";
 import type { Clock } from "../engine/clock.ts";
-import type { JobQueue } from "../engine/jobs.ts";
+import type { JobQueue, Keep } from "../engine/jobs.ts";
 import { RESUMABLE } from "../engine/prune.ts";
 import { queue } from "../engine/queue.ts";
 import { lastSelfCheck } from "../engine/selfcheck.ts";
@@ -35,10 +35,17 @@ interface Turn {
   text: string;
 }
 
-/** A conversation job: the thread, and the stored turn of the message it answers. */
+/**
+ * A conversation job: the thread, and the stored turn of the message it answers. As its turn goes
+ * on it keeps what a start after a crash has to say for it.
+ */
 interface Ask {
   threadId: string;
   turn: number;
+  /** What the turn has changed so far, in the receipt's words. */
+  changes?: string[];
+  /** The stored turn of the answer, once there is one. */
+  answer?: number;
 }
 
 export interface ConversationDeps {
@@ -70,6 +77,13 @@ function replayed(history: Turn[], said: string): string {
 /** Why there is no answer, in code's words. */
 const cannotThink = (why: string) =>
   `I can't think right now (${why}). Your list still works with the buttons and /todo.`;
+
+/** The receipt of a turn's changes, and nothing for a turn that made none. */
+const receiptOf = (changes: string[]) =>
+  changes.length > 0 ? `Changes: ${changes.join("; ")}` : "";
+
+/** An answer as its thread is told it, the receipt under the words. */
+const posted = (words: string, receipt: string) => [words, receipt].filter(Boolean).join("\n\n");
 
 export function conversation(deps: ConversationDeps) {
   const { store, home, door, clock, log, todo, board, jobs, tools, harnessFactory } = deps;
@@ -115,6 +129,20 @@ export function conversation(deps: ConversationDeps) {
         origin: turnOrigin(row.origin),
         text: String(row.text),
       }));
+  }
+
+  /** Stores an answer and its receipt, with what else is to be stored with them or not at all. */
+  function recordAnswer(id: number, answer: Turn, receipt: string, also: (turn: number) => void) {
+    db.exec("BEGIN");
+    try {
+      const turn = record(id, answer);
+      if (receipt) record(id, { role: "tool", origin: answer.origin, text: receipt });
+      also(turn);
+      db.exec("COMMIT");
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
   }
 
   /** Stores a turn and says which it is. */
@@ -166,7 +194,8 @@ export function conversation(deps: ConversationDeps) {
     }
   }
 
-  async function answer({ threadId, turn: ask }: Ask, answered: () => void): Promise<void> {
+  async function answer(job: Ask, keep: Keep, answered: () => void): Promise<void> {
+    const { threadId, turn: ask } = job;
     const row = rowOf(threadId);
     const id = Number(row?.id);
     const history = historyOf(id, ask);
@@ -181,7 +210,11 @@ export function conversation(deps: ConversationDeps) {
         home,
         todo,
         board,
-        changed: (words) => changes.push(...words),
+        changed: (words) => {
+          changes.push(...words);
+          // Kept as it is made: a crash from here on must still say it.
+          keep({ ...job, changes });
+        },
         lastSelfCheck: () => lastSelfCheck(store),
       }),
       taint: () => {
@@ -223,48 +256,62 @@ export function conversation(deps: ConversationDeps) {
     }
 
     const words = reply?.text ?? cannotThink(failure ?? "unavailable");
-    const receipt = changes.length > 0 ? `Changes: ${changes.join("; ")}` : "";
+    const receipt = receiptOf(changes);
     // A tainted session chose what the receipt names, so it is no more to be trusted than the reply.
     const origin = tainted ? "outside" : "code";
-    record(id, { role: "bumbo", origin, text: words });
-    if (receipt) record(id, { role: "tool", origin, text: receipt });
-    // A turn that failed leaves no session: it may hold half of the turn, or none of it, and the
-    // next one is told everything by replay.
-    db.prepare(
-      "UPDATE conversations SET harness = ?, harness_session = ?, last_at = ? WHERE id = ?",
-    ).run(settings.harness, reply?.resume ?? null, clock.now().toISOString(), id);
+    recordAnswer(id, { role: "bumbo", origin, text: words }, receipt, (turn) => {
+      keep({ ...job, changes, answer: turn });
+      // A turn that failed leaves no session: it may hold half of the turn, or none of it, and the
+      // next one is told everything by replay.
+      db.prepare(
+        "UPDATE conversations SET harness = ?, harness_session = ?, last_at = ? WHERE id = ?",
+      ).run(settings.harness, reply?.resume ?? null, clock.now().toISOString(), id);
+    });
 
     answered();
     // Said before the reply, which may fail too.
     if (failure !== undefined) await log("turn-failed", `A turn failed: ${failure}.`);
-    await send(threadId, [words, receipt].filter(Boolean).join("\n\n"), tainted);
+    await send(threadId, posted(words, receipt), tainted);
   }
 
-  /** Answers for a turn that a crash cut off. It is not run again, as it may have changed the list. */
-  async function apologize({ threadId }: Ask): Promise<void> {
+  /**
+   * Answers for a turn that a crash cut off, with the model asked nothing again, as the turn may
+   * have changed the list. An answer that was stored is posted, as the thread may not have it: a
+   * crash after the post and before the job's end has it twice. Else Daniel gets the apology, with
+   * the receipt of what the turn had changed.
+   */
+  async function pickUp({ threadId, changes = [], answer }: Ask): Promise<void> {
     const row = rowOf(threadId);
     const id = Number(row?.id);
+    const tainted = row?.tainted !== 0;
+    const receipt = receiptOf(changes);
+    const stored = db
+      .prepare("SELECT text FROM turns WHERE id = ? AND conversation_id = ?")
+      .get(answer ?? null, id);
+    if (stored) return send(threadId, posted(String(stored.text), receipt), tainted);
+
     const text = cannotThink("unavailable");
-    record(id, { role: "bumbo", origin: "code", text });
-    db.prepare("UPDATE conversations SET harness_session = NULL WHERE id = ?").run(id);
+    recordAnswer(id, { role: "bumbo", origin: tainted ? "outside" : "code", text }, receipt, () => {
+      db.prepare("UPDATE conversations SET harness_session = NULL WHERE id = ?").run(id);
+    });
     await log("turn-failed", "A turn failed: the engine stopped in the middle of it.");
-    await send(threadId, text, row?.tainted !== 0);
+    await send(threadId, posted(text, receipt), tainted);
   }
 
-  /** Queues the answer to a stored message, and ends when it is posted or left for the next run. */
+  /** Queues the answer to a stored message, and ends when it is posted or left for the next start. */
   function enqueue(ask: Ask): Promise<void> {
     const answered = typing(ask.threadId);
     const job = { kind: KIND, priority: PRIORITY, key: ask.threadId, payload: ask };
-    return jobs.add(job, () => answer(ask, answered)).finally(answered);
+    return jobs.add(job, (keep) => answer(ask, keep, answered)).finally(answered);
   }
 
   return {
-    /** Answers, or queues, what the last run of the engine left unanswered. */
+    /** Answers, or queues, what the engine left unanswered when it last stopped. */
     resume(): Promise<unknown> {
       // Taken and queued before anything new can be.
       const answers = jobs.takeLeft(KIND).map(({ payload, begun }) => {
         const ask = payload as Ask;
-        return begun ? apologize(ask) : enqueue(ask);
+        return begun ? pickUp(ask) : enqueue(ask);
       });
       return Promise.allSettled(answers).then((ends) => {
         for (const end of ends) {

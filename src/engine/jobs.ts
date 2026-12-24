@@ -18,8 +18,12 @@ interface Waiting {
   leave(): void;
 }
 
-/** A job the last run of the engine did not end. */
+/** Replaces a job's payload in the store, with how far it has come. */
+export type Keep = (payload: unknown) => void;
+
+/** A job the engine had not ended when it last stopped. */
 export interface LeftJob {
+  /** As the job last kept it. */
   payload: unknown;
   /** It had started, so it may have done some of its work. */
   begun: boolean;
@@ -31,11 +35,12 @@ export function jobQueue(store: Store, clock: Clock, atOnce: () => number) {
   const now = () => clock.now().toISOString();
   const started = db.prepare("UPDATE jobs SET state = 'running', started_at = ? WHERE id = ?");
   const ended = db.prepare("UPDATE jobs SET state = ?, finished_at = ?, error = ? WHERE id = ?");
+  const kept = db.prepare("UPDATE jobs SET payload = ? WHERE id = ?");
   // The order of arrival.
   const waiting: Waiting[] = [];
   const running = new Set<string>();
 
-  // Read before this run adds any of its own.
+  // Read before this start adds any of its own.
   const left = db
     .prepare(
       "SELECT id, kind, payload, state FROM jobs WHERE state IN ('queued', 'running') ORDER BY id",
@@ -60,20 +65,23 @@ export function jobQueue(store: Store, clock: Clock, atOnce: () => number) {
   }
 
   return {
-    /** Runs `work` when its turn comes, and ends as it ends. */
-    add(job: Job, work: () => Promise<void>): Promise<void> {
+    /**
+     * Runs `work` when its turn comes, and ends as it ends. What `work` keeps is the payload a start
+     * after a crash is given.
+     */
+    add(job: Job, work: (keep: Keep) => Promise<void>): Promise<void> {
       const { lastInsertRowid: id } = db
         .prepare(
           "INSERT INTO jobs (kind, priority, payload, state, enqueued_at) VALUES (?, ?, ?, 'queued', ?)",
         )
         .run(job.kind, job.priority, JSON.stringify(job.payload), now());
-      // After a stop the job is left in the store for the next run.
+      // After a stop the job is left in the store for the next start.
       if (stopped) return Promise.resolve();
       return new Promise((resolve, reject) => {
         const start = async () => {
           try {
             started.run(now(), id);
-            await work();
+            await work((payload) => kept.run(JSON.stringify(payload), id));
             ended.run("done", now(), null, id);
             resolve();
           } catch (error) {
@@ -87,8 +95,8 @@ export function jobQueue(store: Store, clock: Clock, atOnce: () => number) {
     },
 
     /**
-     * The jobs of `kind` that the last run of the engine left undone, in the order they came. Each is
-     * given once, and is the caller's to do from here on: its row is closed as failed.
+     * The jobs of `kind` that the engine left undone when it last stopped, in the order they came.
+     * Each is given once, and is the caller's to do from here on: its row is closed as failed.
      */
     takeLeft(kind: string): LeftJob[] {
       return left

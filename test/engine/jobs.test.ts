@@ -68,3 +68,27 @@ test("no more than the cap run at once, and never two of one key", async () => {
 
   await close();
 });
+
+test("a job the engine stopped in the middle of is left with the payload it last kept", async () => {
+  const dir = emptyDir();
+  const clock = fakeClock("2026-12-23T01:00:00Z");
+  const store = openStore(dir);
+  const jobs = jobQueue(store, clock, () => 1);
+  const job = { kind: "test", priority: 0, payload: { step: 0 } };
+  void jobs.add({ ...job, key: "begun" }, (keep) => {
+    keep({ step: 1 });
+    // Never ends: the engine stops first.
+    return new Promise(() => {});
+  });
+  void jobs.add({ ...job, key: "waiting" }, () => Promise.resolve());
+  store.close();
+
+  const again = openStore(dir);
+  const left = jobQueue(again, clock, () => 1).takeLeft("test");
+  again.close();
+
+  expect(left).toEqual([
+    { payload: { step: 1 }, begun: true },
+    { payload: { step: 0 }, begun: false },
+  ]);
+});

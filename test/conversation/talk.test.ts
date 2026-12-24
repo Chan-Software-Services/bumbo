@@ -243,6 +243,13 @@ test("a message still waiting when Bumbo stops is answered at its next start", a
   expect(harness.requests[1]).toMatchObject({ resume: "session-1", message: "two" });
 });
 
+/** Leaves the jobs of a home whose Bumbo is closed as a process that died in the middle of them. */
+function cutOff(dir: string, also = ""): void {
+  const db = new DatabaseSync(join(dir, "store", "bumbo.db"));
+  db.exec(`UPDATE jobs SET state = 'running'; ${also}`);
+  db.close();
+}
+
 test("a turn cut off by a crash is answered with an apology, and not run again", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   const dir = home();
@@ -256,11 +263,7 @@ test("a turn cut off by a crash is answered with an apology, and not run again",
   const thread = await say(door, "add twine");
   await bumbo.close();
   // As a process that died in the middle of the turn leaves it.
-  storeOutside(
-    dir,
-    thread,
-    "UPDATE jobs SET state = 'running'; DELETE FROM turns WHERE role != 'daniel'",
-  );
+  cutOff(dir, "DELETE FROM turns WHERE role != 'daniel'");
 
   const again = await start(dir, clock, { harness, door });
   await vi.waitFor(() =>
@@ -272,6 +275,61 @@ test("a turn cut off by a crash is answered with an apology, and not run again",
   expect(harness.requests[1]).toMatchObject({ resume: undefined });
   await again.bumbo.close();
   expect(activity(dir).map(({ kind }) => kind)).toContain("turn-failed");
+});
+
+const addsTwine: Script = async ({ call }) => {
+  await call("todo_add", { texts: ["twine"] });
+  return "Noted.";
+};
+
+test("an answer stored before a crash is posted with its receipt, and no apology", async () => {
+  const dir = home();
+  const harness = fakeHarness();
+  harness.script(addsTwine);
+  const clock = fakeClock(NINE);
+  const { bumbo, door } = await start(dir, clock, { harness });
+  const thread = await say(door, "add twine");
+  await bumbo.close();
+  // As a process that died once the answer was stored, before the thread had it for certain.
+  cutOff(dir);
+
+  const again = await start(dir, clock, { harness, door });
+  const answer = "Noted.\n\nChanges: added 33. twine";
+  await vi.waitFor(() => expect(texts(door.replies(thread))).toEqual([answer, answer]));
+  await again.bumbo.close();
+
+  expect(harness.requests).toHaveLength(1);
+  expect(storedTurns(dir, thread)).toEqual(["add twine", "Noted.", "Changes: added 33. twine"]);
+  expect(activity(dir).map(({ kind }) => kind)).not.toContain("turn-failed");
+});
+
+test("a turn cut off after it changed the list says what it changed, to Daniel and the replay", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const dir = home();
+  const harness = fakeHarness();
+  harness.script(addsTwine, () => "Twine.");
+  const clock = fakeClock(NINE);
+  const { bumbo, door } = await start(dir, clock, { harness });
+  const thread = await say(door, "add twine");
+  await bumbo.close();
+  // As a process that died after the tool's change, before any answer was stored.
+  cutOff(dir, "DELETE FROM turns WHERE role != 'daniel'");
+
+  await start(dir, clock, { harness, door });
+  const apology = `${cannot("unavailable")}\n\nChanges: added 33. twine`;
+  await vi.waitFor(() => expect(texts(door.replies(thread)).at(-1)).toBe(apology));
+  expect(harness.requests).toHaveLength(1);
+  await say(door, "what did I add?", thread);
+
+  expect(harness.requests[1]?.message.split("\n")).toEqual([
+    "The conversation so far, one turn on each line with its role and origin:",
+    '{"role":"daniel","origin":"daniel","text":"add twine"}',
+    `{"role":"bumbo","origin":"code","text":${JSON.stringify(cannot("unavailable"))}}`,
+    '{"role":"tool","origin":"code","text":"Changes: added 33. twine"}',
+    "",
+    "Daniel's message now:",
+    "what did I add?",
+  ]);
 });
 
 test("a message whose thread or answer cannot be posted leaves a line in #activity", async () => {
