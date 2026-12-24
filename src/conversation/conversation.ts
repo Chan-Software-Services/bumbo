@@ -12,7 +12,7 @@ import { lastSelfCheck } from "../engine/selfcheck.ts";
 import { type Answer, HarnessError, type HarnessFactory } from "../harness/port.ts";
 import type { Home } from "../home/home.ts";
 import type { Store } from "../store/store.ts";
-import { turnOrigin, turnRole } from "../store/values.ts";
+import { type Origin, turnOrigin, turnRole } from "../store/values.ts";
 import type { Todo } from "../todo/todo.ts";
 import type { ToolServer } from "../tools/server.ts";
 import { bumboTools } from "../tools/tools.ts";
@@ -31,7 +31,7 @@ type Said = Extract<DoorEvent, { kind: "message" }>;
 /** One stored turn: what Daniel said, what Bumbo answered, or the receipt under an answer. */
 interface Turn {
   role: ReturnType<typeof turnRole>;
-  origin: ReturnType<typeof turnOrigin>;
+  origin: Origin;
   text: string;
 }
 

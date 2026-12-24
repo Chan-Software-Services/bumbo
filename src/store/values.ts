@@ -15,3 +15,6 @@ export const releaseState = read(
 );
 export const turnRole = read(["daniel", "bumbo", "tool"], "tool");
 export const turnOrigin = read(["daniel", "code", "outside"], "outside");
+
+/** Who wrote a text: Daniel, Bumbo's code, or anyone else. */
+export type Origin = ReturnType<typeof turnOrigin>;

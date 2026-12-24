@@ -6,9 +6,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { ZodRawShape } from "zod";
 import type { ToolAccess } from "../harness/port.ts";
-
-/** Who wrote a text: Daniel, Bumbo's code, or anyone else. */
-export type Origin = "daniel" | "code" | "outside";
+import type { Origin } from "../store/values.ts";
 
 export interface Part {
   origin: Origin;
