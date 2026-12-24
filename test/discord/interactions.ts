@@ -1,5 +1,5 @@
-// What Discord sends on its gateway when someone uses a command, a select, a button or a form,
-// and when someone writes: each in the shape Discord's documentation gives it, with every id, name
+// What Discord sends on its gateway when someone uses a command, a select, a button or a form:
+// each in the shape Discord's documentation gives it, with every id, name
 // and text made up. Nobody presses anything in a live run, so none of these was taken from one.
 import type { FakeMessage, FakeUser } from "./fake-discord.ts";
 
@@ -113,10 +113,3 @@ export const modalInteraction = (where: Where, customId: string, fields: Record<
       components: [{ type: 4, custom_id: id, value }],
     })),
   });
-
-/** A message as the gateway announces it: `MESSAGE_CREATE`. */
-export const messageCreate = (guildId: string, message: FakeMessage) => ({
-  ...message,
-  guild_id: guildId,
-  member: member(),
-});

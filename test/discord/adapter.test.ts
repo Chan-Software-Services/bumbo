@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type DiscordDoorOptions, discordDoor } from "../../src/door/discord/discord.ts";
 import type { DoorEvent } from "../../src/door/port.ts";
-import { type FakeDiscord, fakeDiscord } from "./fake-discord.ts";
+import { type FakeDiscord, type FakeHome, fakeDiscord } from "./fake-discord.ts";
 import {
   buttonInteraction,
   commandInteraction,
@@ -39,9 +39,13 @@ function open(more: Partial<DiscordDoorOptions> = {}) {
 
 const nothing = async () => {};
 
-/** A door connected to a server with the four channels, and the events that reach its listener. */
-async function connected() {
+/**
+ * A door connected to a server with the four channels, and the events that reach its listener.
+ * `first` sets the server up as the door is to find it.
+ */
+async function connected(first: (home: FakeHome) => void = () => {}) {
   const home = discord.home();
+  first(home);
   const { door } = open();
   const events: DoorEvent[] = [];
   await door.connect(async (event) => void events.push(event));
@@ -206,6 +210,75 @@ describe("what someone does in Discord", () => {
       customId: "test-add",
       fields: { text: "Buy twine", day: "" },
     });
+  });
+});
+
+describe("what someone writes in Discord", () => {
+  it("hands on a message in #chat as a top-level one, with who wrote it", async () => {
+    const { home, next } = await connected();
+
+    const id = discord.say(home.channels.chat, "[test] Add buy twine", { by: discord.someone });
+
+    expect(await next("message")).toEqual({
+      kind: "message",
+      userId: discord.someone.id,
+      ref: { channelId: home.channels.chat, messageId: id },
+      text: "[test] Add buy twine",
+      topLevel: true,
+    });
+  });
+
+  it("hands on a message in a thread there was before the door connected", async () => {
+    let threadId = "";
+    const { next } = await connected((home) => {
+      const brief = discord.say(home.channels.brief, "[test] Today");
+      threadId = discord.thread(home.channels.brief, brief);
+    });
+
+    const id = discord.say(threadId, "[test] Drop 22", { by: discord.someone });
+
+    expect(await next("message")).toEqual({
+      kind: "message",
+      userId: discord.someone.id,
+      ref: { channelId: threadId, messageId: id },
+      text: "[test] Drop 22",
+      topLevel: false,
+    });
+  });
+
+  it("hands on a message in a thread started since", async () => {
+    const { home, next } = await connected();
+    const asked = discord.say(home.channels.chat, "[test] Add buy twine", { by: discord.someone });
+    await next("message");
+
+    const threadId = discord.thread(home.channels.chat, asked);
+    const id = discord.say(threadId, "[test] On Friday", { by: discord.someone });
+
+    expect(await next("message")).toEqual({
+      kind: "message",
+      userId: discord.someone.id,
+      ref: { channelId: threadId, messageId: id },
+      text: "[test] On Friday",
+      topLevel: false,
+    });
+  });
+
+  it("lets go what the bot wrote, what Discord wrote and what is written elsewhere", async () => {
+    let general = "";
+    const { door, home, next } = await connected((home) => {
+      general = discord.channel(home.guildId, "general");
+    });
+    const by = discord.someone;
+
+    await door.post("chat", { text: "[test] The bot's own" });
+    discord.say(home.channels.chat, "", { by, type: 18 });
+    discord.say(home.channels.brief, "[test] Top-level in #brief", { by });
+    discord.say(general, "[test] In another channel", { by });
+    discord.thread(general, discord.say(general, "[test] Elsewhere", { by }), { by });
+    discord.say(discord.threads()[0]?.id ?? "", "[test] In a thread elsewhere", { by });
+    const id = discord.say(home.channels.chat, "[test] The one that counts", { by });
+
+    expect((await next("message")).ref.messageId).toBe(id);
   });
 });
 
@@ -396,6 +469,304 @@ describe("an answer through the Discord door", () => {
     await vi.waitFor(() => expect(seen).toEqual(["modal", "modal"]));
     expect(said).toHaveBeenCalledWith("A Discord event failed: made to fail");
     said.mockRestore();
+  });
+});
+
+describe("what the Discord door sends", () => {
+  /** What the door asked Discord to change. */
+  const sent = () => discord.requests.filter((request) => request.method !== "GET");
+
+  it("posts text with its selects and buttons, a select on a row of its own", async () => {
+    const { door, home } = await connected();
+
+    const ref = await door.post("needsYou", {
+      text: "[test] Which are done? <@100000000000000001>",
+      suppressEmbeds: true,
+      allowedMentions: { users: ["100000000000000001"] },
+      components: [
+        {
+          kind: "select",
+          customId: "test-done",
+          placeholder: "Done",
+          multiple: true,
+          options: [
+            { value: "22", label: "22. Buy twine" },
+            { value: "33", label: "33. Call the vet" },
+          ],
+        },
+        {
+          kind: "select",
+          customId: "test-day",
+          placeholder: "Day",
+          options: [
+            { value: "fri", label: "Friday" },
+            { value: "sat", label: "Saturday" },
+          ],
+        },
+        { kind: "button", customId: "test-keep", label: "Keep", style: "primary" },
+        { kind: "button", customId: "test-later", label: "Later", style: "secondary" },
+        { kind: "button", customId: "test-done-all", label: "All done", style: "success" },
+        { kind: "button", customId: "test-drop", label: "Drop", style: "danger" },
+      ],
+    });
+
+    expect(sent()).toEqual([
+      {
+        method: "POST",
+        path: `/channels/${home.channels.needsYou}/messages`,
+        body: {
+          content: "[test] Which are done? <@100000000000000001>",
+          flags: SUPPRESS_EMBEDS,
+          allowed_mentions: { parse: [], users: ["100000000000000001"] },
+          components: [
+            {
+              type: 1,
+              components: [
+                {
+                  type: 3,
+                  custom_id: "test-done",
+                  placeholder: "Done",
+                  min_values: 1,
+                  max_values: 2,
+                  options: [
+                    { value: "22", label: "22. Buy twine" },
+                    { value: "33", label: "33. Call the vet" },
+                  ],
+                },
+              ],
+            },
+            {
+              type: 1,
+              components: [
+                {
+                  type: 3,
+                  custom_id: "test-day",
+                  placeholder: "Day",
+                  min_values: 1,
+                  max_values: 1,
+                  options: [
+                    { value: "fri", label: "Friday" },
+                    { value: "sat", label: "Saturday" },
+                  ],
+                },
+              ],
+            },
+            {
+              type: 1,
+              components: [
+                { type: 2, custom_id: "test-keep", label: "Keep", style: 1 },
+                { type: 2, custom_id: "test-later", label: "Later", style: 2 },
+                { type: 2, custom_id: "test-done-all", label: "All done", style: 3 },
+                { type: 2, custom_id: "test-drop", label: "Drop", style: 4 },
+              ],
+            },
+          ],
+        },
+      },
+    ]);
+    expect(ref).toEqual({
+      channelId: home.channels.needsYou,
+      messageId: discord.messages(home.channels.needsYou)[0]?.id,
+    });
+  });
+
+  it("puts a sixth button on a row of its own, since Discord shows five to a row", async () => {
+    const { door } = await connected();
+    const buttons = ["a", "b", "c", "d", "e", "f"].map((name) => ({
+      kind: "button" as const,
+      customId: `test-${name}`,
+      label: name,
+      style: "secondary" as const,
+    }));
+
+    await door.post("activity", { text: "[test] Six", components: buttons });
+
+    const body = sent()[0]?.body as { components: { components: unknown[] }[] };
+    expect(body.components.map((row) => row.components.length)).toEqual([5, 1]);
+  });
+
+  it("edits a post, taking away the components the new one does not have", async () => {
+    const { door, home } = await connected();
+    const ref = await door.post("needsYou", {
+      text: "[test] Keep it?",
+      components: [{ kind: "button", customId: "test-keep", label: "Keep", style: "primary" }],
+    });
+
+    await door.edit(ref, { text: "[test] Kept.", suppressEmbeds: true });
+
+    expect(sent()[1]).toEqual({
+      method: "PATCH",
+      path: `/channels/${home.channels.needsYou}/messages/${ref.messageId}`,
+      body: {
+        content: "[test] Kept.",
+        flags: SUPPRESS_EMBEDS,
+        allowed_mentions: { parse: [], users: [] },
+        components: [],
+      },
+    });
+  });
+
+  it("starts a thread on a post that Discord puts away after a day, and replies in it", async () => {
+    const { door, home } = await connected();
+    const ref = await door.post("brief", { text: "[test] Today" });
+
+    const threadId = await door.startThread(ref, "[test] Monday");
+    await door.typing(threadId);
+    const reply = await door.reply(threadId, { text: "[test] Done: 22.", suppressEmbeds: true });
+
+    expect(sent().slice(1)).toEqual([
+      {
+        method: "POST",
+        path: `/channels/${home.channels.brief}/messages/${ref.messageId}/threads`,
+        body: { name: "[test] Monday", auto_archive_duration: 1440 },
+      },
+      { method: "POST", path: `/channels/${threadId}/typing`, body: undefined },
+      {
+        method: "POST",
+        path: `/channels/${threadId}/messages`,
+        body: {
+          content: "[test] Done: 22.",
+          flags: SUPPRESS_EMBEDS,
+          allowed_mentions: { parse: [], users: [] },
+          components: [],
+        },
+      },
+    ]);
+    expect(discord.threads().map((thread) => thread.id)).toEqual([threadId]);
+    expect(reply).toEqual({ channelId: threadId, messageId: discord.messages(threadId)[1]?.id });
+  });
+
+  it("finds its own latest posts in a channel, newest first, with the thread on each", async () => {
+    const { door, home } = await connected();
+    const { activity } = home.channels;
+    const oldest = discord.say(activity, "[test] Oldest");
+    const older = discord.say(activity, "[test] Older");
+    for (let each = 0; each < 120; each += 1) {
+      discord.say(activity, "[test] Someone's", { by: discord.someone });
+    }
+    discord.say(activity, "", { type: 18 });
+    const newest = discord.say(activity, "[test] Newest");
+    const threadId = discord.thread(activity, older);
+
+    expect(await door.recentOwnPosts("activity", 2)).toEqual([
+      { ref: { channelId: activity, messageId: newest }, text: "[test] Newest" },
+      { ref: { channelId: activity, messageId: older }, text: "[test] Older", threadId },
+    ]);
+    expect(await door.recentOwnPosts("activity", 10)).toMatchObject([
+      { text: "[test] Newest" },
+      { text: "[test] Older" },
+      { ref: { channelId: activity, messageId: oldest } },
+    ]);
+    expect(await door.recentOwnPosts("brief", 3)).toEqual([]);
+  });
+
+  it("registers its commands in its own server alone, in place of what was there", async () => {
+    const { door, home } = await connected();
+    discord.leaveCommand(home.guildId, "left-over");
+
+    await door.registerCommands([
+      {
+        name: "test-todo",
+        description: "Made-up items",
+        subcommands: [
+          {
+            name: "date",
+            description: "Gives an item a day",
+            options: [
+              { name: "number", description: "Which item", type: "integer", required: true },
+              { name: "day", description: "Which day", type: "string", required: false },
+            ],
+          },
+          { name: "list", description: "Lists them", options: [] },
+        ],
+      },
+      {
+        name: "test-harness",
+        description: "Made-up harness",
+        subcommands: [
+          {
+            name: "set",
+            description: "Picks one",
+            options: [
+              {
+                name: "name",
+                description: "Which",
+                type: "string",
+                required: true,
+                choices: ["opencode", "claude-code"],
+              },
+            ],
+          },
+        ],
+      },
+    ]);
+
+    expect(sent()).toEqual([
+      {
+        method: "PUT",
+        path: `/applications/${discord.applicationId}/guilds/${home.guildId}/commands`,
+        body: [
+          {
+            type: 1,
+            name: "test-todo",
+            description: "Made-up items",
+            options: [
+              {
+                type: 1,
+                name: "date",
+                description: "Gives an item a day",
+                options: [
+                  { type: 4, name: "number", description: "Which item", required: true },
+                  { type: 3, name: "day", description: "Which day", required: false },
+                ],
+              },
+              { type: 1, name: "list", description: "Lists them", options: [] },
+            ],
+          },
+          {
+            type: 1,
+            name: "test-harness",
+            description: "Made-up harness",
+            options: [
+              {
+                type: 1,
+                name: "set",
+                description: "Picks one",
+                options: [
+                  {
+                    type: 3,
+                    name: "name",
+                    description: "Which",
+                    required: true,
+                    choices: [
+                      { name: "opencode", value: "opencode" },
+                      { name: "claude-code", value: "claude-code" },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ]);
+    expect(
+      discord.commands(home.guildId).map((command) => (command as { name: string }).name),
+    ).toEqual(["test-todo", "test-harness"]);
+  });
+
+  it("says it is not connected when it is used before its start or after its end", async () => {
+    discord.home();
+    const { door } = open();
+
+    await expect(door.post("chat", { text: "[test] Early" })).rejects.toThrow(
+      "The Discord door is not connected.",
+    );
+    await door.connect(nothing);
+    await door.close();
+    await expect(door.typing("1000000000000000099")).rejects.toThrow(
+      "The Discord door is not connected.",
+    );
   });
 });
 

@@ -11,11 +11,22 @@ import {
   type Interaction,
   InteractionResponseType,
   MessageFlags,
+  MessageType,
   Routes,
+  ThreadAutoArchiveDuration,
+  type Message as Written,
 } from "discord.js";
 import type { Settings } from "../../home/settings.ts";
-import type { ChannelName, Door, DoorEvent, Message, MessageRef, ModalRespond } from "../port.ts";
-import { messageBody, modalBody, pings } from "./wire.ts";
+import type {
+  ChannelName,
+  Door,
+  DoorEvent,
+  Message,
+  MessageRef,
+  ModalRespond,
+  OwnPost,
+} from "../port.ts";
+import { commandBody, messageBody, modalBody, pings } from "./wire.ts";
 
 /** The four channels as Bumbo's server names them. */
 export const CHANNEL_NAMES: Record<ChannelName, string> = {
@@ -61,9 +72,8 @@ export interface DiscordDoor extends Door {
   raise(event: Raisable): Promise<{ uses: Use[] }>;
 }
 
-interface Connected {
+interface Connected extends Found {
   client: Client<true>;
-  channels: Record<ChannelName, string>;
   onEvent(event: DoorEvent): Promise<void>;
 }
 
@@ -198,6 +208,40 @@ function heard(interaction: Interaction): DoorEvent | undefined {
   return undefined;
 }
 
+// What someone wrote, when it is in `#chat` itself or in a thread on one of the four channels.
+// The bot hears its own posts too, and Discord's notes of a thread started or a message pinned:
+// none of those is anyone writing to Bumbo.
+function written(message: Written, channels: Record<ChannelName, string>): DoorEvent | undefined {
+  if (message.author.id === message.client.user.id) return undefined;
+  if (message.type !== MessageType.Default && message.type !== MessageType.Reply) return undefined;
+  const { channel } = message;
+  const topLevel = !channel.isThread();
+  const here = topLevel ? channel.id === channels.chat : isOneOf(channels, channel.parentId);
+  if (!here) return undefined;
+  return {
+    kind: "message",
+    userId: message.author.id,
+    ref: { channelId: channel.id, messageId: message.id },
+    text: message.content,
+    topLevel,
+  };
+}
+
+const isOneOf = (channels: Record<ChannelName, string>, id: string | null) =>
+  id !== null && Object.values(channels).includes(id);
+
+/** How many messages Discord lists at once, at most. */
+const PAGE = 100;
+
+/** A message as Discord lists it, as far as the door reads it. */
+interface Listed {
+  id: string;
+  type: MessageType;
+  author: { id: string };
+  content: string;
+  thread?: { id: string };
+}
+
 export function discordDoor(options: DiscordDoorOptions): DiscordDoor {
   let connected: Connected | undefined;
 
@@ -207,15 +251,15 @@ export function discordDoor(options: DiscordDoorOptions): DiscordDoor {
   }
 
   // The channels an earlier start saved hold while the bot is still in that server.
-  function place(client: Client<true>): Record<ChannelName, string> {
+  function place(client: Client<true>): Found {
     const guild = onlyGuild(client);
     const { guildId, channels } = options.settings;
     const { brief, needsYou, chat, activity } = channels;
     if (guildId === guild.id && brief && needsYou && chat && activity) {
-      return { brief, needsYou, chat, activity };
+      return { guildId, channels: { brief, needsYou, chat, activity } };
     }
-    const found = findChannels(guild);
-    options.save({ guildId: guild.id, channels: found });
+    const found = { guildId: guild.id, channels: findChannels(guild) };
+    options.save(found);
     return found;
   }
 
@@ -226,9 +270,11 @@ export function discordDoor(options: DiscordDoorOptions): DiscordDoor {
     return { channelId, messageId: sent.id };
   }
 
-  const notYet = (): never => {
-    throw new Error("Not built yet.");
-  };
+  // A channel's messages before one of them, newest first, as many as Discord gives at once.
+  const page = (channelId: string, before: string | undefined) =>
+    now().client.rest.get(Routes.channelMessages(channelId), {
+      query: new URLSearchParams({ limit: `${PAGE}`, ...(before && { before }) }),
+    }) as Promise<Listed[]>;
 
   return {
     async connect(onEvent) {
@@ -251,12 +297,16 @@ export function discordDoor(options: DiscordDoorOptions): DiscordDoor {
         );
       };
       client.on(Events.InteractionCreate, (interaction) => hand(heard(interaction)));
+      // A message that arrives before the start is over finds no listener, and is let go.
+      client.on(Events.MessageCreate, (message) => {
+        if (connected) hand(written(message, connected.channels));
+      });
       const ready = new Promise<Client<true>>((resolve) =>
         client.once(Events.ClientReady, resolve),
       );
       try {
         await client.login(options.token);
-        connected = { client: await ready, channels: place(await ready), onEvent };
+        connected = { client: await ready, ...place(await ready), onEvent };
       } catch (error) {
         await client.destroy();
         throw error;
@@ -267,13 +317,48 @@ export function discordDoor(options: DiscordDoorOptions): DiscordDoor {
       connected = undefined;
       await client?.destroy();
     },
-    post: (channel, message) => send(now().channels[channel], message),
-    edit: notYet,
-    startThread: notYet,
-    reply: notYet,
-    typing: notYet,
-    recentOwnPosts: notYet,
-    registerCommands: notYet,
+    async post(channel, message) {
+      return send(now().channels[channel], message);
+    },
+    async edit({ channelId, messageId }, message) {
+      await now().client.rest.patch(Routes.channelMessage(channelId, messageId), {
+        body: messageBody(message),
+      });
+    },
+    async startThread({ channelId, messageId }, name) {
+      const thread = (await now().client.rest.post(Routes.threads(channelId, messageId), {
+        body: { name, auto_archive_duration: ThreadAutoArchiveDuration.OneDay },
+      })) as { id: string };
+      return thread.id;
+    },
+    reply: send,
+    async typing(threadId) {
+      await now().client.rest.post(Routes.channelTyping(threadId));
+    },
+    // Read back a page at a time, since anyone may have written between two posts of the bot's.
+    async recentOwnPosts(channel, limit) {
+      const { client, channels } = now();
+      const channelId = channels[channel];
+      const own: OwnPost[] = [];
+      let before: string | undefined;
+      while (own.length < limit) {
+        const listed = await page(channelId, before);
+        for (const { id, type, author, content, thread } of listed) {
+          if (author.id !== client.user.id || type !== MessageType.Default) continue;
+          const ref = { channelId, messageId: id };
+          own.push({ ref, text: content, ...(thread && { threadId: thread.id }) });
+        }
+        before = listed.at(-1)?.id;
+        if (listed.length < PAGE) break;
+      }
+      return own.slice(0, limit);
+    },
+    async registerCommands(commands) {
+      const { client, guildId } = now();
+      await client.rest.put(Routes.applicationGuildCommands(client.application.id, guildId), {
+        body: commands.map(commandBody),
+      });
+    },
     async raise(event) {
       const uses: Use[] = [];
       const respond = recording(uses);

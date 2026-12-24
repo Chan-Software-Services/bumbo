@@ -78,8 +78,12 @@ export interface FakeDiscord {
   channel(guildId: string, name: string): string;
   /** Adds one server with the four channels. */
   home(): FakeHome;
-  /** Puts a message in a channel or thread, the bot's unless `by` says whose. */
-  say(channelId: string, content: string, more?: { by?: FakeUser; at?: string }): string;
+  /** Puts a message in a channel or thread, the bot's unless `by` says whose, an ordinary one unless `type` says. */
+  say(
+    channelId: string,
+    content: string,
+    more?: { by?: FakeUser; at?: string; type?: number },
+  ): string;
   /** Puts a thread on a message, the bot's unless `by` says whose. */
   thread(
     channelId: string,
@@ -212,6 +216,17 @@ export async function fakeDiscord(): Promise<FakeDiscord> {
     const list = messages.get(channelId);
     if (!list) throw new Error(`The fake Discord has no channel ${channelId}`);
     list.push(message);
+    // Whoever is connected hears of every message, the bot's own included.
+    fake.dispatch("MESSAGE_CREATE", {
+      ...message,
+      guild_id: channels.get(channelId)?.guild_id,
+      member: {
+        roles: [],
+        joined_at: "2026-11-01T00:00:00.000000+00:00",
+        deaf: false,
+        mute: false,
+      },
+    });
     return message;
   }
 
@@ -244,6 +259,7 @@ export async function fakeDiscord(): Promise<FakeDiscord> {
       member_count: 1,
     });
     starter.thread = thread;
+    fake.dispatch("THREAD_CREATE", { ...thread, newly_created: true });
     // Its first message stands for the one it was started on, and is that one's author's.
     keep(thread.id, "", { type: 21 }, starter.author);
     return thread;
@@ -682,7 +698,10 @@ export async function fakeDiscord(): Promise<FakeDiscord> {
       return { guildId, channels: Object.fromEntries(made) };
     },
     say(channelId, content, more = {}) {
-      const extra = more.at ? { timestamp: more.at } : {};
+      const extra = {
+        ...(more.at && { timestamp: more.at }),
+        ...(more.type && { type: more.type }),
+      };
       return keep(channelId, content, extra, more.by).id;
     },
     thread(channelId, messageId, more = {}) {
