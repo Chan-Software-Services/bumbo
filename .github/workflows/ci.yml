@@ -37,32 +37,27 @@ jobs:
           persist-credentials: false
       - name: Install
         run: sudo ./deploy/install.sh --ci
-      - name: What the install left
-        if: always()
-        run: |
-          sudo ls -ld /home /home/bumbo /home/bumbo/.config /home/bumbo/.config/bumbo \
-            /home/bumbo/.config/bumbo/secrets.env /home/bumbo/.config/opencode/opencode.jsonc \
-            /home/bumbo/app/state || true
-          sudo getfacl --absolute-names /home /home/bumbo /home/bumbo/.config/bumbo \
-            /home/bumbo/.config/bumbo/secrets.env || true
-          sudo -u bumbo -H -- bash -c \
-            'umask; umask 077; umask; echo x >"$HOME/probe"; stat -c "%a %n" "$HOME/probe"; rm -f "$HOME/probe"' || true
-          printf 'x\n' | sudo -u bumbo -H -- bash -eu -o pipefail -c \
-            "$(sed -n '/^bumbo_write() {$/,/^}$/p' deploy/install.sh)"$'\n''bumbo_write "$@"; stat -c "%a %n" "$HOME/$1" "$(dirname "$HOME/$1")"' \
-            bumbo_write probe-dir/probe private || true
-          sudo grep -rn umask /etc/sudoers /etc/sudoers.d /etc/login.defs /etc/pam.d || true
-          findmnt -T /home || true
       - name: The user, the release and the modes
         run: |
           id bumbo
-          sudo test -f "/home/bumbo/app/releases/ci-$(git rev-parse --short HEAD)/package.json"
-          test "$(sudo readlink /home/bumbo/app/current)" = "/home/bumbo/app/releases/ci-$(git rev-parse --short HEAD)"
+          release="/home/bumbo/app/releases/ci-$(git rev-parse --short HEAD)"
+          test "$(sudo readlink /home/bumbo/app/current)" = "$release"
+          # The release is the commit's archive, with what it pins beside it.
+          mkdir "$RUNNER_TEMP/archive"
+          git archive HEAD | tar -x -C "$RUNNER_TEMP/archive"
+          sudo diff --recursive --exclude=node_modules --exclude=vendor "$RUNNER_TEMP/archive" "$release"
+          sudo test -x "$release/node_modules/.bin/claude"
+          sudo test -x "$release/vendor/opencode/opencode"
           test "$(sudo stat -c %a /home/bumbo)" = 700
           test "$(sudo stat -c %a /home/bumbo/.config/bumbo/secrets.env)" = 600
       - name: The unit
         run: |
-          sudo -u bumbo -H env "XDG_RUNTIME_DIR=/run/user/$(id -u bumbo)" \
-            systemd-analyze --user verify /home/bumbo/.config/systemd/user/bumbo.service
+          # It warns of a key it does not know and still succeeds, so it must also say nothing.
+          status=0
+          said="$(sudo -u bumbo -H env "XDG_RUNTIME_DIR=/run/user/$(id -u bumbo)" \
+            systemd-analyze --user verify /home/bumbo/.config/systemd/user/bumbo.service 2>&1)" || status=$?
+          echo "$said"
+          [[ "$status" == 0 && -z "$said" ]]
           test "$(sudo systemctl --user -M bumbo@ is-enabled bumbo.service)" = enabled
       - name: bumbo doctor
         run: sudo -iu bumbo /home/bumbo/.local/bin/bumbo doctor
@@ -87,3 +82,11 @@ jobs:
             exit 1
           fi
           test "$(grep -c ': already done$' "$RUNNER_TEMP/second-run.txt")" = 5
+      # The runner is the only place the install runs, so a failure shows what it left there.
+      - name: What the install left
+        if: failure()
+        run: |
+          sudo ls -lA /home/bumbo /home/bumbo/app /home/bumbo/app/releases /home/bumbo/app/state \
+            /home/bumbo/.config/bumbo /home/bumbo/.config/systemd/user || true
+          sudo getfacl --absolute-names /home/bumbo || true
+          sudo journalctl "_UID=$(id -u bumbo)" --output cat --no-pager | tail -n 100 || true

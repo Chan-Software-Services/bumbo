@@ -33,7 +33,8 @@ The tests download the OpenCode release pinned in [`deploy/pins.json`](deploy/pi
 
 `sudo ./deploy/install.sh`, from a checkout whose HEAD is a release tag, installs that release for the user `bumbo`, which it creates: the Node and the OpenCode pinned in [`deploy/pins.json`](deploy/pins.json), the release under `/home/bumbo/app/releases/`, the home, the bot token it asks for, the Claude login, and the `bumbo.service` unit of that user's own systemd, which it enables and starts.
 `--import <file>` also fills the empty list from one kept by hand.
-A rerun changes nothing that is already right, and says "already done" for each step.
+A rerun changes nothing that is already right, and says "already done" for each step it finds so.
+It ends with a failure, and a line saying why, when the installed Bumbo's self-check does not pass.
 It needs `curl`, `git` and `sudo` on a Linux x64 host with systemd.
 
 `bin/bumbo` is the command, installed as `/home/bumbo/.local/bin/bumbo`: `bumbo run` is the service, `bumbo todo import <file>` fills an empty list from one kept by hand, `bumbo invite-url` prints the link that invites the bot to a server, and `bumbo doctor` checks that the host is as the install leaves it.

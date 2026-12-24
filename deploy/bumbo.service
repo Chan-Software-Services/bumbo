@@ -3,7 +3,7 @@
 Description=Bumbo, Daniel's assistant
 
 [Service]
-EnvironmentFile=%h/.config/bumbo/secrets.env
+EnvironmentFile=/home/bumbo/.config/bumbo/secrets.env
 ExecStart=/home/bumbo/app/current/bin/bumbo run
 # A failed login or a crash ends the process with a failure, and it is started again.
 Restart=on-failure
