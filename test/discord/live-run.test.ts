@@ -29,7 +29,7 @@ interface Ended {
 }
 
 /** Starts the script; `posted` settles once it has posted, and `ended` when it is gone. */
-function script(mode: "ends" | "throws" | "waits") {
+function script(mode: "ends" | "throws" | "waits" | "sends") {
   const tokenFile = join(dir, "discord-token");
   writeFileSync(tokenFile, `${discord.token}\n`);
   chmodSync(tokenFile, 0o600);
@@ -103,6 +103,23 @@ describe("a plain script on the live door", () => {
     expect(code).toBe(1);
     expect(left()).toEqual(NOTHING);
     expect(output).not.toContain(discord.token);
+  });
+
+  it("takes away what it was still sending when the signal came", async () => {
+    const late = new RegExp(`^/channels/${home.channels.chat}/messages$`);
+    discord.slow("POST", late, 500);
+    const { child, ended } = script("sends");
+    await expect
+      .poll(() => discord.requests.some(({ method, path }) => method === "POST" && late.test(path)))
+      .toBe(true);
+
+    child.kill("SIGTERM");
+    const { code } = await ended;
+    // Long enough for the late line to land, had the script gone without waiting for it.
+    await new Promise((resolve) => setTimeout(resolve, 600));
+
+    expect(code).toBe(1);
+    expect(left()).toEqual(NOTHING);
   });
 
   it("prints the line of a refused run and exits 1, having asked and no more", async () => {

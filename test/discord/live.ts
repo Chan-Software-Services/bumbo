@@ -348,12 +348,32 @@ export async function openLiveDoor(options: LiveOptions = {}): Promise<LiveDoor>
   );
   await cleanUp(place, application.id, say);
 
-  const door = discordDoor({
+  const adapter = discordDoor({
     token,
     settings: place,
     save() {},
     ...(options.rest && { rest: options.rest }),
   });
+  // What the door is still sending: a run cut short by a signal may be in the middle of a call,
+  // and what that call leaves must be there before the clean-up looks for it.
+  const sending = new Set<Promise<void>>();
+  function sent<Result>(call: Promise<Result>): Promise<Result> {
+    const settled = call
+      .then(
+        () => {},
+        () => {},
+      )
+      .finally(() => sending.delete(settled));
+    sending.add(settled);
+    return call;
+  }
+  const door: DiscordDoor = {
+    ...adapter,
+    post: (channel, message) => sent(adapter.post(channel, message)),
+    startThread: (ref, name) => sent(adapter.startThread(ref, name)),
+    reply: (threadId, message) => sent(adapter.reply(threadId, message)),
+    registerCommands: (commands) => sent(adapter.registerCommands(commands)),
+  };
   let closing: Promise<void> | undefined;
   return {
     door,
@@ -380,7 +400,9 @@ export async function openLiveDoor(options: LiveOptions = {}): Promise<LiveDoor>
     // Asked twice, as by a signal and by the run it cut short, it still cleans up once.
     close() {
       closing ??= (async () => {
-        await door.close();
+        // From here the door takes no new call, so what it is sending can only run out.
+        await adapter.close();
+        await Promise.all(sending);
         await refuseInstalled(place);
         await cleanUp(place, application.id, say);
       })();

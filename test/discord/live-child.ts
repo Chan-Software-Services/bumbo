@@ -16,6 +16,8 @@ await liveRun(
     await door.registerCommands(COMMANDS);
     console.log("posted");
     if (mode === "throws") throw new Error("The made-up run went wrong.");
+    // Is still sending when a signal cuts it short.
+    if (mode === "sends") await door.post("chat", { text: "[test] A made-up late line." });
     // Stays up until a signal cuts it short.
     if (mode === "waits") await new Promise(() => setInterval(() => {}, 1000));
   },

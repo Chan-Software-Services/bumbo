@@ -105,6 +105,9 @@ describe("the checks before a live run", () => {
       "The Bumbo test token no longer works: it was reset. After the install that is meant (docs/adr/0008); before it, ask the coordinator.",
     );
 
+    // The token this run used is the file's, not the stand-in's, and it is in no output either.
+    expect(refused.join("\n")).not.toContain("a-made-up-token-that-was-reset");
+
     expect(discord.requests.map(({ method, path }) => `${method} ${path}`)).toEqual([
       "GET /users/@me",
     ]);
@@ -224,6 +227,37 @@ describe("the clean-up before a live run connects", () => {
     expect(discord.commands(guildId)).toEqual([]);
     expect(said).toEqual([]);
     expect(discord.connections).toBe(0);
+  });
+
+  it("leaves a thread of someone else's, and one of the bot's outside the four channels", async () => {
+    const { guildId, channels } = discord.home();
+    const asked = discord.say(channels.chat, "Someone's question.", { by: discord.someone });
+    discord.thread(channels.chat, asked, { by: discord.someone, name: "Someone's thread" });
+    const shelved = discord.say(channels.chat, "Someone's older question.", {
+      by: discord.someone,
+    });
+    discord.thread(channels.chat, shelved, {
+      by: discord.someone,
+      archived: true,
+      name: "Someone's shelved thread",
+    });
+    const elsewhere = discord.channel(guildId, "elsewhere");
+    const line = discord.say(elsewhere, "A line elsewhere.");
+    discord.thread(elsewhere, line, { name: "A thread elsewhere" });
+
+    const live = await open();
+    await live.close();
+
+    expect(
+      discord
+        .threads()
+        .map(({ name }) => name)
+        .sort(),
+    ).toEqual(["A thread elsewhere", "Someone's shelved thread", "Someone's thread"]);
+    expect(discord.messages(elsewhere).map(({ content }) => content)).toEqual([
+      "A line elsewhere.",
+    ]);
+    expect(said).toEqual([]);
   });
 
   it("finds every archived thread, a page at a time", async () => {

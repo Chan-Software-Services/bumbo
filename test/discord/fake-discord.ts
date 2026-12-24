@@ -107,6 +107,8 @@ export interface FakeDiscord {
     how: number | "drop",
     times?: number,
   ): { readonly hits: number };
+  /** Makes matching requests take `ms` from now on: each is done, and answered, only then. */
+  slow(method: string, path: RegExp, ms: number): void;
   /** How many threads one page of archived threads holds. */
   archivedPage: number;
   /** Sends a gateway event to everyone connected. */
@@ -158,6 +160,7 @@ export async function fakeDiscord(): Promise<FakeDiscord> {
   const commands = new Map<string, Record<string, unknown>[]>();
   const requests: FakeRequest[] = [];
   const failures: Failure[] = [];
+  const slowed: { method: string; path: RegExp; ms: number }[] = [];
   const sockets = new Set<Duplex>();
   let connections = 0;
   let sequence = 0;
@@ -506,6 +509,9 @@ export async function fakeDiscord(): Promise<FakeDiscord> {
     const body = text ? (JSON.parse(text) as Record<string, unknown>) : undefined;
     requests.push({ method, path: path + url.search, body });
 
+    const slow = slowed.find((each) => each.method === method && each.path.test(path));
+    if (slow) await new Promise((resolve) => setTimeout(resolve, slow.ms));
+
     const failure = failures.find(
       (each) => each.left > 0 && each.method === method && each.path.test(path),
     );
@@ -714,6 +720,9 @@ export async function fakeDiscord(): Promise<FakeDiscord> {
     leaveCommand(guildId, name) {
       const left = { id: nextId(), application_id: applicationId, guild_id: guildId, name };
       commands.set(guildId, [...(commands.get(guildId) ?? []), left]);
+    },
+    slow(method, path, ms) {
+      slowed.push({ method, path, ms });
     },
     fail(method, path, how, times = Number.POSITIVE_INFINITY) {
       const failure = { method, path, how, left: times, hits: 0 };
