@@ -206,6 +206,7 @@ describe("the OpenCode adapter", () => {
       door,
       harnessFactory: opencodeHarness(opencode.paths),
       sessions: { claudeCode: emptyDir(), opencode: opencode.paths.databases },
+      turns: opencode.paths.turns,
       clock: fakeClock("2026-12-23T01:00:00Z"),
     });
     onTestFinished(() => bumbo.close());

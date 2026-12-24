@@ -85,7 +85,7 @@ Code, tests, documents and messages use these words, and a new concept is added 
 - **Turn**: one message given to a session and all it does up to its reply.
   Also each stored part of a conversation: what Daniel said, what Bumbo answered, or the receipt of what changed.
 - **Provider**: whoever runs the model; it sees what a session reads.
-- **Turn directory**: the private directory of one model turn, holding the files the harness is given, so that nothing private is on a command line.
+- **Turn directory**: the private directory of one model turn, holding the files the harness is given, so that nothing private is on a command line; it is removed when the turn ends, and a start removes any that a killed Bumbo left.
 
 ## Releases
 

@@ -2,7 +2,7 @@
 // argument list, which any local user can read: the caller passes it on stdin, in the environment
 // or in a file of the turn directory.
 import { spawn } from "node:child_process";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { HarnessError } from "./port.ts";
 
@@ -40,6 +40,18 @@ export async function withTurnDirectory<T>(
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+}
+
+/**
+ * Removes every turn directory under `root`, which may not be there. For a start, when no turn is
+ * under way: what it finds, an earlier one left when it was killed before it could remove it.
+ */
+export async function removeTurnDirectories(root: string): Promise<void> {
+  const left = await readdir(root).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  });
+  await Promise.all(left.map((name) => rm(join(root, name), { recursive: true, force: true })));
 }
 
 export interface Exit {

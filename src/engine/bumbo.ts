@@ -3,6 +3,7 @@ import { COMMANDS } from "../door/commands.ts";
 import type { Door } from "../door/port.ts";
 import { guardDoor } from "../door/wrap.ts";
 import type { HarnessFactory } from "../harness/port.ts";
+import { removeTurnDirectories } from "../harness/process.ts";
 import { assertHome, openHome } from "../home/home.ts";
 import type { SettingsInput } from "../home/settings.ts";
 import { openStore, type Store } from "../store/store.ts";
@@ -31,6 +32,11 @@ export interface BumboOptions {
   harnessFactory: HarnessFactory;
   /** Where the harnesses keep their sessions, which the daily prune deletes from. */
   sessions: SessionPaths;
+  /**
+   * Where the harnesses make their turn directories, and nothing else is kept. A start empties it:
+   * what is there, an earlier one left when it was killed.
+   */
+  turns: string;
   clock: Clock;
   /** Read over the home's settings file. */
   settings?: SettingsInput;
@@ -65,6 +71,8 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
   const startedAt = () => new Date(clock.now().getTime() - (clock.monotonic() - launched));
   // Under the store's lock, as `openHome` asks.
   const home = openHome(homeDir, settings);
+  // Under the lock too: of two Bumbos started on one home, only the one that runs removes any.
+  await removeTurnDirectories(options.turns);
   const door = guardDoor(options.door, { danielUserId: home.settings.danielUserId ?? "" });
   const log = activityLog(store, door, clock);
   // A day that a wrong clock ended would never come back, so no change ends one before the sweeps run.

@@ -34,16 +34,27 @@ export async function start(
       claudeCode: join(homeDir, "sessions", "claude-code"),
       opencode: join(homeDir, "sessions", "opencode"),
     },
+    // One that is not there either: the start finds no turn directory to remove.
+    turns = join(homeDir, "turns"),
   }: {
     door?: FakeDoor;
     settings?: BumboOptions["settings"];
     harness?: ReturnType<typeof fakeHarness>;
     harnessFactory?: BumboOptions["harnessFactory"];
     sessions?: BumboOptions["sessions"];
+    turns?: BumboOptions["turns"];
   } = {},
 ) {
   doors.add(door);
-  const bumbo = await startBumbo({ homeDir, door, harnessFactory, clock, settings, sessions });
+  const bumbo = await startBumbo({
+    homeDir,
+    door,
+    harnessFactory,
+    clock,
+    settings,
+    sessions,
+    turns,
+  });
   running.push(bumbo);
   return { bumbo, door, harness };
 }
