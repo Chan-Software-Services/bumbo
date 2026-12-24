@@ -1,6 +1,6 @@
 import { readdirSync, rmSync } from "node:fs";
 import { dirname } from "node:path";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { claudeCodeHarness } from "../../src/harness/claude-code/claude-code.ts";
 import { harnessContract } from "../contract/harness.ts";
 import { stubbedClaude } from "../support/claude-code.ts";
@@ -72,6 +72,17 @@ describe("the Claude Code adapter", () => {
     expect(run?.stdin).toBe("add twine, as message-marker says");
     expect(run?.env.DISABLE_AUTOUPDATER).toBe("1");
     expect(run?.env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC).toBe("1");
+  });
+
+  test("keeps the service's Discord token from claude", async () => {
+    vi.stubEnv("DISCORD_TOKEN", "made-up");
+    claude.script({ reply: "Hello." });
+
+    await claude.harness.runJob(await job("hello"));
+
+    const [run] = claude.runs();
+    expect(run?.env).not.toHaveProperty("DISCORD_TOKEN");
+    expect(run?.env.DISABLE_AUTOUPDATER).toBe("1");
   });
 
   test("gives the turn its files in a directory of its own, which it then removes", async () => {

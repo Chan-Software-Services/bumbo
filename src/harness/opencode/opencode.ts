@@ -15,7 +15,7 @@ import {
   type JobRequest,
   type ToolAccess,
 } from "../port.ts";
-import { executeTurn, QUIET, withTurnDirectory } from "../process.ts";
+import { executeTurn, QUIET, withoutSecrets, withTurnDirectory } from "../process.ts";
 import { answerOf } from "./answer.ts";
 import { weekDatabase } from "./databases.ts";
 
@@ -36,7 +36,9 @@ const AGENT = "bumbo";
 const CONFIGURES = /^OPENCODE_(CONFIG|DISABLE_PROJECT_CONFIG)/;
 
 function inherited(): NodeJS.ProcessEnv {
-  return Object.fromEntries(Object.entries(process.env).filter(([name]) => !CONFIGURES.test(name)));
+  return Object.fromEntries(
+    Object.entries(withoutSecrets()).filter(([name]) => !CONFIGURES.test(name)),
+  );
 }
 
 function config(instructions: string, tools: ToolAccess) {

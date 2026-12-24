@@ -6,7 +6,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Settings } from "../../home/settings.ts";
 import type { Answer, HarnessFactory, JobRequest, ToolAccess } from "../port.ts";
-import { executeTurn, QUIET, withTurnDirectory } from "../process.ts";
+import { executeTurn, QUIET, withoutSecrets, withTurnDirectory } from "../process.ts";
 import { answerOf } from "./answer.ts";
 
 export interface ClaudeCodePaths {
@@ -62,7 +62,7 @@ export function claudeCodeHarness(paths: ClaudeCodePaths): HarnessFactory {
             ...(resume === undefined ? [] : ["--resume", resume]),
           ],
           cwd: directory,
-          env: { ...process.env, ...QUIET },
+          env: { ...withoutSecrets(), ...QUIET },
           input: request.message,
           timeoutMs: request.timeoutMs,
         });

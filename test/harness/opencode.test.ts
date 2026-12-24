@@ -221,6 +221,40 @@ describe("the OpenCode adapter", () => {
   });
 });
 
+describe("what OpenCode is given", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  test("the turn's token, and not the service's Discord token", async () => {
+    const dir = emptyDir();
+    // A stand-in `opencode` that writes down the two tokens it was given, each or `none`.
+    writeFileSync(
+      join(dir, "opencode"),
+      `#!/bin/sh\ncat > /dev/null\nprintf '%s %s' "\${BUMBO_SESSION_TOKEN-none}" "\${DISCORD_TOKEN-none}" > '${join(dir, "given")}'\n`,
+      { mode: 0o755 },
+    );
+    vi.stubEnv("DISCORD_TOKEN", "made-up");
+    const harness = opencodeHarness({
+      binary: join(dir, "opencode"),
+      claude: join(dir, "claude"),
+      turns: join(dir, "turns"),
+      databases: join(dir, "databases"),
+    })(openHome(freshHome()).settings);
+
+    const answer = harness.runJob({
+      instructions: "You are Bumbo.",
+      message: "hello",
+      tools: { url: "http://127.0.0.1:9/mcp", token: "the-turn's" },
+      timeoutMs: 60_000,
+    });
+
+    // The stand-in says nothing, which is no answer.
+    await expect(answer).rejects.toMatchObject({ kind: "bad-output" });
+    expect(readFileSync(join(dir, "given"), "utf8")).toBe("the-turn's none");
+  });
+});
+
 describe("what OpenCode's answer means", () => {
   /** A stand-in `opencode` that says the given lines and ends with `code`. */
   function saying(lines: (object | string)[], code = 0): OpencodePaths {

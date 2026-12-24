@@ -12,6 +12,16 @@ export const QUIET = {
   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
 };
 
+/** The service's secrets, by the names its environment holds them under. */
+const SECRETS = ["DISCORD_TOKEN"];
+
+/** This process's environment as a turn's process gets it: without the service's secrets. */
+export function withoutSecrets(): NodeJS.ProcessEnv {
+  return Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => !SECRETS.includes(name)),
+  );
+}
+
 /**
  * Runs `use` with a directory of its own under `root`, open to this user alone, then removes it.
  * `name` is for a harness that needs the same directory again in a later turn.
