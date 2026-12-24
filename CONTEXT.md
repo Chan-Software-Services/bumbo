@@ -97,7 +97,7 @@ Code, tests, documents and messages use these words, and a new concept is added 
 
 ## Talking
 
-- **Door**: the port through which Daniel and Bumbo talk; Discord is to be its first real adapter.
+- **Door**: the port through which Daniel and Bumbo talk; Discord is its first real adapter.
 - **Brief**: the daily post; **weekly review**: the Sunday playbook's post.
 - **Board**: the brief and the cards as they stand in the door, which the engine edits to match the records.
 - **Receipt**: the words that say what a change did: the answer to a command, press, pick or box, what an answered card is rewritten as, and what is added under a reply whose turn changed the list.

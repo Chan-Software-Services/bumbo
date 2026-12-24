@@ -1,6 +1,6 @@
 # Bumbo
 
-Bumbo is to be Daniel's personal assistant, one always-on service on their own machine that they talk to in Discord; the Discord door and the program that runs it are not built yet.
+Bumbo is to be Daniel's personal assistant, one always-on service on their own machine that they talk to in Discord; the Discord door is built, and the program that runs it is not yet.
 Its first work is Daniel's daily to-do: every morning it posts the day's list, built by code with no model, and Daniel changes it with menus, buttons or slash commands.
 It is to run as its own operating system user, so that no other work on the machine can read its records.
 
@@ -27,7 +27,7 @@ npm run check
 CI runs the same on every push and pull request.
 The tests download the OpenCode release pinned in [`deploy/pins.json`](deploy/pins.json) into `~/.cache/bumbo/` when it is not there yet.
 
-`npm run test:live-discord` is not part of `check`: it is for the real Discord, which is reached only before the install ([ADR 0008](docs/adr/0008-live-discord-only-before-the-install.md)), and it fails until its test is written.
+`npm run test:live-discord` is not part of `check`: it is for the real Discord, which is reached only before the install ([ADR 0008](docs/adr/0008-live-discord-only-before-the-install.md)), and when it may not run it fails with a line saying why.
 
 ## Installing and running
 

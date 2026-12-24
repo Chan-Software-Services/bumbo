@@ -16,6 +16,7 @@ Once Bumbo is installed, a second process on its token would share the gateway w
 
 Before the install, builders will reach the real Discord in two runs and no others: the door's contract run (`npm run test:live-discord`) and the dev run (`node test/discord/dev-run.ts`).
 Both will post made-up text only and delete the bot's own messages, threads and slash commands at their start and end.
+A thread of the bot's that holds someone else's message will be left where it is and named.
 
 The bot's token for these runs will be the token alone in `~/.config/bumbo-test/discord-token`, at mode 600 in a directory at mode 700.
 It will be in no environment variable, command line, log, transcript or pull request, and Bumbo itself will never read the file.
