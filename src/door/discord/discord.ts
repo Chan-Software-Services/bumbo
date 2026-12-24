@@ -242,8 +242,9 @@ interface Listed {
 
 export function discordDoor(options: DiscordDoorOptions): DiscordDoor {
   let connected: Connected | undefined;
-  // The start under way: a `close` marks it closed, so that it fails, and waits until it is over.
-  let starting: { closed: boolean; over: Promise<void> } | undefined;
+  // The start under way: a `close` marks it closed, so that it fails once its login or Discord's
+  // ready settles. The close does not wait for that, so such a start may still be trying after it.
+  let starting: { closed: boolean } | undefined;
 
   function now(): Connected {
     if (!connected) throw new Error("The Discord door is not connected.");
@@ -310,8 +311,7 @@ export function discordDoor(options: DiscordDoorOptions): DiscordDoor {
       const ready = new Promise<Client<true>>((resolve) =>
         client.once(Events.ClientReady, resolve),
       );
-      const { promise, resolve: over } = Promise.withResolvers<void>();
-      const mine = { closed: false, over: promise };
+      const mine = { closed: false };
       const cutShort = () => {
         if (mine.closed) throw new Error("The Discord door was closed while it connected.");
       };
@@ -327,16 +327,12 @@ export function discordDoor(options: DiscordDoorOptions): DiscordDoor {
         throw error;
       } finally {
         if (starting === mine) starting = undefined;
-        over();
       }
     },
     async close() {
       const client = connected?.client;
       connected = undefined;
-      if (starting) {
-        starting.closed = true;
-        await starting.over;
-      }
+      if (starting) starting.closed = true;
       await client?.destroy();
     },
     async post(channel, message) {

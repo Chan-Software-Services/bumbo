@@ -177,6 +177,26 @@ describe("the Discord door's connection", () => {
       "The Discord door is not connected.",
     );
   });
+
+  it("closes while a start waits on a gateway that does not answer, and that start still fails", async () => {
+    discord.server();
+    discord.greets = false;
+    const { door } = open();
+    const start = door.connect(nothing);
+    start.catch(() => {});
+    await vi.waitFor(() => expect(discord.open).toBe(1));
+
+    const closed = await Promise.race([
+      door.close().then(() => "closed"),
+      new Promise((resolve) => setTimeout(resolve, 1000, "still closing")),
+    ]);
+    expect(closed).toBe("closed");
+
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    discord.hangUp(4004);
+    await expect(start).rejects.toThrow();
+    expect(discord.open).toBe(0);
+  });
 });
 
 describe("what someone does in Discord", () => {

@@ -115,6 +115,8 @@ export interface FakeDiscord {
   slow(method: string, path: RegExp, ms: number): void;
   /** How many threads one page of archived threads holds. */
   archivedPage: number;
+  /** Whether the gateway says hello to who connects: a client that gets none waits for it. */
+  greets: boolean;
   /** Sends a gateway event to everyone connected. */
   dispatch(type: string, data: unknown): void;
   /** Closes the gateway on everyone connected, with a close code as Discord gives one. */
@@ -670,7 +672,7 @@ export async function fakeDiscord(): Promise<FakeDiscord> {
         if (opcode === 1) hear(socket, JSON.parse(payload.toString("utf8")));
       }
     });
-    tell(socket, { op: 10, d: { heartbeat_interval: 45_000 } });
+    if (fake.greets) tell(socket, { op: 10, d: { heartbeat_interval: 45_000 } });
   }
 
   const server = createServer((request, response) => {
@@ -696,6 +698,7 @@ export async function fakeDiscord(): Promise<FakeDiscord> {
       return sockets.size;
     },
     archivedPage: 50,
+    greets: true,
     guild(name = "Bumbo") {
       const id = nextId();
       guilds.set(id, { id, name });
