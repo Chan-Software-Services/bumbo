@@ -1,3 +1,4 @@
+import { cpSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, test, vi } from "vitest";
@@ -6,7 +7,7 @@ import { HarnessError } from "../../src/harness/port.ts";
 import { activity, addAt, say, start, texts } from "../support/bumbo.ts";
 import { fakeClock } from "../support/clock.ts";
 import { command, DANIEL } from "../support/daniel.ts";
-import { commits, freshHome, read } from "../support/home.ts";
+import { commits, emptyDir, freshHome, read } from "../support/home.ts";
 
 // 09:00 in Taipei, after the brief's time, so the start posts the day's brief.
 const NINE = "2026-12-23T01:00:00Z";
@@ -306,16 +307,23 @@ test("an answer stored before a crash is posted with its receipt, and no apology
 test("a turn cut off after it changed the list says what it changed, to Daniel and the replay", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   const dir = home();
+  const died = emptyDir();
   const harness = fakeHarness();
-  harness.script(addsTwine, () => "Twine.");
+  harness.script(
+    async ({ call }) => {
+      await call("todo_add", { texts: ["twine"] });
+      // The home as a process that died here leaves it: the tool's change made, and no answer yet.
+      cpSync(dir, died, { recursive: true });
+      return "Noted.";
+    },
+    () => "Twine.",
+  );
   const clock = fakeClock(NINE);
   const { bumbo, door } = await start(dir, clock, { harness });
   const thread = await say(door, "add twine");
   await bumbo.close();
-  // As a process that died after the tool's change, before any answer was stored.
-  cutOff(dir, "DELETE FROM turns WHERE role != 'daniel'");
 
-  await start(dir, clock, { harness, door });
+  await start(died, clock, { harness, door });
   const apology = `${cannot("unavailable")}\n\nChanges: added 33. twine`;
   await vi.waitFor(() => expect(texts(door.replies(thread)).at(-1)).toBe(apology));
   expect(harness.requests).toHaveLength(1);
