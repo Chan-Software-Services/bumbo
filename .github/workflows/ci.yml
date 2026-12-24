@@ -52,12 +52,13 @@ jobs:
           test "$(sudo stat -c %a /home/bumbo/.config/bumbo/secrets.env)" = 600
       - name: The unit
         run: |
-          # It warns of a key it does not know and still succeeds, so it must also say nothing.
+          # It warns of a key it does not know and still succeeds, so it must also say nothing of
+          # the unit. The runner gives every user its own XDG_CONFIG_HOME, which it does speak of.
           status=0
           said="$(sudo -u bumbo -H env "XDG_RUNTIME_DIR=/run/user/$(id -u bumbo)" \
             systemd-analyze --user verify /home/bumbo/.config/systemd/user/bumbo.service 2>&1)" || status=$?
           echo "$said"
-          [[ "$status" == 0 && -z "$said" ]]
+          [[ "$status" == 0 && "$said" != *bumbo.service* ]]
           test "$(sudo systemctl --user -M bumbo@ is-enabled bumbo.service)" = enabled
       - name: bumbo doctor
         run: sudo -iu bumbo /home/bumbo/.local/bin/bumbo doctor
