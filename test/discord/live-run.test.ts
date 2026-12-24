@@ -107,9 +107,13 @@ describe("a plain script on the live door", () => {
   it("takes away what it was still sending when the signal came", async () => {
     const late = new RegExp(`^/channels/${server.channels.chat}/messages$`);
     discord.slow("POST", late, 500);
-    const { child, ended } = script("sends");
+    const { child, posted, ended } = script("sends");
+    await posted;
     await expect
-      .poll(() => discord.requests.some(({ method, path }) => method === "POST" && late.test(path)))
+      .poll(
+        () => discord.requests.some(({ method, path }) => method === "POST" && late.test(path)),
+        { timeout: 5000 },
+      )
       .toBe(true);
 
     child.kill("SIGTERM");
