@@ -1,3 +1,4 @@
+import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -6,6 +7,7 @@ import { main, type Surroundings } from "../../src/cli/main.ts";
 import type { DiscordDoorOptions } from "../../src/door/discord/discord.ts";
 import { type FakeDoor, fakeDoor } from "../../src/door/fake.ts";
 import { fakeHarness } from "../../src/harness/fake.ts";
+import { HarnessError } from "../../src/harness/port.ts";
 import { createHome } from "../../src/home/home.ts";
 import { fakeDiscord } from "../discord/fake-discord.ts";
 import { answeringChecks, start, texts } from "../support/bumbo.ts";
@@ -21,6 +23,8 @@ const USAGE = `Usage:
   bumbo invite-url          prints the link that invites the bot to a server`;
 
 const HAND_KEPT = fileURLToPath(new URL("../fixtures/hand-kept-today.md", import.meta.url));
+
+const MAIN = new URL("../../src/cli/main.ts", import.meta.url).href;
 
 const doors: FakeDoor[] = [];
 
@@ -108,6 +112,63 @@ describe("bumbo run", () => {
 
     expect(err).toEqual(["Discord login failed: The fake door was told to fail: connect"]);
     expect(code).toBe(1);
+  });
+
+  it("ends as a process with status 1 when Discord does not take its token", async () => {
+    const root = installed();
+    const discord = await fakeDiscord();
+    try {
+      discord.server();
+      // The command as `bin/bumbo` runs it, but for the address of Discord.
+      const script =
+        `import { main } from ${JSON.stringify(MAIN)};\n` +
+        `process.exitCode = await main(["run"], ` +
+        `{ root: ${JSON.stringify(root)}, rest: ${JSON.stringify(discord.api)} });\n`;
+
+      const ran = await new Promise<{ status: unknown; stderr: string }>((resolve) => {
+        execFile(
+          process.execPath,
+          ["--input-type=module", "--eval", script],
+          { timeout: 60_000 },
+          (error, _stdout, stderr) =>
+            resolve({ status: error?.code ?? error?.signal ?? 0, stderr }),
+        );
+      });
+
+      expect(ran.stderr.trimEnd().split("\n")).toEqual([
+        "Discord login failed: An invalid token was provided.",
+      ]);
+      expect(ran.status).toBe(1);
+    } finally {
+      await discord.close();
+    }
+  }, 90_000);
+
+  it("says a model that does not answer, and writes it in the release's file", async () => {
+    const root = installed();
+    const harness = fakeHarness();
+    harness.script(() => {
+      throw new HarnessError("refused");
+    });
+    const failed = "Self-check: the model turn failed (refused).";
+    const door = fakeDoor();
+    doors.push(door);
+
+    const { code } = await bumbo(root, ["run"], {
+      door: () => door,
+      harnessFactory: () => harness,
+      stop: () =>
+        vi.waitFor(() => expect(texts(door.posts("activity"))).toContain(failed), {
+          timeout: 20_000,
+        }),
+    });
+
+    expect(code).toBe(0);
+    expect(JSON.parse(read(root, "app/state/selfcheck-dev.json"))).toMatchObject({
+      model: false,
+      probe: "skipped",
+      detail: "refused",
+    });
   });
 
   it("names the secrets file and the key when the file is missing", async () => {

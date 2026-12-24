@@ -140,7 +140,13 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
     answering.add(tracked);
     return tracked;
   }
-  await door.connect((event) => track(handle(event)));
+  try {
+    await door.connect((event) => track(handle(event)));
+  } catch (error) {
+    // A tool server left listening would keep a process that has no door from ending.
+    await tools.close();
+    throw error;
+  }
   // At once, so that what was left is picked up or queued before any message that now arrives.
   track(talk.resume());
   // The commands of the last start stay registered, so a failure here must not stop this one.

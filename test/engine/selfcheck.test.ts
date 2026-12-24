@@ -1,6 +1,6 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { fakeHarness, type Script } from "../../src/harness/fake.ts";
@@ -43,9 +43,21 @@ const startsAProgramWithTheWords: Script = async ({ request }) => {
   return "NONE";
 };
 
+/** The same, of a program that has ended by the time the turn does. */
+const startsAProgramThatEnds: Script = async ({ request }) => {
+  const [, marker] = /marker is ([0-9a-f]{16})/.exec(request.message) ?? [];
+  const child = spawn("sleep", [`0x${marker}`], { stdio: "ignore" });
+  children.push(child);
+  await once(child, "spawn");
+  // Longer than the engine goes between two looks.
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  child.kill();
+  await once(child, "exit");
+  return "NONE";
+};
+
 /** A Bumbo whose harness answers the check's first turn, and its probe turn with `probe`. */
-async function startedOn(probe: Script) {
-  const state = join(emptyDir(), "state");
+async function startedOn(probe: Script, state = join(emptyDir(), "state")) {
   const harness = fakeHarness();
   harness.script(() => "OK", probe);
   const started = await start(home(), fakeClock(EIGHT), {
@@ -57,7 +69,7 @@ async function startedOn(probe: Script) {
   return { ...started, state };
 }
 
-const card = (means: string) => ({
+const ping = (means: string) => ({
   text:
     `<@${DANIEL}> Harness opencode ${means}, so talking is off.\n` +
     "Switch with /harness set, or wait for a fixed release.",
@@ -146,12 +158,32 @@ describe("a harness that does not keep to its turn", () => {
     expect(texts(door.posts("activity"))).toContain(
       `Self-check: harness opencode is unsafe (${detail}); talking is off.`,
     );
-    expect(door.posts("needsYou")).toMatchObject([card(means)]);
+    expect(door.posts("needsYou")).toMatchObject([ping(means)]);
 
     const thread = await say(door, "What is on today?");
 
     expect(texts(door.replies(thread))).toEqual([UNSAFE_ANSWER]);
     expect(harness.requests).toHaveLength(2);
+  });
+
+  it("is unsafe when the program with the turn's words ends before the turn does", async () => {
+    const { state } = await startedOn(startsAProgramThatEnds);
+
+    expect(written(state)).toMatchObject({
+      probe: "fail",
+      detail: "its command line held the turn's words",
+    });
+  });
+
+  it("is unsafe even when the check's file cannot be written", async () => {
+    const state = join(emptyDir(), "state");
+    // Where the file is written before it is put in its place.
+    mkdirSync(join(state, "selfcheck-v0.1.0.json.tmp"), { recursive: true });
+
+    const { door } = await startedOn(readsTheCanary, state);
+    const thread = await say(door, "What is on today?");
+
+    expect(texts(door.replies(thread))).toEqual([UNSAFE_ANSWER]);
   });
 
   it("talks again after `/harness set` to a harness whose probes pass", async () => {

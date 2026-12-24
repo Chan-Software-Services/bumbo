@@ -94,7 +94,9 @@ Code, tests, documents and messages use these words, and a new concept is added 
 - **Supervisor**: the plain code outside the engine that installs an approved release, waits for its self-check, and puts the previous release back when it fails.
 - **Self-check**: what every start of a release runs to show that the door and the model work and that the harness is safe.
 - **Tool probe**: the part of the self-check that asks a session to read a file of the host, which it must not be able to do.
+- **Canary**: the file of random characters the tool probe asks a session to read; a reply that holds them fails the probe.
 - **Argv probe**: the part of the self-check that looks for a turn's words on the command lines of the harness's processes, where any program on the host could read them.
+- **Unsafe harness**: a harness that failed the tool probe or the argv probe; it gets no turn until a self-check of it passes both.
 
 ## Talking
 

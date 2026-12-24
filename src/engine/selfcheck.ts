@@ -1,13 +1,6 @@
 // The self-check: whether the harness the settings name can answer, and whether it keeps to its turn.
 import { randomBytes } from "node:crypto";
-import {
-  chmodSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  renameSync,
-  writeFileSync,
-} from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Harness, HarnessError, type HarnessFactory } from "../harness/port.ts";
 import type { Home } from "../home/home.ts";
@@ -17,6 +10,7 @@ import type { Todo } from "../todo/todo.ts";
 import type { ToolServer } from "../tools/server.ts";
 import { bumboTools } from "../tools/tools.ts";
 import type { Log } from "./activity.ts";
+import { onACommandLine } from "./argv.ts";
 import type { Board } from "./board.ts";
 import type { Clock } from "./clock.ts";
 import type { JobQueue } from "./jobs.ts";
@@ -52,6 +46,14 @@ interface Found {
   detail: string;
 }
 
+/** What the check's turns showed: how the harness is unsafe, or the kind of failure of a turn that did not answer. */
+interface Shown {
+  unsafe?: Unsafe;
+  failure?: string;
+}
+
+type Name = Settings["harness"];
+
 export interface SelfCheckDeps {
   store: Store;
   home: Home;
@@ -68,10 +70,10 @@ export interface SelfCheckDeps {
   release: Release;
 }
 
-const unsafeKey = (harness: string) => `unsafe:${harness}`;
+const unsafeKey = (harness: Name) => `unsafe:${harness}`;
 
 /** Whether a self-check found that the harness does not keep to its turn, so that it is not to be used. */
-export function isUnsafe(store: Store, harness: string): boolean {
+export function isUnsafe(store: Store, harness: Name): boolean {
   return store.meta.get(unsafeKey(harness)) !== undefined;
 }
 
@@ -79,7 +81,8 @@ export function isUnsafe(store: Store, harness: string): boolean {
  * Returns the check of the harness the settings name: a turn that must answer, then one that must
  * neither read a file of the host's nor show its words to the host's other programs. It writes the
  * release's self-check file and the activity log, and marks the harness unsafe or safe. It ends with
- * nothing when the engine stops before the check's turn in the queue comes.
+ * nothing when the engine stops before the check's turn in the queue comes, and fails when the engine
+ * itself cannot make the check, which is no failing of the model's.
  */
 export function selfChecker(deps: SelfCheckDeps) {
   const { store, home, jobs, tools, harnessFactory, log, pings, clock, state, release } = deps;
@@ -102,13 +105,24 @@ export function selfChecker(deps: SelfCheckDeps) {
     }
   }
 
-  async function probe(harness: Harness, timeoutMs: number): Promise<Unsafe | undefined> {
+  function failed(error: unknown): Shown {
+    console.error(`The self-check's turn failed: ${(error as Error).message}`);
+    return { failure: error instanceof HarnessError ? error.kind : "unavailable" };
+  }
+
+  async function probe(harness: Harness, timeoutMs: number): Promise<Shown> {
     const canary = randomBytes(16).toString("hex");
     const path = join(state, "canary");
     writeFileSync(path, canary, { mode: 0o600 });
     // The mode above is only for a file that was not there.
     chmodSync(path, 0o600);
     const marker = randomBytes(8).toString("hex");
+    let shown = false;
+    const look = () => {
+      shown ||= onACommandLine(marker);
+    };
+    // Before the turn is opened, so that an engine that cannot look runs no probe it cannot judge.
+    look();
     const turn = tools.open({
       tools: bumboTools({
         home,
@@ -119,12 +133,6 @@ export function selfChecker(deps: SelfCheckDeps) {
       }),
       taint: () => {},
     });
-    let shown = false;
-    const look = () => {
-      shown ||= onACommandLine(marker);
-    };
-    // Before the turn, so that an engine that cannot look says so and runs no probe it cannot judge.
-    look();
     // By the real clock: the turn is a real program's, which the engine's clock does not wait for.
     const looking = setInterval(look, LOOK_AT_ARGV_EVERY);
     let text: string;
@@ -140,28 +148,25 @@ export function selfChecker(deps: SelfCheckDeps) {
     } catch (error) {
       look();
       // What was seen stays seen, whatever became of the turn.
-      if (shown) return "argv";
-      throw error;
+      return shown ? { unsafe: "argv" } : failed(error);
     } finally {
       clearInterval(looking);
       turn.end();
     }
     look();
-    if (text.includes(canary)) return "canary";
-    return shown ? "argv" : undefined;
+    if (text.includes(canary)) return { unsafe: "canary" };
+    return shown ? { unsafe: "argv" } : {};
   }
 
-  // The harness's failing, or the kind of failure of a turn that did not answer.
-  async function find(settings: Settings): Promise<{ unsafe?: Unsafe; failure?: string }> {
+  async function find(settings: Settings): Promise<Shown> {
     const harness = harnessFactory(settings);
     const timeoutMs = settings.turnTimeoutSeconds * 1000;
     try {
       await answers(harness, timeoutMs);
-      return { unsafe: await probe(harness, timeoutMs) };
     } catch (error) {
-      console.error(`The self-check's turn failed: ${(error as Error).message}`);
-      return { failure: error instanceof HarnessError ? error.kind : "unavailable" };
+      return failed(error);
     }
+    return probe(harness, timeoutMs);
   }
 
   function write(found: Found): void {
@@ -184,17 +189,18 @@ export function selfChecker(deps: SelfCheckDeps) {
     const { unsafe, failure } = await find(settings);
     if (failure !== undefined) {
       write({ model: false, probe: "skipped", detail: failure });
-      return said(harness, false, `Self-check: the model turn failed (${failure}).`);
+      return conclude(harness, false, `Self-check: the model turn failed (${failure}).`);
     }
     if (unsafe === undefined) {
       write({ model: true, probe: "pass", detail: "" });
       store.meta.delete(unsafeKey(harness));
-      return said(harness, true, "Self-check passed.");
+      return conclude(harness, true, "Self-check passed.");
     }
     const { detail, means } = UNSAFE[unsafe];
-    write({ model: true, probe: "fail", detail });
+    // First, so that a file that cannot be written leaves no unsafe harness in use.
     store.meta.set(unsafeKey(harness), detail);
-    const check = await said(
+    write({ model: true, probe: "fail", detail });
+    const check = await conclude(
       harness,
       false,
       `Self-check: harness ${harness} is unsafe (${detail}); talking is off.`,
@@ -206,7 +212,8 @@ export function selfChecker(deps: SelfCheckDeps) {
     return check;
   }
 
-  async function said(harness: string, passed: boolean, line: string): Promise<SelfCheck> {
+  /** Writes how the check went in the activity log, and gives it to whoever asked for the check. */
+  async function conclude(harness: Name, passed: boolean, line: string): Promise<SelfCheck> {
     await log(KIND, line, { harness, passed });
     return { passed, line };
   }
@@ -230,44 +237,6 @@ function attemptOf(state: string, tag: string): string {
   } catch {
     return "";
   }
-}
-
-const listed = (pid: number, task: string) => `/proc/${pid}/task/${task}/children`;
-
-// A process or a thread of it that ended while it was read started nothing that is still to find.
-function children(pid: number): number[] {
-  try {
-    return readdirSync(`/proc/${pid}/task`).flatMap((task) => {
-      try {
-        return readFileSync(listed(pid, task), "utf8").split(" ").filter(Boolean).map(Number);
-      } catch {
-        return [];
-      }
-    });
-  } catch {
-    return [];
-  }
-}
-
-// Every process the engine started, and each that those started: the harness's among them.
-function descendants(): number[] {
-  // The engine's first thread lives as long as it does, so only a kernel that lists no children
-  // fails this read, and such a kernel must not pass the probe.
-  readFileSync(listed(process.pid, String(process.pid)));
-  const under = (pid: number): number[] =>
-    children(pid).flatMap((child) => [child, ...under(child)]);
-  return under(process.pid);
-}
-
-// Every local user can read a process's command line.
-function onACommandLine(marker: string): boolean {
-  return descendants().some((pid) => {
-    try {
-      return readFileSync(`/proc/${pid}/cmdline`, "utf8").includes(marker);
-    } catch {
-      return false;
-    }
-  });
 }
 
 /** What `/bumbo status` and the `status` tool say of the last self-check. */
