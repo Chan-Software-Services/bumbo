@@ -64,6 +64,7 @@ export function installed(update: Update): Paths {
   mkdirSync(join(paths.home, "store"), { recursive: true });
   const database = new DatabaseSync(databaseOf(paths));
   database.exec("PRAGMA journal_mode = WAL; CREATE TABLE cards (text TEXT)");
+  database.exec("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
   database.exec("INSERT INTO cards VALUES ('before the update')");
   database.close();
   writeUpdate(paths.state, update);
@@ -110,14 +111,19 @@ export function writeSelfCheck(paths: Paths, change: Record<string, unknown> = {
 /** Thrown by the fake host where a test ends the supervisor, as a kill of its process would. */
 export class Killed extends Error {}
 
-/** What a port's call does in place of its work: fail, or never return until it is stopped. */
-type Fault = Error | "hang";
+/**
+ * What a port's call does in place of its work: fail, or never return until it is stopped, or
+ * ("die") do its work and have the supervisor killed before it hears of it.
+ */
+type Fault = Error | "hang" | "die";
 
 export interface FakeHost {
   host: Host;
   clock: FakeClock;
   /** Whether the fake controller has the service running. */
   serviceActive: boolean;
+  /** The controller's calls, of `stop` and `kill`, that the service outlives: it runs on after them. */
+  outlives: string[];
   /** Every call of a port, in order, with `attempts` and the fake clock's time when it was made. */
   calls: { name: string; attempts: number; at: number }[];
   /** The calls a time limit stopped, with the fake clock's time then. */
@@ -132,11 +138,15 @@ export interface FakeHost {
   free: number;
   /** What the engine does when the service is started: by default it writes a passing self-check. */
   engine(): void;
+  /** What happens beside each log line, before a kill at it. */
+  heard?: (line: string) => void;
   /** Ends the supervisor at the first log line this says yes to. */
   killAt?: (line: string) => boolean;
   logs: string[];
   /** How many calls of a port are at work. */
   working: number;
+  /** Whether a port's call has killed the supervisor, which `supervised` then ends as `Killed`. */
+  dead: boolean;
 }
 
 /** A host that clones from `repo` for real, and fakes the service, the installs and the time. */
@@ -160,17 +170,33 @@ export function fakeHost(paths: Paths, repo: ReleaseRepo): FakeHost {
         });
       });
     }
-    if (fault) throw fault;
+    if (fault instanceof Error) throw fault;
     fake.working++;
     try {
-      return await work();
+      const done = await work();
+      if (fault !== "die") return done;
     } finally {
       fake.working--;
     }
+    fake.dead = true;
+    return new Promise<never>(() => {});
   };
+  /** A call that is made at once: it can fail, and nothing of it is recorded. */
+  const atOnce = <T>(name: string, work: () => T): T => {
+    fake.when[name]?.();
+    const fault = fake.faults[name]?.shift();
+    if (fault instanceof Error) throw fault;
+    return work();
+  };
+  /** A stop or a kill: the service is active no more, unless it outlives this one. */
+  const halt = (name: string, signal: AbortSignal) =>
+    call(name, signal, () => {
+      if (!fake.outlives.includes(name)) fake.serviceActive = false;
+    });
   const fake: FakeHost = {
     clock,
     serviceActive: true,
+    outlives: [],
     calls: [],
     stopped: [],
     faults: {},
@@ -182,12 +208,14 @@ export function fakeHost(paths: Paths, repo: ReleaseRepo): FakeHost {
       if (links(paths).current === updateOf(paths).tag) writeSelfCheck(paths);
     },
     logs: [],
+    dead: false,
     working: 0,
     host: {
       clock,
       retryDelayMs: 30_000,
       log(line) {
         fake.logs.push(line);
+        fake.heard?.(line);
         if (fake.killAt?.(line)) throw new Killed(line);
       },
       service: {
@@ -197,10 +225,8 @@ export function fakeHost(paths: Paths, repo: ReleaseRepo): FakeHost {
             fake.serviceActive = true;
             fake.engine();
           }),
-        stop: (signal) =>
-          call("stop", signal, () => {
-            fake.serviceActive = false;
-          }),
+        stop: (signal) => halt("stop", signal),
+        kill: (signal) => halt("kill", signal),
         restart: (signal) =>
           call("restart", signal, () => {
             fake.serviceActive = true;
@@ -226,6 +252,8 @@ export function fakeHost(paths: Paths, repo: ReleaseRepo): FakeHost {
           const real = disk.checkpoint(file);
           return fake.busy.shift() ?? real;
         },
+        mark: (file, marker) => atOnce("mark", () => disk.mark(file, marker)),
+        marker: (file) => atOnce("marker", () => disk.marker(file)),
       },
     },
   };
@@ -245,9 +273,13 @@ export async function supervised(fake: FakeHost, paths: Paths, tag: string = TAG
     ended = true;
   });
   run.catch(() => {});
-  while (!ended) {
+  while (!ended && !fake.dead) {
     await new Promise((resolve) => setImmediate(resolve));
-    if (!ended && fake.working === 0) await fake.clock.advance(1000);
+    if (!ended && !fake.dead && fake.working === 0) await fake.clock.advance(1000);
+  }
+  if (fake.dead) {
+    fake.dead = false;
+    throw new Killed();
   }
   return run;
 }

@@ -1,114 +1,41 @@
 // The supervisor: installs the release `update.json` names, one sub-step at a time, and decides
 // each from the disk, so that every start of it is a resume.
 import { randomUUID } from "node:crypto";
-import {
-  existsSync,
-  readdirSync,
-  readFileSync,
-  readlinkSync,
-  renameSync,
-  rmSync,
-  statSync,
-  symlinkSync,
-} from "node:fs";
-import { basename, join } from "node:path";
+import { existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
+import { join } from "node:path";
 import type { Paths } from "../cli/paths.ts";
-import type { Host, ServiceController } from "./port.ts";
-import { rollBack } from "./rollback.ts";
+import type { Host } from "./port.ts";
+import { rollBack, undoneOf } from "./rollback.ts";
 import {
-  readUpdate,
-  type SelfCheckFile,
-  type Step,
-  selfCheckFile,
-  type Update,
-  writeUpdate,
-} from "./update.ts";
+  ask,
+  copyWhole,
+  databaseOf,
+  Final,
+  isActive,
+  keptStopping,
+  linked,
+  MINUTE,
+  point,
+  releaseOf,
+  type Start,
+  said,
+  savedOf,
+  sleep,
+  startOf,
+  stop,
+  stopIfActive,
+  tried,
+} from "./start.ts";
+import { readUpdate, type SelfCheckFile, type Step, selfCheckFile } from "./update.ts";
 
-const MINUTE = 60_000;
 const GIB = 1024 ** 3;
-/** How many times a step is tried. */
-const TRIES = 3;
-const RETRY_DELAY_MS = 30_000;
 /** How long step 4 waits for the new release's self-check, and how often it looks. */
 const CHECK_WAIT_MS = 5 * MINUTE;
 const CHECK_EVERY_MS = 1000;
 /** The start from which the supervisor tries nothing more: it has kept stopping. */
 const LATE_START = 6;
-const KEPT_STOPPING = "the supervisor kept stopping";
 /** How many copies of the database a made update leaves: its own and the one before. */
 const COPIES_KEPT = 2;
-
-/** One start of the supervisor on an update. */
-export interface Start {
-  paths: Paths;
-  host: Host;
-  /** The update as `update.json` has it. */
-  update: Update;
-  /** Whether this start is a late one: the step the update names has failed, with no try of it. */
-  late: boolean;
-  /** Makes these changes to `update.json`, in one write. */
-  write(change: Partial<Update>): void;
-  /** Runs `work`, which is `what`, for no longer than `ms`: past it, it is stopped and has failed. */
-  limited<T>(ms: number, what: string, work: (signal: AbortSignal) => Promise<T>): Promise<T>;
-}
-
-function startOf(paths: Paths, host: Host, update: Update): Start {
-  const start: Start = {
-    paths,
-    host,
-    update,
-    late: false,
-    write(change) {
-      start.update = { ...start.update, ...change, at: host.clock.now().toISOString() };
-      writeUpdate(paths.state, start.update);
-    },
-    async limited(ms, what, work) {
-      const limit = new AbortController();
-      const cancel = host.clock.after(ms, async () => limit.abort());
-      try {
-        // The work ends once it is stopped, so nothing of it runs on beside the next try.
-        return await work(limit.signal);
-      } catch (error) {
-        if (!limit.signal.aborted) throw error;
-        throw new Error(`${what} took longer than ${ms / MINUTE} minutes`);
-      } finally {
-        cancel();
-      }
-    },
-  };
-  return start;
-}
-
-/** A failure that no further try of its step would mend. */
-class Final extends Error {}
-
-const said = (error: unknown) => (error instanceof Error ? error.message : String(error));
-
-function sleep(start: Start, ms: number): Promise<void> {
-  return new Promise((resolve) => {
-    start.host.clock.after(ms, async () => resolve());
-  });
-}
-
-const releaseOf = (start: Start, name: string) => join(start.paths.releases, name);
-
-/** The release a link names, or undefined when there is no such link. */
-function linked(link: string): string | undefined {
-  try {
-    return basename(readlinkSync(link));
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-    throw error;
-  }
-}
-
-/** Points the link at the release, in one rename. */
-function point(link: string, release: string): void {
-  const next = `${link}.new`;
-  rmSync(next, { force: true });
-  symlinkSync(release, next);
-  renameSync(next, link);
-}
 
 /** Step 1: the release's directory holds the tag, at the commit the update names. */
 async function clone(start: Start): Promise<void> {
@@ -139,7 +66,7 @@ function size(file: string): number {
 /** Step 2: there is room for the copies of the database, and the release has what it runs on. */
 async function prepare(start: Start): Promise<void> {
   const { source, disk } = start.host;
-  const database = join(start.paths.home, "store/bumbo.db");
+  const database = databaseOf(start);
   const needed = 2 * (size(database) + size(`${database}-wal`)) + GIB;
   const free = disk.free(start.paths.root);
   if (free < needed) {
@@ -151,21 +78,6 @@ async function prepare(start: Start): Promise<void> {
     source.opencode(release, signal),
   );
 }
-
-/** Asks systemd one thing of the service, `what`, and gives it two minutes to answer. */
-function ask<T>(
-  start: Start,
-  what: string,
-  of: (service: ServiceController, signal: AbortSignal) => Promise<T>,
-): Promise<T> {
-  return start.limited(2 * MINUTE, what, (signal) => of(start.host.service, signal));
-}
-
-/** `3-stop`: nothing writes to the database any more. */
-const stop = (start: Start) => ask(start, "the stop", (service, signal) => service.stop(signal));
-
-const isActive = (start: Start) =>
-  ask(start, "the look at the service", (service, signal) => service.active(signal));
 
 /** Starts the service when it is not active. Best effort: its own restarts mend what this cannot. */
 async function startService(start: Start): Promise<void> {
@@ -179,25 +91,16 @@ async function startService(start: Start): Promise<void> {
 
 /** `3-copy`: the database as it is before the new release opens it, whole in its one file. */
 async function copy(start: Start): Promise<void> {
-  const { disk } = start.host;
-  const before = join(start.paths.state, `bumbo-before-${start.update.tag}.db`);
-  const partial = `${before}.partial`;
   // A service that a restart of the host brought back would write under the copy.
-  if (await isActive(start)) await stop(start);
-  // What an earlier try left is no part of this one's copy.
-  for (const suffix of ["", "-wal", "-shm"]) rmSync(partial + suffix, { force: true });
-  await start.limited(15 * MINUTE, "the copy", (signal) =>
-    disk.copy(join(start.paths.home, "store/bumbo.db"), partial, signal),
-  );
-  const busy = disk.checkpoint(partial);
-  if (busy !== 0) throw new Error(`the copy's checkpoint was busy (${busy})`);
-  for (const suffix of ["-wal", "-shm"]) rmSync(partial + suffix, { force: true });
-  renameSync(partial, before);
+  await stopIfActive(start);
+  await copyWhole(start, databaseOf(start), savedOf(start));
 }
 
 /** `3-switch`: `previous` names the old release, then `current` the new one. */
 async function switchOver(start: Start): Promise<void> {
   const { tag, from } = start.update;
+  // A service that a restart of the host brought back is stopped: none runs over a switch.
+  await stopIfActive(start);
   if (linked(start.paths.current) === tag) return;
   point(start.paths.previous, releaseOf(start, from));
   point(start.paths.current, releaseOf(start, tag));
@@ -224,23 +127,6 @@ const TRIED: [Step, (start: Start) => Promise<void>][] = [
 
 /** The steps whose failure leaves the service running and the database as it was. */
 const UNTOUCHED: Step[] = ["1", "2", "3-stop"];
-
-/** Makes the step until it passes, and returns why it failed when its last try does. */
-async function tried(start: Start, step: Step, work: (start: Start) => Promise<void>) {
-  for (;;) {
-    start.host.log(`step ${step}, try ${start.update.attempts + 1}`);
-    try {
-      await work(start);
-      return undefined;
-    } catch (error) {
-      const attempts = start.update.attempts + 1;
-      if (attempts >= TRIES || error instanceof Final) return said(error);
-      start.write({ attempts });
-      start.host.log(`step ${step} failed, and is tried again: ${said(error)}`);
-      await sleep(start, start.host.retryDelayMs ?? RETRY_DELAY_MS);
-    }
-  }
-}
 
 /** The self-check of the start `3-start` made, when the engine has written it. */
 function readCheck(start: Start): SelfCheckFile | undefined {
@@ -301,18 +187,14 @@ function prune(start: Start): void {
   }
 }
 
-/** `5-end`: the update has failed, and Bumbo runs again. */
+/** `5-end`: the update has failed, which its reason says with what of the rollback is undone. */
 async function end(start: Start): Promise<number> {
-  start.write({ state: "failed" });
+  const undone = undoneOf(start);
+  const suffix = undone.length > 0 ? `; rollback incomplete: ${undone.join(", ")}` : "";
+  start.write({ state: "failed", reason: `${start.update.reason ?? "no reason"}${suffix}` });
   start.host.log(`the update to ${start.update.tag} failed: ${start.update.reason}`);
   await startService(start);
   return 0;
-}
-
-/** The reason of an update that ends at a late start: it says so once, whatever it said before. */
-function keptStopping(step: Step, reason: string | null): string {
-  if (reason === null) return `step ${step}: ${KEPT_STOPPING}`;
-  return reason.includes(KEPT_STOPPING) ? reason : `${reason}; ${KEPT_STOPPING}`;
 }
 
 /** Ends an update whose step failed its last try. */

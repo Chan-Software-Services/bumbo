@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
-import { gitSource, programs, systemDisk } from "../../src/updater/system.ts";
+import { gitSource, programs, systemDisk, systemdService } from "../../src/updater/system.ts";
 import { emptyDir } from "../support/home.ts";
 
 const VERSION = "9.9.9";
@@ -143,5 +143,66 @@ describe("the copy of a database", () => {
     await expect(systemDisk().copy(from, to, AbortSignal.abort())).rejects.toThrow(
       "the copy was stopped",
     );
+  });
+});
+
+describe("the restore marker of a database", () => {
+  /** A database with the store's `meta` table, as a copy of the store has it. */
+  function database(): string {
+    const file = join(emptyDir(), "bumbo.db");
+    const made = new DatabaseSync(file);
+    made.exec("PRAGMA journal_mode = WAL");
+    made.exec("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+    made.close();
+    return file;
+  }
+
+  it("reads back as it was written", () => {
+    const file = database();
+
+    systemDisk().mark(file, "attempt-1");
+
+    expect(systemDisk().marker(file)).toBe("attempt-1");
+  });
+
+  it("is the last one written", () => {
+    const file = database();
+
+    systemDisk().mark(file, "attempt-1");
+    systemDisk().mark(file, "attempt-2");
+
+    expect(systemDisk().marker(file)).toBe("attempt-2");
+  });
+
+  it("is none in a database that was never marked", () => {
+    expect(systemDisk().marker(database())).toBeUndefined();
+  });
+
+  it("is read without a change to the database's files", () => {
+    const file = database();
+    systemDisk().mark(file, "attempt-1");
+    systemDisk().checkpoint(file);
+    const before = readFileSync(file);
+
+    systemDisk().marker(file);
+
+    expect(readFileSync(file).equals(before)).toBe(true);
+  });
+});
+
+describe("the service's controller", () => {
+  it("kills the unit's processes with SIGKILL, as the user's systemd has it", async () => {
+    const asked: string[][] = [];
+    const service = systemdService({
+      run: async (command, args) => {
+        asked.push([command, ...args]);
+        return "";
+      },
+      kill: () => {},
+    });
+
+    await service.kill(never());
+
+    expect(asked).toEqual([["systemctl", "--user", "kill", "--signal=SIGKILL", "bumbo.service"]]);
   });
 });

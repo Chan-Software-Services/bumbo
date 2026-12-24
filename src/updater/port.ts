@@ -8,6 +8,8 @@ export interface ServiceController {
   start(signal: AbortSignal): Promise<void>;
   stop(signal: AbortSignal): Promise<void>;
   restart(signal: AbortSignal): Promise<void>;
+  /** Kills the service's processes at once, for when a stop did not end them. */
+  kill(signal: AbortSignal): Promise<void>;
 }
 
 /** Where a release comes from, and what makes its directory ready to run. */
@@ -30,6 +32,10 @@ export interface Disk {
   copy(from: string, to: string, signal: AbortSignal): Promise<void>;
   /** Moves the database's write-ahead log into its one file, and returns the result's `busy`. */
   checkpoint(file: string): number;
+  /** Writes `marker` as the restore marker of the database, in place of any it had. */
+  mark(file: string, marker: string): void;
+  /** The restore marker of the database, or undefined when it was never marked. */
+  marker(file: string): string | undefined;
 }
 
 export interface Host {

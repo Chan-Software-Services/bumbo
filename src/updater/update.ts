@@ -53,7 +53,7 @@ const Shape = z.strictObject({
   attempts: z.number().int().min(0),
   /** The supervisor's starts on this update while it ran. */
   runs: z.number().int().min(0),
-  /** Names the start of the new release whose self-check counts. */
+  /** Names the start of the new release whose self-check counts; also the restore marker. */
   attemptId: z.string().min(1),
   /** When it was last written. */
   at: z.string(),

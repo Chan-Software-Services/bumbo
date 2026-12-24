@@ -20,6 +20,8 @@ import { parseSettings, SETTINGS_PATH } from "../home/settings.ts";
 import type { Disk, Host, ReleaseSource, ServiceController } from "./port.ts";
 
 const UNIT = "bumbo.service";
+/** The key in the database's `meta` under which a rollback marks its copy. */
+const RESTORE_MARKER = "restore_marker";
 
 /** Runs programs, each in a process group of its own so that all it started ends with it. */
 export interface Programs {
@@ -105,6 +107,9 @@ export function systemdService(programs: Programs): ServiceController {
     },
     async restart(signal) {
       await systemctl(signal, "restart", UNIT);
+    },
+    async kill(signal) {
+      await systemctl(signal, "kill", "--signal=SIGKILL", UNIT);
     },
   };
 }
@@ -235,6 +240,30 @@ export function systemDisk(): Disk {
       try {
         const result = database.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get();
         return Number(result?.busy);
+      } finally {
+        database.close();
+      }
+    },
+    mark(file, marker) {
+      const database = new DatabaseSync(file);
+      try {
+        database
+          .prepare(
+            `INSERT INTO meta (key, value) VALUES ('${RESTORE_MARKER}', ?) ` +
+              "ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+          )
+          .run(marker);
+      } finally {
+        database.close();
+      }
+    },
+    marker(file) {
+      const database = new DatabaseSync(file, { readOnly: true });
+      try {
+        const row = database
+          .prepare(`SELECT value FROM meta WHERE key = '${RESTORE_MARKER}'`)
+          .get();
+        return row ? String(row.value) : undefined;
       } finally {
         database.close();
       }

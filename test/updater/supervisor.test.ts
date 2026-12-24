@@ -108,6 +108,7 @@ describe("an update whose every step passes", () => {
       "stop",
       "active",
       "copy",
+      "active",
       "restart",
       "active",
     ]);
@@ -255,7 +256,7 @@ describe("the self-check the supervisor waits for", () => {
 
     expect(await supervised(fake, paths)).toBe(0);
 
-    expect(made(fake).slice(-3)).toEqual(["copy", "restart", "active"]);
+    expect(made(fake).slice(-2)).toEqual(["restart", "active"]);
     expect(updateOf(paths).state).toBe("checked");
   });
 
@@ -472,7 +473,8 @@ describe("a release directory an earlier start left", () => {
       state: "failed",
       step: "5-end",
       db: "untouched",
-      reason: `step 1: releases/${TAG} is the current release at another commit`,
+      // The link is left at the release it named: what the rollback has not undone is said.
+      reason: `step 1: releases/${TAG} is the current release at another commit; rollback incomplete: current`,
     });
     expect(made(fake)).toEqual(["active"]);
     expect(fake.clock.monotonic()).toBeLessThan(30_000);
@@ -530,10 +532,12 @@ describe("an update that skips the model's check", () => {
   it("is not made by a self-check whose probe failed", async () => {
     const { paths, fake } = skipping({ model: false, probe: "fail", detail: "the model said no" });
 
-    // What follows a failure at step 4 is the rollback's.
-    await expect(supervised(fake, paths)).rejects.toThrow("a failure at step 4");
+    expect(await supervised(fake, paths)).toBe(0);
 
-    expect(updateOf(paths).state).toBe("running");
+    expect(updateOf(paths)).toMatchObject({
+      state: "failed",
+      reason: "step 4: the self-check failed: the model said no",
+    });
   });
 
   it("is asked for: without it, a self-check with no model does not make the update", async () => {
@@ -541,9 +545,9 @@ describe("an update that skips the model's check", () => {
     const fake = fakeHost(paths, repo);
     fake.engine = () => writeSelfCheck(paths, { model: false, probe: "skipped" });
 
-    await expect(supervised(fake, paths)).rejects.toThrow("a failure at step 4");
+    expect(await supervised(fake, paths)).toBe(0);
 
-    expect(updateOf(paths).state).toBe("running");
+    expect(updateOf(paths).state).toBe("failed");
   });
 });
 
@@ -666,15 +670,6 @@ describe("a supervisor that kept stopping", () => {
     expect(updateOf(paths)).toMatchObject({ state: "failed", step: "5-end", reason, runs: 9 });
     expect(made(fake)).toEqual(["active", "start"]);
   });
-
-  it("makes no try of a later step either: its failure is the rollback's", async () => {
-    const paths = installed({ ...freshTo(repo), step: "3-copy", runs: 5 });
-    const fake = fakeHost(paths, repo);
-
-    await expect(supervised(fake, paths)).rejects.toThrow("a failure at step 3-copy");
-
-    expect(made(fake)).toEqual([]);
-  });
 });
 
 describe("a supervisor that is killed and started again", () => {
@@ -715,20 +710,27 @@ describe("a supervisor that is killed and started again", () => {
     expect(fake.serviceActive).toBe(true);
   });
 
-  it("stops a service that runs again before it makes the copy again", async () => {
-    const paths = installed(freshTo(repo));
-    const fake = fakeHost(paths, repo);
-    fake.killAt = (logged) => logged.startsWith("step 3-copy, try 1");
-    await expect(supervised(fake, paths)).rejects.toBeInstanceOf(Killed);
-    fake.killAt = undefined;
-    fake.serviceActive = true;
-    fake.calls = [];
+  it.each([
+    ["3-stop", ["stop", "active", "copy", "active", "restart", "active"]],
+    ["3-copy", ["active", "stop", "copy", "active", "restart", "active"]],
+    ["3-switch", ["active", "stop", "restart", "active"]],
+  ])(
+    "stops a service that a restart of the host brought back at %s, and goes on from there",
+    async (step, calls) => {
+      const paths = installed(freshTo(repo));
+      const fake = fakeHost(paths, repo);
+      fake.killAt = (logged) => logged.startsWith(`step ${step}, try 1`);
+      await expect(supervised(fake, paths)).rejects.toBeInstanceOf(Killed);
+      fake.killAt = undefined;
+      fake.serviceActive = true;
+      fake.calls = [];
 
-    expect(await supervised(fake, paths)).toBe(0);
+      expect(await supervised(fake, paths)).toBe(0);
 
-    expect(made(fake)).toEqual(["active", "stop", "copy", "restart", "active"]);
-    expect(left(paths)).toEqual(await unbroken());
-  });
+      expect(made(fake)).toEqual(calls);
+      expect(left(paths)).toEqual(await unbroken());
+    },
+  );
 
   it("finishes a switch that was half made", async () => {
     const paths = installed({ ...freshTo(repo), step: "3-switch", previousBefore: "none" });
@@ -760,13 +762,6 @@ describe("a supervisor that is killed and started again", () => {
 
     expect(made(fake)).toEqual(["active", "start"]);
     expect(updateOf(paths)).toMatchObject({ state: "checked", attemptId });
-  });
-
-  it("goes on with the rollback when it was on it", async () => {
-    const paths = installed({ ...freshTo(repo), step: "5-stop", reason: "step 4: no self-check" });
-    const fake = fakeHost(paths, repo);
-
-    await expect(supervised(fake, paths)).rejects.toThrow("the rollback from step 5-stop");
   });
 });
 
