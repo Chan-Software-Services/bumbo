@@ -157,6 +157,26 @@ describe("the Discord door's connection", () => {
     expect(said.mock.calls.flat().join("\n")).not.toContain(discord.token);
     said.mockRestore();
   });
+
+  it("fails a start that a close cuts short, and leaves no connection", async () => {
+    const gatewayAsked = /^\/gateway\/bot$/;
+    discord.server();
+    discord.slow("GET", gatewayAsked, 200);
+    const { door } = open();
+    const start = door.connect(nothing);
+    start.catch(() => {});
+    await vi.waitFor(() =>
+      expect(discord.requests.some(({ path }) => gatewayAsked.test(path))).toBe(true),
+    );
+
+    await door.close();
+
+    await expect(start).rejects.toThrow("The Discord door was closed while it connected.");
+    expect(discord.open).toBe(0);
+    await expect(door.post("chat", { text: "[test] Late" })).rejects.toThrow(
+      "The Discord door is not connected.",
+    );
+  });
 });
 
 describe("what someone does in Discord", () => {

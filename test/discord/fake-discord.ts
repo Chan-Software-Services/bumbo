@@ -75,6 +75,8 @@ export interface FakeDiscord {
   readonly requests: FakeRequest[];
   /** How many times the gateway was connected to. */
   readonly connections: number;
+  /** How many gateway connections are open now. */
+  readonly open: number;
   /** Adds a server the bot is in. */
   guild(name?: string): string;
   channel(guildId: string, name: string): string;
@@ -689,6 +691,9 @@ export async function fakeDiscord(): Promise<FakeDiscord> {
     requests,
     get connections() {
       return connections;
+    },
+    get open() {
+      return sockets.size;
     },
     archivedPage: 50,
     guild(name = "Bumbo") {

@@ -125,6 +125,25 @@ describe("a plain script on the live door", () => {
     expect(left()).toEqual(NOTHING);
   });
 
+  it("leaves nothing when the signal comes while it connects", async () => {
+    const gatewayAsked = /^\/gateway\/bot$/;
+    discord.slow("GET", gatewayAsked, 300);
+    // Holds the clean-up open for longer than the script takes to post, were it to go on.
+    discord.slow("PUT", /\/commands$/, 1000);
+    const { child, ended } = script("waits");
+    await expect
+      .poll(() => discord.requests.some(({ path }) => gatewayAsked.test(path)), { timeout: 10_000 })
+      .toBe(true);
+
+    child.kill("SIGTERM");
+    const { code, output } = await ended;
+
+    expect(left()).toEqual(NOTHING);
+    expect(discord.open).toBe(0);
+    expect(output).toBe("The Discord door was closed while it connected.\n");
+    expect(code).toBe(1);
+  });
+
   it("prints the line of a refused run and exits 1, having asked and no more", async () => {
     discord.say(server.channels.activity, "[test] A leftover post.");
     discord.say(server.channels.activity, "Bumbo v0.1.0 (abc1234) started", {
