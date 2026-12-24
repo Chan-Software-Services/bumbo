@@ -141,7 +141,7 @@ describe("the checks before a live run", () => {
     onlyAsked();
   });
 
-  /** Fills `#activity` with other people's lines, so the next thing said is a page further back. */
+  /** Fills `#activity` with other people's lines, so what was said before is a page further back. */
   function pageOfTalk(channelId: string): void {
     for (let n = 0; n < 100; n += 1) discord.say(channelId, `Talk ${n}`, { by: discord.someone });
   }

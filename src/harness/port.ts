@@ -42,7 +42,7 @@ export interface Answer {
   resume: string;
 }
 
-/** Runs model turns. Both requests answer, or throw a `HarnessError`. */
+/** Runs model turns. Both requests answer, or throw: a `HarnessError` when the turn itself failed. */
 export interface Harness {
   runJob(request: JobRequest): Promise<Answer>;
   continueConversation(request: ConversationRequest): Promise<Answer>;

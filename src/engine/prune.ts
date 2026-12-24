@@ -85,8 +85,9 @@ async function pruneDatabases(directory: string, before: number, failures: Error
 }
 
 /**
- * Deletes every session file and week database not written in the 7 days before `now`. What cannot
- * be deleted keeps nothing else: it is thrown once the rest is done.
+ * Deletes every session file and week database not written in the 7 days before `now`. One that
+ * cannot be deleted keeps none of the others: once they are done, an error is thrown with how many
+ * failed and why the first did.
  */
 export async function pruneSessions(paths: SessionPaths, now: Date): Promise<void> {
   const before = now.getTime() - KEPT;
