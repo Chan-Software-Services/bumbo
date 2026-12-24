@@ -288,8 +288,9 @@ export function discordDoor(options: DiscordDoorOptions): DiscordDoor {
         allowedMentions: { parse: [] },
         ...(options.rest && { rest: { api: options.rest } }),
       });
-      // Discord.js reconnects by itself. A connection error, and a close it does not come back
-      // from, go to the log, with the token taken out of whatever words they come in.
+      // Discord.js reconnects by itself. An error it reports, and a close it does not come back
+      // from, go to the log, with the token taken out of whatever words they come in. A network
+      // error that it only tries again after, it does not report, so that one leaves no line.
       const say = (words: string) =>
         console.error(`Discord: ${words.replaceAll(options.token, "[token]")}`);
       client.on(Events.ShardError, (error) => say(error.message));
