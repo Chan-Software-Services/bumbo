@@ -285,8 +285,14 @@ export function discordDoor(options: DiscordDoorOptions): DiscordDoor {
         allowedMentions: { parse: [] },
         ...(options.rest && { rest: { api: options.rest } }),
       });
-      // Discord.js reconnects by itself; what it cannot mend it says here.
-      client.on(Events.Error, (error) => console.error(`Discord: ${error.message}`));
+      // Discord.js reconnects by itself. A connection error, and a close it does not come back
+      // from, go to the log, with the token taken out of whatever words they come in.
+      const say = (words: string) =>
+        console.error(`Discord: ${words.replaceAll(options.token, "[token]")}`);
+      client.on(Events.ShardError, (error) => say(error.message));
+      client.on(Events.ShardDisconnect, ({ code }) =>
+        say(`the connection is gone for good (close ${code}).`),
+      );
       // A listener that fails has failed on one event: the next still reaches it.
       const hand = (event: DoorEvent | undefined) => {
         if (!event) return;

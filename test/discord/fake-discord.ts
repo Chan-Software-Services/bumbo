@@ -115,6 +115,8 @@ export interface FakeDiscord {
   archivedPage: number;
   /** Sends a gateway event to everyone connected. */
   dispatch(type: string, data: unknown): void;
+  /** Closes the gateway on everyone connected, with a close code as Discord gives one. */
+  hangUp(code: number): void;
   close(): Promise<void>;
 }
 
@@ -569,6 +571,13 @@ export async function fakeDiscord(): Promise<FakeDiscord> {
     if (!socket.destroyed) socket.write(frame(1, Buffer.from(JSON.stringify(payload))));
   };
 
+  function hangUp(socket: Duplex, code: number): void {
+    const close = Buffer.alloc(2);
+    close.writeUInt16BE(code);
+    socket.write(frame(8, close));
+    socket.end();
+  }
+
   function event(type: string, data: unknown): unknown {
     sequence += 1;
     return { op: 0, t: type, s: sequence, d: data };
@@ -577,13 +586,7 @@ export async function fakeDiscord(): Promise<FakeDiscord> {
   function hear(socket: Duplex, payload: { op: number; d?: { token?: string } }): void {
     if (payload.op === 1) return void tell(socket, { op: 11 });
     if (payload.op !== 2) return;
-    if (payload.d?.token !== token) {
-      const reason = Buffer.from("Authentication failed.");
-      const code = Buffer.alloc(2);
-      code.writeUInt16BE(4004);
-      socket.write(frame(8, Buffer.concat([code, reason])));
-      return void socket.end();
-    }
+    if (payload.d?.token !== token) return void hangUp(socket, 4004);
     tell(
       socket,
       event("READY", {
@@ -733,6 +736,9 @@ export async function fakeDiscord(): Promise<FakeDiscord> {
     dispatch(type, data) {
       const payload = event(type, data);
       for (const socket of sockets) tell(socket, payload);
+    },
+    hangUp(code) {
+      for (const socket of sockets) hangUp(socket, code);
     },
     async close() {
       for (const socket of sockets) socket.destroy();

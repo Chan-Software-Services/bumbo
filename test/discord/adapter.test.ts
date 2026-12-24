@@ -141,6 +141,24 @@ describe("the Discord door's start", () => {
   });
 });
 
+describe("the Discord door's connection", () => {
+  it("says in the log when Discord ends it for good, and why, without the token", async () => {
+    discord.server();
+    const { door } = open();
+    const said = vi.spyOn(console, "error").mockImplementation(() => {});
+    await door.connect(nothing);
+
+    discord.hangUp(4004);
+
+    await vi.waitFor(() => {
+      expect(said).toHaveBeenCalledWith("Discord: the connection is gone for good (close 4004).");
+      expect(said).toHaveBeenCalledWith("Discord: Authentication failed");
+    });
+    expect(said.mock.calls.flat().join("\n")).not.toContain(discord.token);
+    said.mockRestore();
+  });
+});
+
 describe("what someone does in Discord", () => {
   it("hands on a command with its subcommand, its options and who used it", async () => {
     const { where, next } = await connected();
