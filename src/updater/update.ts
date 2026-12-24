@@ -1,0 +1,130 @@
+// `app/state/update.json`: the one record of an update, which its supervisor writes before each
+// sub-step and the engine reads.
+import { closeSync, fsyncSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { z } from "zod";
+
+/** The sub-steps of an update, in the order an update that fails at step 4 passes through them. */
+export const STEPS = [
+  "1",
+  "2",
+  "3-stop",
+  "3-copy",
+  "3-switch",
+  "3-start",
+  "4",
+  "5-stop",
+  "5-copy",
+  "5-checkpoint",
+  "5-clear",
+  "5-swap",
+  "5-link",
+  "5-end",
+] as const;
+
+export type Step = (typeof STEPS)[number];
+
+const Shape = z.strictObject({
+  /** The release being installed. */
+  tag: z.string().min(1),
+  /** Names this one update, and never changes. */
+  updateId: z.string().min(1),
+  /** The commit the tag is to be at. */
+  commit: z.string().min(1),
+  /** The release `current` pointed at when the update began. */
+  from: z.string().min(1),
+  /** Where `previous` pointed before the switch: a release's name or `none`; null until `3-switch`. */
+  previousBefore: z.string().min(1).nullable(),
+  /** The sub-step being made, or the last one made when the update has ended. */
+  step: z.enum(STEPS),
+  state: z.enum(["running", "checked", "failed"]),
+  /** Why the update failed. */
+  reason: z.string().nullable(),
+  /** Whether it failed for the model alone, so that Daniel may install it anyway. */
+  modelOnly: z.boolean(),
+  /** `failed` when the rollback could not stop the service. */
+  stop: z.literal("failed").nullable(),
+  /** What a failed update did to the database. */
+  db: z.enum(["untouched", "kept", "restored"]).nullable(),
+  /** Whether a self-check whose model did not answer passes. */
+  skipModelCheck: z.boolean(),
+  /** The failed tries of the step. */
+  attempts: z.number().int().min(0),
+  /** The supervisor's starts on this update while it ran. */
+  runs: z.number().int().min(0),
+  /** Names the start of the new release whose self-check counts. */
+  attemptId: z.string().min(1),
+  /** When it was last written. */
+  at: z.string(),
+});
+
+export type Update = z.infer<typeof Shape>;
+
+const fileIn = (state: string) => join(state, "update.json");
+
+/** The update `state` records, or undefined when it records none. A file that is no update throws. */
+export function readUpdate(state: string): Update | undefined {
+  let content: string;
+  try {
+    content = readFileSync(fileIn(state), "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+  const read = Shape.safeParse(JSON.parse(content));
+  if (!read.success) {
+    throw new Error(`${fileIn(state)} is no update: ${z.prettifyError(read.error)}`);
+  }
+  return read.data;
+}
+
+/** Writes the update whole, so that a crash leaves the one before it or this one. */
+export function writeUpdate(state: string, update: Update): void {
+  const path = fileIn(state);
+  const temporary = join(state, ".update.json.tmp");
+  const file = openSync(temporary, "w", 0o600);
+  try {
+    writeFileSync(file, `${JSON.stringify(Shape.parse(update), null, 2)}\n`);
+    fsyncSync(file);
+  } finally {
+    closeSync(file);
+  }
+  renameSync(temporary, path);
+  // The rename lasts through a power cut only once its directory is synced too.
+  const directory = openSync(dirname(path), "r");
+  try {
+    fsyncSync(directory);
+  } finally {
+    closeSync(directory);
+  }
+}
+
+/** An update as it is before its supervisor first starts. */
+export function freshUpdate(given: {
+  tag: string;
+  commit: string;
+  from: string;
+  skipModelCheck: boolean;
+  updateId: string;
+  attemptId: string;
+  at: Date;
+}): Update {
+  return {
+    tag: given.tag,
+    updateId: given.updateId,
+    commit: given.commit,
+    from: given.from,
+    previousBefore: null,
+    step: "1",
+    state: "running",
+    reason: null,
+    modelOnly: false,
+    stop: null,
+    db: null,
+    skipModelCheck: given.skipModelCheck,
+    attempts: 0,
+    runs: 0,
+    attemptId: given.attemptId,
+    at: given.at.toISOString(),
+  };
+}

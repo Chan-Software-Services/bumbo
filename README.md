@@ -37,7 +37,7 @@ A rerun changes nothing that is already right, and says "already done" for each 
 It ends with a failure, and a line saying why, when the installed Bumbo's self-check does not pass.
 It needs `curl`, `git` and `sudo` on a Linux x64 host with systemd.
 
-`bin/bumbo` is the command, installed as `/home/bumbo/.local/bin/bumbo`: `bumbo run` is the service, `bumbo todo import <file>` fills an empty list from one kept by hand, `bumbo invite-url` prints the link that invites the bot to a server, and `bumbo doctor` checks that the host is as the install leaves it.
+`bin/bumbo` is the command, installed as `/home/bumbo/.local/bin/bumbo`: `bumbo run` is the service, `bumbo todo import <file>` fills an empty list from one kept by hand, `bumbo invite-url` prints the link that invites the bot to a server, `bumbo doctor` checks that the host is as the install leaves it, and `bumbo supervise <tag>` makes the update to `<tag>` that `app/state/update.json` records, which the update's own systemd unit runs and nobody runs by hand.
 It runs the release it is in with the Node installed beside the releases on the host, never the system's, and reads everything under the home directory of the user who runs it: the home in `~/home`, the bot token as `DISCORD_TOKEN` in `~/.config/bumbo/secrets.env`, and its state in `~/app/state`.
 A checkout has no such Node beside it, so it names its own in `BUMBO_NODE`.
 

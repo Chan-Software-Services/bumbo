@@ -14,6 +14,8 @@ import type { HarnessFactory } from "../harness/port.ts";
 import { assertHome, type Home, openHome } from "../home/home.ts";
 import { openStore, type Store, StoreHeld } from "../store/store.ts";
 import { openTodo } from "../todo/todo.ts";
+import { supervise } from "../updater/supervisor.ts";
+import { systemHost } from "../updater/system.ts";
 import { doctor } from "./doctor.ts";
 import { type Paths, pathsOf } from "./paths.ts";
 
@@ -38,7 +40,8 @@ const USAGE = `Usage:
   bumbo run                 runs Bumbo, as its service does
   bumbo todo import <file>  fills an empty list from the one kept by hand
   bumbo invite-url          prints the link that invites the bot to a server
-  bumbo doctor              checks that the host is as the install leaves it`;
+  bumbo doctor              checks that the host is as the install leaves it
+  bumbo supervise <tag>     makes the update to <tag> that is under way, as its unit does`;
 
 /** A line of `KEY=value`, whose value may be in quotes. */
 const ASSIGNMENT = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/;
@@ -184,6 +187,25 @@ async function invite(at: Surroundings): Promise<number> {
   return 0;
 }
 
+/** The exit status that has systemd start the supervisor again: it was told to stop, not done. */
+const STOPPED = 75;
+
+/** Makes the update to `tag`, and exits at once when told to stop: every start of it is a resume. */
+async function superviseUpdate(at: Surroundings, tag: string): Promise<number> {
+  const { host, kill } = systemHost(pathsOf(at.root), at.out);
+  const stopped = () => {
+    kill();
+    process.exit(STOPPED);
+  };
+  const signals = ["SIGTERM", "SIGINT", "SIGHUP"] as const;
+  for (const signal of signals) process.on(signal, stopped);
+  try {
+    return await supervise(tag, pathsOf(at.root), host);
+  } finally {
+    for (const signal of signals) process.off(signal, stopped);
+  }
+}
+
 /** Runs `bumbo <args>` and returns its exit status. */
 export async function main(args: string[], given: Partial<Surroundings> = {}): Promise<number> {
   const at: Surroundings = {
@@ -203,6 +225,9 @@ export async function main(args: string[], given: Partial<Surroundings> = {}): P
     }
     if (command === "invite-url" && rest.length === 0) return await invite(at);
     if (command === "doctor" && rest.length === 0) return doctor(pathsOf(at.root), at.out);
+    if (command === "supervise" && rest.length === 1) {
+      return await superviseUpdate(at, rest[0] as string);
+    }
     at.err(USAGE);
     return 2;
   } catch (error) {
