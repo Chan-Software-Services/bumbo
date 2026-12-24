@@ -94,9 +94,7 @@ function onlyGuild(client: Client<true>): Guild {
   const guilds = [...client.guilds.cache.values()];
   const [guild] = guilds;
   if (!guild) {
-    throw new Error(
-      "The bot is in no server: invite it to Bumbo's with the link `bumbo invite-url` prints.",
-    );
+    throw new Error("The bot is in no server: invite it to Bumbo's.");
   }
   if (guilds.length > 1) {
     throw new Error(

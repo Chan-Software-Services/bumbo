@@ -110,7 +110,7 @@ describe("the Discord door's start", () => {
     const { door } = open();
 
     await expect(door.connect(nothing)).rejects.toThrow(
-      "The bot is in no server: invite it to Bumbo's with the link `bumbo invite-url` prints.",
+      "The bot is in no server: invite it to Bumbo's.",
     );
   });
 
