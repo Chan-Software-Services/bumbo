@@ -67,7 +67,7 @@ describe("the slash commands", () => {
     expect(texts(door.posts("brief"))).toEqual([`**Fri 18 Dec** · Asia/Taipei\n${list}`]);
   });
 
-  it("say where Bumbo stands, and that two are still to come", async () => {
+  it("say where Bumbo stands, and that the walk is still to come", async () => {
     const { door } = await start(home(), fakeClock(at(18, "08:00")));
 
     const status = [
@@ -80,14 +80,9 @@ describe("the slash commands", () => {
     expect((await command(door, "bumbo", "status")).uses).toMatchObject([
       { name: "ack", args: [status, { ephemeral: true }] },
     ]);
-    for (const [name, subcommand, options] of [
-      ["harness", "set", { name: "claude-code" }],
-      ["bumbo", "walk", {}],
-    ] as const) {
-      expect((await command(door, name, subcommand, options)).uses).toMatchObject([
-        { name: "ack", args: ["Not available yet.", { ephemeral: true }] },
-      ]);
-    }
+    expect((await command(door, "bumbo", "walk")).uses).toMatchObject([
+      { name: "ack", args: ["Not available yet.", { ephemeral: true }] },
+    ]);
   });
 
   it("set the zone, and an earlier date there keeps the day", async () => {

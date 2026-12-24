@@ -3,9 +3,11 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach } from "vitest";
 import { type FakeDoor, fakeDoor } from "../../src/door/fake.ts";
 import { type Bumbo, type BumboOptions, startBumbo } from "../../src/engine/bumbo.ts";
+import { fakeHarness } from "../../src/harness/fake.ts";
 import { openHome } from "../../src/home/home.ts";
 import { openTodo } from "../../src/todo/todo.ts";
 import type { FakeClock } from "./clock.ts";
+import { DANIEL } from "./daniel.ts";
 
 const running: Bumbo[] = [];
 const doors = new Set<FakeDoor>();
@@ -22,13 +24,51 @@ afterEach(async () => {
 export async function start(
   homeDir: string,
   clock: FakeClock,
-  { door = fakeDoor(), settings }: { door?: FakeDoor; settings?: BumboOptions["settings"] } = {},
+  {
+    door = fakeDoor(),
+    settings,
+    harness = fakeHarness(),
+    harnessFactory = () => harness,
+    // Directories that are not there, so that the prune finds nothing of anyone's.
+    sessions = {
+      claudeCode: join(homeDir, "sessions", "claude-code"),
+      opencode: join(homeDir, "sessions", "opencode"),
+    },
+    // One that is not there either: the start finds no turn directory to remove.
+    turns = join(homeDir, "turns"),
+  }: {
+    door?: FakeDoor;
+    settings?: BumboOptions["settings"];
+    harness?: ReturnType<typeof fakeHarness>;
+    harnessFactory?: BumboOptions["harnessFactory"];
+    sessions?: BumboOptions["sessions"];
+    turns?: BumboOptions["turns"];
+  } = {},
 ) {
   doors.add(door);
-  const harnessFactory = () => undefined;
-  const bumbo = await startBumbo({ homeDir, door, harnessFactory, clock, settings });
+  const bumbo = await startBumbo({
+    homeDir,
+    door,
+    harnessFactory,
+    clock,
+    settings,
+    sessions,
+    turns,
+  });
   running.push(bumbo);
-  return { bumbo, door };
+  return { bumbo, door, harness };
+}
+
+/**
+ * Daniel says `text` in `#chat`, or in a thread, and this waits for the answer. It returns the
+ * thread the answer is in.
+ */
+export async function say(door: FakeDoor, text: string, threadId?: string): Promise<string> {
+  const { ref } = await door.raise({ kind: "message", userId: DANIEL, text, threadId });
+  if (threadId !== undefined) return threadId;
+  const reply = door.calls.findLast(({ name }) => name === "reply");
+  if (!ref || !reply) throw new Error(`Nothing answered ${text}`);
+  return String(reply.args[0]);
 }
 
 /** Puts items on the to-do as of `time`, before any Bumbo runs. */

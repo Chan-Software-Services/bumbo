@@ -1,4 +1,4 @@
-import { chmodSync, existsSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -63,6 +63,18 @@ describe("a start", () => {
     await expect(start(home, fakeClock(EIGHT), { door })).rejects.toThrow("connect");
 
     await start(home, fakeClock(EIGHT), { door });
+  });
+
+  it("leaves no turn directory that an earlier start left", async () => {
+    const turns = emptyDir();
+    for (const left of ["turn-a1B2c3", "conversation-1"]) {
+      mkdirSync(join(turns, left));
+      write(turns, join(left, "instructions.md"), "Made-up instructions.\n");
+    }
+
+    await start(freshHome(), fakeClock(EIGHT), { turns });
+
+    expect(readdirSync(turns)).toEqual([]);
   });
 
   it("closes the door it connected when it fails after that", async () => {

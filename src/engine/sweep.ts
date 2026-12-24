@@ -11,6 +11,7 @@ import { type Log, tryPost } from "./activity.ts";
 import type { Board } from "./board.ts";
 import type { Clock } from "./clock.ts";
 import type { Pinger } from "./ping.ts";
+import { pruneSessions, type SessionPaths } from "./prune.ts";
 
 /** How far the wall clock may run ahead of the monotonic one between two sweeps. */
 const JUMP_THRESHOLD = 120_000;
@@ -31,17 +32,20 @@ export interface SweepDeps {
   todo: Todo;
   board: Board;
   pings: Pinger;
+  sessions: SessionPaths;
 }
 
 /**
  * The sweep: each call fires every trigger that is due and has not fired for its period. The
  * `firings` table holds what has: `started` before a trigger acts, `done` after, so one that failed
- * or was cut short is tried again.
+ * or was cut short is tried again. It also prunes old sessions, at the first call and once a day.
  */
 export function sweeper(deps: SweepDeps): () => Promise<void> {
-  const { store, home, door, clock, startedAt, log, todo, board, pings } = deps;
+  const { store, home, door, clock, startedAt, log, todo, board, pings, sessions } = deps;
   const { db } = store;
   let last: { wall: number; monotonic: number } | undefined;
+  // The day of the last prune, which needs no row: deleting again deletes nothing more.
+  let pruned: Day | undefined;
 
   // What fails is logged and tried again by a later sweep, and a to-do that cannot be read is told.
   async function attempt(what: string, work: () => Promise<void>): Promise<void> {
@@ -200,5 +204,11 @@ export function sweeper(deps: SweepDeps): () => Promise<void> {
     }
     await attempt("Bringing Discord up to date", () => board.mend());
     await attempt("Sending a held ping", () => pings.flush());
+    if (pruned !== day) {
+      await attempt("Pruning old sessions", async () => {
+        await pruneSessions(sessions, now);
+        pruned = day;
+      });
+    }
   };
 }

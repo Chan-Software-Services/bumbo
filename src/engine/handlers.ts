@@ -5,12 +5,14 @@ import { type CardSubject, parseSubject, subjectText } from "../brief/card.ts";
 import { receiptOf } from "../brief/receipt.ts";
 import type { DoorEvent, Modal, Respond } from "../door/port.ts";
 import type { Home } from "../home/home.ts";
+import type { Settings } from "../home/settings.ts";
 import type { Store } from "../store/store.ts";
 import { Refusal } from "../todo/refusal.ts";
 import type { Todo } from "../todo/todo.ts";
 import type { Log } from "./activity.ts";
 import type { Board } from "./board.ts";
 import { releaseTag } from "./release.ts";
+import { lastSelfCheck, type SelfCheck } from "./selfcheck.ts";
 
 // An add box holds this many items.
 const AT_MOST = 20;
@@ -47,6 +49,7 @@ const cardDateBox = (subject: CardSubject): Modal => ({
 });
 
 type Command = Extract<DoorEvent, { kind: "command" }>;
+type Said = Extract<DoorEvent, { kind: "message" }>;
 type Press = Extract<DoorEvent, { kind: "button" }>;
 
 export interface HandlerDeps {
@@ -55,6 +58,10 @@ export interface HandlerDeps {
   log: Log;
   todo: Todo;
   board: Board;
+  /** Takes what Daniel says, and resolves once it is answered or left for the next start. */
+  talk: (message: Said) => Promise<void>;
+  /** Checks the harness the settings name; nothing when the engine stops first. */
+  selfCheck: () => Promise<SelfCheck | undefined>;
 }
 
 /** What the activity log calls an event someone tried. */
@@ -77,15 +84,22 @@ export function handlers({
   log,
   todo,
   board,
+  talk,
+  selfCheck,
 }: HandlerDeps): (event: DoorEvent) => Promise<void> {
+  /** Why what was asked could not be done. */
+  function why(error: unknown): string {
+    if (error instanceof Refusal) return error.message;
+    console.error(`A command or a press failed: ${(error as Error).message}`);
+    return `That failed: ${(error as Error).message}`;
+  }
+
   /** The words of `work`, or else why it could not be done. */
   function outcome(work: () => string): string {
     try {
       return work();
     } catch (error) {
-      if (error instanceof Refusal) return error.message;
-      console.error(`A command or a press failed: ${(error as Error).message}`);
-      return `That failed: ${(error as Error).message}`;
+      return why(error);
     }
   }
 
@@ -145,6 +159,22 @@ export function handlers({
     return `Zone: ${zone}.`;
   }
 
+  /** The switch stays made when the check fails: the harness switched from may be the broken one. */
+  async function switched(harness: string): Promise<string> {
+    // The settings' own check refuses a name that is no harness's.
+    home.save({ harness: harness as Settings["harness"] });
+    const made = `Harness: ${harness}`;
+    const check = await selfCheck();
+    if (!check) return `${made}\nBumbo stopped before the self-check ran.`;
+    if (check.passed) return `${made}\n${check.line}`;
+    return `${made}\n${check.line}\nThe switch to ${harness} stays made.`;
+  }
+
+  async function setHarness(respond: Respond, harness: string): Promise<void> {
+    await respond.defer({ ephemeral: true });
+    await respond.followUp(await switched(harness).catch(why));
+  }
+
   function status(): string {
     const { harness, model } = home.settings;
     const queued = store.db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE state = 'queued'").get();
@@ -152,7 +182,7 @@ export function handlers({
       `Release: ${releaseTag()}`,
       `Harness: ${harness}`,
       `Model: ${model[harness]}`,
-      "Last self-check: none yet",
+      lastSelfCheck(store),
       `Queue: ${queued?.n}`,
     ].join("\n");
   }
@@ -177,6 +207,7 @@ export function handlers({
       case "bumbo status":
         return tell(respond, status());
       case "harness set":
+        return setHarness(respond, option("name"));
       case "bumbo walk":
         return tell(respond, "Not available yet.");
     }
@@ -230,6 +261,8 @@ export function handlers({
       return event.kind === "message" ? undefined : refuse(event);
     }
     switch (event.kind) {
+      case "message":
+        return talk(event);
       case "command":
         return command(event);
       case "button":

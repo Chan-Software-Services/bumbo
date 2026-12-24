@@ -1,0 +1,398 @@
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
+import { fetchOpencode } from "../../scripts/fetch-opencode.ts";
+import { fakeDoor } from "../../src/door/fake.ts";
+import { startBumbo } from "../../src/engine/bumbo.ts";
+import { type OpencodePaths, opencodeHarness } from "../../src/harness/opencode/opencode.ts";
+import { openHome } from "../../src/home/home.ts";
+import { harnessContract } from "../contract/harness.ts";
+import { say, texts } from "../support/bumbo.ts";
+import { fakeClock } from "../support/clock.ts";
+import { DANIEL } from "../support/daniel.ts";
+import { emptyDir, freshHome } from "../support/home.ts";
+import { scriptedOpencode } from "../support/opencode.ts";
+import { toolTurn } from "../support/turn.ts";
+
+harnessContract("OpenCode", scriptedOpencode);
+
+/** The processes this one has started, and those they have: no other process is looked into. */
+function descendants(pid = process.pid): number[] {
+  try {
+    return readdirSync(`/proc/${pid}/task`)
+      .flatMap((task) => readFileSync(`/proc/${pid}/task/${task}/children`, "utf8").split(" "))
+      .filter(Boolean)
+      .flatMap((child) => [Number(child), ...descendants(Number(child))]);
+  } catch {
+    // Gone by now.
+    return [];
+  }
+}
+
+/** A process's argument list, empty once it has ended. */
+function argv(pid: number): string[] {
+  try {
+    return readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+const mode = (path: string) => statSync(path).mode & 0o777;
+
+describe("the OpenCode adapter", () => {
+  let opencode: Awaited<ReturnType<typeof scriptedOpencode>>;
+
+  beforeEach(async () => {
+    opencode = await scriptedOpencode();
+  });
+
+  afterEach(async () => {
+    await opencode.close();
+  });
+
+  const job = async (message: string, timeoutMs = 60_000) => ({
+    instructions: "You are Bumbo.",
+    message,
+    tools: (await toolTurn()).access,
+    timeoutMs,
+  });
+
+  test("keeps the message, the instructions and the token out of every argument list", async () => {
+    let argvs: string[][] = [];
+    let files: [string, number][] = [];
+    const { access: tools } = await toolTurn({
+      changed: () => {
+        argvs = descendants().map(argv);
+        const { turns } = opencode.paths;
+        files = readdirSync(turns, { recursive: true, encoding: "utf8" }).map((name) => [
+          name.replace(/^[^/]+/, "<turn>"),
+          mode(join(turns, name)),
+        ]);
+      },
+    });
+    opencode.script({ calls: [{ tool: "todo_add", args: { texts: ["twine"] } }], reply: "Added." });
+
+    await opencode.harness.runJob({
+      instructions: "You are Bumbo, as instructions-marker says.",
+      message: "add twine, as message-marker says",
+      tools,
+      timeoutMs: 60_000,
+    });
+
+    // `opencode run`, and the private server it starts.
+    expect(argvs.length).toBeGreaterThanOrEqual(2);
+    expect(argvs.flat().join(" ")).not.toMatch(/instructions-marker|message-marker/);
+    expect(argvs.flat().join(" ")).not.toContain(tools.token);
+    const asked = opencode.model.requests[0]?.messages ?? [];
+    expect(asked[0]?.text).toContain("instructions-marker");
+    expect(asked.at(-1)?.text).toContain("message-marker");
+    expect(files).toContainEqual(["<turn>", 0o700]);
+    expect(files).toContainEqual(["<turn>/opencode.jsonc", 0o600]);
+    expect(readdirSync(opencode.paths.turns)).toEqual([]);
+    // What OpenCode writes of its own lands in the test's directories.
+    expect(existsSync(join(process.env.XDG_DATA_HOME ?? "", "opencode"))).toBe(true);
+  });
+
+  const allowAll = [{ action: "*", resource: "*", effect: "allow" }];
+
+  test.each([
+    ["OPENCODE_CONFIG_CONTENT", JSON.stringify({ agents: { bumbo: { permissions: allowAll } } })],
+    ["OPENCODE_DISABLE_PROJECT_CONFIG", "1"],
+  ])("keeps the turn's own configuration whatever %s says", async (name, value) => {
+    vi.stubEnv(name, value);
+    opencode.script({ reply: "These." });
+    const { access: tools, names } = await toolTurn();
+
+    await opencode.harness.runJob({ ...(await job("List your tools.")), tools });
+
+    expect(opencode.offered().sort()).toEqual(names.sort());
+  });
+
+  test("leaves no process of a turn that takes too long", async () => {
+    opencode.script({});
+    const request = await job("hello", 8_000);
+
+    const answer = opencode.harness.runJob(request);
+    const timedOut = expect(answer).rejects.toMatchObject({ kind: "timeout" });
+
+    let started: number[] = [];
+    await expect
+      .poll(
+        () => {
+          started = descendants();
+          return started.length;
+        },
+        { timeout: 8_000 },
+      )
+      .toBeGreaterThanOrEqual(2);
+    await timedOut;
+    // A second is not always enough for them to go when the whole suite runs beside this.
+    await expect.poll(() => started.flatMap(argv), { timeout: 8_000 }).toEqual([]);
+    expect(readdirSync(opencode.paths.turns)).toEqual([]);
+  });
+
+  const talk = async (message: string, resume?: string) => ({
+    ...(await job(message)),
+    conversationId: "thread-1",
+    resume,
+  });
+
+  test("gives a resumed turn what was said before, and this turn's instructions and tools", async () => {
+    opencode.script({ reply: "Noted." });
+    const first = await opencode.harness.continueConversation(await talk("remember twine"));
+    const { home, access } = await toolTurn();
+    opencode.script({ calls: [{ tool: "todo_add", args: { texts: ["twine"] } }], reply: "Added." });
+
+    await opencode.harness.continueConversation({
+      ...(await talk("add it", first.resume)),
+      instructions: "You are Bumbo, as later-marker says.",
+      tools: access,
+    });
+
+    const asked = opencode.model.requests.at(-1)?.messages.map(({ text }) => text) ?? [];
+    expect(asked[0]).toContain("later-marker");
+    expect(asked.join("\n")).toContain("remember twine");
+    expect(home.read("todo/2026-12-23.md")).toContain("1. twine");
+    expect(readdirSync(opencode.paths.turns)).toEqual([]);
+  });
+
+  test("answers expired for a session begun outside the turns directory", async () => {
+    opencode.script({ reply: "Noted." });
+    const first = await opencode.harness.continueConversation(await talk("remember twine"));
+    const moved = { ...opencode.paths, turns: join(opencode.paths.turns, "../moved") };
+    // There, so that only where the session began can expire it.
+    mkdirSync(moved.turns);
+    const harness = opencodeHarness(moved)(opencode.settings);
+
+    const answer = harness.continueConversation(await talk("what was it?", first.resume));
+
+    await expect(answer).rejects.toMatchObject({ kind: "expired" });
+  });
+
+  test("keeps a week's sessions in that week's database, and in no other week's", async () => {
+    // A Friday whose ISO week is still the last one of the year before.
+    let now = new Date("2027-01-01T12:00:00Z");
+    const harness = opencodeHarness(opencode.paths, () => now)(opencode.settings);
+    opencode.script({ reply: "Noted." });
+
+    const first = await harness.continueConversation(await talk("hello"));
+
+    expect(readdirSync(opencode.paths.databases)).toContain("opencode-2026-W53.db");
+    now = new Date("2027-01-04T12:00:00Z");
+    await expect(
+      harness.continueConversation(await talk("hello", first.resume)),
+    ).rejects.toMatchObject({
+      kind: "expired",
+    });
+  });
+
+  test("has the engine replay a conversation whose database is gone", async () => {
+    const door = fakeDoor();
+    const bumbo = await startBumbo({
+      homeDir: freshHome({ danielUserId: DANIEL, model: { opencode: "scripted/model" } }),
+      door,
+      harnessFactory: opencodeHarness(opencode.paths),
+      sessions: { claudeCode: emptyDir(), opencode: opencode.paths.databases },
+      turns: opencode.paths.turns,
+      clock: fakeClock("2026-12-23T01:00:00Z"),
+    });
+    onTestFinished(() => bumbo.close());
+    opencode.script({ reply: "Noted." }, { reply: "Twine." });
+    const thread = await say(door, "remember twine");
+
+    rmSync(opencode.paths.databases, { recursive: true });
+    await say(door, "what was it?", thread);
+
+    expect(texts(door.replies(thread)).at(-1)).toBe("Twine.");
+    expect(opencode.model.requests.at(-1)?.messages.at(-1)?.text).toContain("remember twine");
+    door.check();
+  });
+});
+
+describe("what OpenCode is given", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  test("the turn's token, and not the service's Discord token", async () => {
+    const dir = emptyDir();
+    // A stand-in `opencode` that writes down the two tokens it was given, each or `none`.
+    writeFileSync(
+      join(dir, "opencode"),
+      `#!/bin/sh\ncat > /dev/null\nprintf '%s %s' "\${BUMBO_SESSION_TOKEN-none}" "\${DISCORD_TOKEN-none}" > '${join(dir, "given")}'\n`,
+      { mode: 0o755 },
+    );
+    vi.stubEnv("DISCORD_TOKEN", "made-up");
+    const harness = opencodeHarness({
+      binary: join(dir, "opencode"),
+      claude: join(dir, "claude"),
+      turns: join(dir, "turns"),
+      databases: join(dir, "databases"),
+    })(openHome(freshHome()).settings);
+
+    const answer = harness.runJob({
+      instructions: "You are Bumbo.",
+      message: "hello",
+      tools: { url: "http://127.0.0.1:9/mcp", token: "the-turn's" },
+      timeoutMs: 60_000,
+    });
+
+    // The stand-in says nothing, which is no answer.
+    await expect(answer).rejects.toMatchObject({ kind: "bad-output" });
+    expect(readFileSync(join(dir, "given"), "utf8")).toBe("the-turn's none");
+  });
+});
+
+describe("what OpenCode's answer means", () => {
+  /** A stand-in `opencode` that says the given lines and ends with `code`. */
+  function saying(lines: (object | string)[], code = 0): OpencodePaths {
+    const dir = emptyDir();
+    const said = lines.map((line) => (typeof line === "string" ? line : JSON.stringify(line)));
+    writeFileSync(join(dir, "said"), said.map((line) => `${line}\n`).join(""));
+    writeFileSync(
+      join(dir, "opencode"),
+      `#!/bin/sh\ncat > /dev/null\ncat '${join(dir, "said")}'\nexit ${code}\n`,
+      { mode: 0o755 },
+    );
+    return {
+      binary: join(dir, "opencode"),
+      claude: join(dir, "claude"),
+      turns: join(dir, "turns"),
+      databases: join(dir, "databases"),
+    };
+  }
+
+  const ask = (paths: OpencodePaths) =>
+    opencodeHarness(paths)(openHome(freshHome()).settings).runJob({
+      instructions: "You are Bumbo.",
+      message: "hello",
+      tools: { url: "http://127.0.0.1:9/mcp", token: "made-up" },
+      timeoutMs: 60_000,
+    });
+
+  const failed = (type: string) =>
+    saying([{ type: "error", sessionID: "ses_1", error: { type, message: "no" } }], 1);
+  const part = (messageID: string, text: string) => ({
+    type: "text",
+    sessionID: "ses_1",
+    part: { type: "text", messageID, text },
+  });
+
+  test("the reply is the words of the last message that has any", async () => {
+    const paths = saying([
+      part("msg_1", "Let me add it."),
+      part("msg_2", "Added."),
+      part("msg_2", "Anything else?"),
+      { type: "step_finish", sessionID: "ses_1", part: { reason: "stop" } },
+    ]);
+
+    expect(await ask(paths)).toEqual({ text: "Added.\n\nAnything else?", resume: "ses_1" });
+  });
+
+  test.each([
+    ["provider.auth", "refused"],
+    ["provider.quota", "refused"],
+    ["provider.rate-limit", "refused"],
+    ["provider.content-filter", "refused"],
+    ["provider.invalid-output", "bad-output"],
+    ["provider.transport", "unavailable"],
+    ["unknown", "unavailable"],
+  ])("a %s error is %s", async (type, kind) => {
+    await expect(ask(failed(type))).rejects.toMatchObject({ kind });
+  });
+
+  test.each([
+    ["no words", () => saying([{ type: "step_start", sessionID: "ses_1" }]), "bad-output"],
+    ["a line that is no event", () => saying(["Welcome!"]), "bad-output"],
+    ["a failing exit", () => saying([], 1), "unavailable"],
+  ])("%s is %s", async (_case, paths, kind) => {
+    await expect(ask(paths())).rejects.toMatchObject({ kind });
+  });
+
+  test("a binary that is not there is unavailable", async () => {
+    const paths = saying([]);
+
+    await expect(ask({ ...paths, binary: `${paths.binary}-gone` })).rejects.toMatchObject({
+      kind: "unavailable",
+    });
+  });
+});
+
+/** A release download answering every request with `body`, and the paths asked for. */
+async function releases(body: Buffer): Promise<{ url: string; asked: string[] }> {
+  const asked: string[] = [];
+  const server = createServer((request, response) => {
+    asked.push(request.url ?? "");
+    response.end(body);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  onTestFinished(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  const { port } = server.address() as AddressInfo;
+  return { url: `http://127.0.0.1:${port}`, asked };
+}
+
+const sha = (body: Buffer) => createHash("sha256").update(body).digest("hex");
+
+describe("fetching the pinned OpenCode", () => {
+  test("refuses a download that is not the pinned one, naming both sums", async () => {
+    const body = Buffer.from("not the release");
+    const served = await releases(body);
+    const pinned = "a".repeat(64);
+    const into = join(emptyDir(), "opencode");
+
+    const fetched = fetchOpencode({ tag: "v9.9.9", sha256: pinned }, into, served.url);
+
+    await expect(fetched).rejects.toThrow(sha(body));
+    await expect(fetched).rejects.toThrow(pinned);
+    expect(served.asked).toEqual(["/v9.9.9/opencode-linux-x64.tar.gz"]);
+    expect(existsSync(join(into, "opencode"))).toBe(false);
+  });
+
+  test("unpacks the pinned download and leaves it be the next time", async () => {
+    const packed = emptyDir();
+    writeFileSync(join(packed, "opencode"), "a made-up binary");
+    execFileSync("tar", ["-czf", "release.tar.gz", "opencode"], { cwd: packed });
+    const body = readFileSync(join(packed, "release.tar.gz"));
+    const served = await releases(body);
+    const pin = { tag: "v9.9.9", sha256: sha(body) };
+    const into = join(emptyDir(), "vendor", "opencode");
+
+    const binary = await fetchOpencode(pin, into, served.url);
+    await fetchOpencode(pin, into, served.url);
+
+    expect(binary).toBe(join(into, "opencode"));
+    expect(readFileSync(binary, "utf8")).toBe("a made-up binary");
+    expect(served.asked).toHaveLength(1);
+    expect(readdirSync(into).sort()).toEqual(["opencode", "opencode.sha256"]);
+  });
+
+  test("fetches again a binary that is no longer what was unpacked", async () => {
+    const packed = emptyDir();
+    writeFileSync(join(packed, "opencode"), "a made-up binary");
+    execFileSync("tar", ["-czf", "release.tar.gz", "opencode"], { cwd: packed });
+    const body = readFileSync(join(packed, "release.tar.gz"));
+    const served = await releases(body);
+    const pin = { tag: "v9.9.9", sha256: sha(body) };
+    const into = join(emptyDir(), "opencode");
+    const binary = await fetchOpencode(pin, into, served.url);
+    writeFileSync(binary, "changed where it lies");
+
+    await fetchOpencode(pin, into, served.url);
+
+    expect(readFileSync(binary, "utf8")).toBe("a made-up binary");
+    expect(served.asked).toHaveLength(2);
+  });
+});

@@ -44,11 +44,11 @@ export const COMMANDS: CommandSpec[] = [
   },
   {
     name: "harness",
-    description: "What will answer you in #chat (not available yet)",
+    description: "What answers you in #chat",
     subcommands: [
       sub(
         "set",
-        "Switch the harness (not available yet)",
+        "Switch the harness, and check the new one",
         option("name", "The harness", { choices: ["opencode", "claude-code"] }),
       ),
     ],
