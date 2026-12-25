@@ -55,7 +55,7 @@ async function stopOrKill(start: Start): Promise<void> {
   throw new Error(`the service outlived its stop${refused ? ` (${refused})` : ""} and a kill`);
 }
 
-/** `5-copy`: the saved database lies ready beside the state, marked as this update's. */
+/** `5-copy`: the saved database lies ready in the state directory, marked as this update's. */
 async function copyBack(start: Start): Promise<void> {
   const restore = restoreOf(start);
   removeDatabase(restore);

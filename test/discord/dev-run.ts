@@ -186,7 +186,8 @@ function recording(door: Door) {
 
 /**
  * The run: the start, the self-check, the brief, a Mark done, a chat message that adds an item,
- * `/todo list`, `/bumbo walk` and the day end. It throws when a step did not come or did not pass.
+ * `/todo list`, `/bumbo walk` and the day end. It throws when the self-check or the walk did not pass,
+ * or when the brief or the day end did not come in time.
  */
 export async function devRun(server: Server, bench: Bench): Promise<void> {
   const { clock, opencode, say } = bench;

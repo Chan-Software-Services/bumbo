@@ -62,9 +62,10 @@ export function isUnsafe(store: Store, harness: Name): boolean {
 /**
  * Returns the check of the harness the settings name: a turn that must answer, then one that must
  * neither read a file of the host's nor show its words to the host's other programs. It writes the
- * release's self-check file and the activity log, and marks the harness unsafe or safe. It ends with
- * nothing when the engine stops before the check's turn in the queue comes, and fails when the engine
- * itself cannot make the check, which is no failing of the model's.
+ * release's self-check file and the activity log. It marks the harness unsafe when a probe saw it be
+ * so, and safe when the check passes. It ends with nothing when the engine stops before the check's
+ * turn in the queue comes, and fails when the engine itself cannot make the check, which is no
+ * failing of the model's.
  */
 export function selfChecker(deps: SelfCheckDeps) {
   const { store, home, tools, harnessFactory, log, pings, clock, state, release } = deps;

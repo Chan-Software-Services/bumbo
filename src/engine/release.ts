@@ -12,9 +12,9 @@ export interface Release {
 
 const HERE = () => realpathSync(fileURLToPath(import.meta.url));
 
-// A release is written by `git archive`, which leaves no repository to ask and puts the commit's
-// short name here, as the `.gitattributes` beside this file tells it to. A checkout keeps the
-// placeholder.
+// A release the install makes is written by `git archive`, which leaves no repository to ask and
+// puts the commit's short name here, as the `.gitattributes` beside this file tells it to. A
+// checkout, and the clone an update makes, keep the placeholder.
 const ARCHIVED = "$Format:%h$";
 
 /** The directory the running code's tree is in: a release's, or a checkout's. */

@@ -39,7 +39,7 @@ function ran(command: string, args: string[], name = command): Ran {
   return { stdout, fault: undefined };
 }
 
-/** The Node the wrapper runs every command with: the one `.nvmrc` pins, beside the releases. */
+/** The Node the wrapper runs a command with when `BUMBO_NODE` names no other: the one `.nvmrc` pins. */
 function pinnedNode({ runtime }: Paths): Check {
   const pinned = readFileSync(join(releaseRoot(), ".nvmrc"), "utf8").trim();
   const node = join(runtime, `node-v${pinned}-linux-x64/bin/node`);

@@ -23,7 +23,8 @@ The messages that wait at that start can use up the whole of that wait, so a hea
   The turns of one thread run one at a time.
 - One exception: at a start that a running update waits on, the self-check goes before every turn that waits.
   Every other self-check goes behind Daniel's turns.
-- Buttons, menus and slash commands never enter the queue: code answers them within Discord's three seconds.
+- Code answers or defers buttons, menus and slash commands within Discord's three seconds.
+  Of them only `/harness set` and `/bumbo walk` wait in the queue, for the self-check and the walk they ask for.
 
 ## Consequences
 

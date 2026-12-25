@@ -156,7 +156,7 @@ When the bot is down, or for a release you declined, update from the terminal:
 sudo -iu bumbo /home/bumbo/.local/bin/bumbo update <tag>
 ```
 
-It prints each step, and exits 0 when the new release passed its self-check and 1 when the update failed.
+It looks every 5 seconds and prints the step it finds when that has changed, and exits 0 when the new release passed its self-check and 1 when the update failed.
 While another update runs, it follows that one for the same tag and refuses another tag.
 
 An update changes the release alone: it never writes the installed `bumbo.service`, and `bumbo doctor` does not compare it with the release's.

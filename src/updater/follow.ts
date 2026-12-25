@@ -1,5 +1,5 @@
-// Following an update from a terminal: each step it reaches is said, and its supervisor unit is
-// kept running, until it is checked or failed.
+// Following an update from a terminal: at each read, a step that differs from the last one said is
+// said, and the update's supervisor unit is kept running, until it is checked or failed.
 import type { Paths } from "../cli/paths.ts";
 import type { Clock } from "../engine/clock.ts";
 import type { ServiceController } from "./port.ts";

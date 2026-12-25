@@ -27,7 +27,7 @@ const USAGE = `Usage:
   bumbo todo import <file>  fills an empty list from the one kept by hand
   bumbo invite-url          prints the link that invites the bot to a server
   bumbo doctor              checks that the host is as the install leaves it
-  bumbo update <tag>        updates Bumbo to the release <tag>, and says each step of it
+  bumbo update <tag>        updates Bumbo to the release <tag>, saying the steps it sees
   bumbo supervise <tag>     makes the update to <tag> that is under way, as its unit does`;
 
 const HAND_KEPT = fileURLToPath(new URL("../fixtures/hand-kept-today.md", import.meta.url));
