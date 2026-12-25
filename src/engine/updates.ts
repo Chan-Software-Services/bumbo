@@ -11,7 +11,7 @@ import type { GitHubApi } from "../updater/github.ts";
 import type { ServiceController } from "../updater/port.ts";
 import { linked, MINUTE, said } from "../updater/start.ts";
 import { startUnlessLoaded } from "../updater/unit.ts";
-import { readUpdate, type Update } from "../updater/update.ts";
+import { readUpdate, type Step, type Update } from "../updater/update.ts";
 import type { Log } from "./activity.ts";
 import type { Board } from "./board.ts";
 import type { Clock } from "./clock.ts";
@@ -40,10 +40,13 @@ const button = (action: Action, tag: string, label: string, style: Button["style
   style,
 });
 
+/** What a `cards` row has to give for a `Card`. */
+const CARD_COLUMNS = "id, kind, state, channel_id, message_id";
+
 const updating = (tag: string) => `Updating to ${tag}…`;
 
 /** The steps of an update during which the service should be down. */
-const DOWN = new Set([
+const DOWN = new Set<Step>([
   "3-stop",
   "3-copy",
   "3-switch",
@@ -57,6 +60,16 @@ const DOWN = new Set([
 
 function hasServiceDown(update: Update | undefined): update is Update {
   return update?.state === "running" && DOWN.has(update.step);
+}
+
+/** `update.json` as it reads, or `otherwise` when it cannot be read, which is logged. */
+function readOr(state: string, otherwise: Update | undefined): Update | undefined {
+  try {
+    return readUpdate(state);
+  } catch (error) {
+    console.error(`Could not read update.json: ${said(error)}`);
+    return otherwise;
+  }
 }
 
 function failedToStart(tag: string, error: unknown): void {
@@ -83,12 +96,7 @@ export function waitOutUpdate({
   service: ServiceController;
   clock: Clock;
 }): UpdateWait | undefined {
-  let first: Update | undefined;
-  try {
-    first = readUpdate(state);
-  } catch (error) {
-    console.error(`Could not read update.json: ${said(error)}`);
-  }
+  const first = readOr(state, undefined);
   if (!hasServiceDown(first)) return undefined;
   console.log(`Waiting for the update to ${first.tag} to finish.`);
   let closed = false;
@@ -100,13 +108,8 @@ export function waitOutUpdate({
       );
       if (closed) return;
       cancel = clock.after(READ_EVERY, async () => {
-        let next: Update | undefined = update;
-        try {
-          next = readUpdate(state);
-        } catch (error) {
-          // One that cannot be read is being written, or is for Daniel to see: the wait goes on.
-          console.error(`Could not read update.json: ${said(error)}`);
-        }
+        // One that cannot be read is being written, or is for Daniel to see: the wait goes on.
+        const next = readOr(state, update);
         if (hasServiceDown(next)) return keep(next);
         resolve();
       });
@@ -159,6 +162,11 @@ export interface UpdatesDeps {
 
 export type Updates = ReturnType<typeof updates>;
 
+type RecentPosts = Awaited<ReturnType<Door["recentOwnPosts"]>>;
+
+/** A message's words without the mention a ping put before them. */
+const unpinged = (text: string) => text.replace(/^<@\d+> /, "");
+
 export function updates(deps: UpdatesDeps) {
   const { store, home, door, clock, log, pings, board, state, service, github } = deps;
   const { db } = store;
@@ -199,9 +207,7 @@ export function updates(deps: UpdatesDeps) {
   /** The card of a release, which a restore of the database may have left without its row. */
   function cardOf(row: ReleaseRow | undefined): Card | undefined {
     if (row === undefined || row.cardId === null) return undefined;
-    const card = db
-      .prepare("SELECT id, kind, state, channel_id, message_id FROM cards WHERE id = ?")
-      .get(row.cardId);
+    const card = db.prepare(`SELECT ${CARD_COLUMNS} FROM cards WHERE id = ?`).get(row.cardId);
     return card && cardOfRow(card);
   }
 
@@ -227,39 +233,67 @@ export function updates(deps: UpdatesDeps) {
     return `Update to ${tag} failed: ${why}. ${on}`;
   }
 
-  /** The words an open card has: one with buttons is an offer or a failure. */
-  const wordsOf = (card: Card, row: ReleaseRow) =>
-    card.kind === "update-failed"
+  /** What Bumbo last posted in `#needs-you`, the newest first, or nothing when Discord will not say. */
+  async function recentPosts(): Promise<RecentPosts> {
+    try {
+      return await door.recentOwnPosts("needsYou", LOOK_BACK);
+    } catch (error) {
+      console.error(`Could not read back #needs-you: ${said(error)}`);
+      return [];
+    }
+  }
+
+  /**
+   * The words an open card has, which is an offer or a failure: as `recent` shows them, since a
+   * failure names the release that ran when it was written, or else as they would be written now.
+   */
+  function lastWords(card: Card, row: ReleaseRow, recent: RecentPosts): string {
+    const post = recent.find(({ ref }) => ref.messageId === card.ref.messageId);
+    if (post) return unpinged(post.text);
+    return card.kind === "update-failed"
       ? failureWords(row.tag, row.reason)
       : offerWords(row.tag, row.commit);
+  }
 
-  function addCard(kind: Card["kind"], tag: string, ref: MessageRef, cardState: Card["state"]) {
+  function addCard(kind: Card["kind"], tag: string, ref: MessageRef, is: Card["state"]) {
     const added = db
       .prepare(
         "INSERT INTO cards (kind, subject, channel_id, message_id, state, created_at) VALUES (?, ?, ?, ?, ?, ?)",
       )
-      .run(kind, tag, ref.channelId, ref.messageId, cardState, stamp());
+      .run(kind, tag, ref.channelId, ref.messageId, is, stamp());
     db.prepare("UPDATE releases SET card_id = ? WHERE tag = ?").run(added.lastInsertRowid, tag);
   }
 
-  /** Rewrites a card without buttons. Its row says so even when Discord would not take the rewrite. */
+  /** Rewrites a message without buttons, and says whether Discord took the rewrite. */
+  async function rewrite(ref: MessageRef, words: string): Promise<boolean> {
+    try {
+      await door.edit(ref, withoutButtons(words));
+      return true;
+    } catch (error) {
+      console.error(`Could not rewrite a release's card: ${said(error)}`);
+      return false;
+    }
+  }
+
+  /**
+   * Rewrites a card without buttons, and says whether Discord took the rewrite. Its row is closed
+   * either way: a message that is gone must not be asked about for good, and the buttons a refused
+   * rewrite left come off at the next press on them.
+   */
   async function retire(
     card: Card,
     words: string,
-    cardState: "answered" | "void",
+    becomes: "answered" | "void",
     answer: string,
-  ): Promise<void> {
-    try {
-      await door.edit(card.ref, withoutButtons(words));
-    } catch (error) {
-      console.error(`Could not rewrite a release's card: ${said(error)}`);
-    }
+  ): Promise<boolean> {
+    const rewritten = await rewrite(card.ref, words);
     db.prepare("UPDATE cards SET state = ?, answer = ?, answered_at = ? WHERE id = ?").run(
-      cardState,
+      becomes,
       answer,
       stamp(),
       card.id,
     );
+    return rewritten;
   }
 
   // The brief counts the open cards.
@@ -311,21 +345,24 @@ export function updates(deps: UpdatesDeps) {
     addCard("update", tag, ref, "open");
     const open = db
       .prepare(
-        "SELECT id, kind, state, channel_id, message_id, subject FROM cards WHERE state = 'open' AND kind IN ('update', 'update-failed')",
+        `SELECT ${CARD_COLUMNS}, subject FROM cards WHERE state = 'open' AND kind IN ('update', 'update-failed')`,
       )
       .all();
-    for (const found of open) {
+    const superseded = open.flatMap((found) => {
       const older = rowOf(String(found.subject));
-      if (!older || compareTags(older.tag, tag) >= 0) continue;
-      const card = cardOfRow(found);
-      await retire(card, `${wordsOf(card, older)} Superseded by ${tag}.`, "void", "superseded");
+      return older && compareTags(older.tag, tag) < 0 ? [{ older, card: cardOfRow(found) }] : [];
+    });
+    const recent = superseded.length > 0 ? await recentPosts() : [];
+    for (const { older, card } of superseded) {
+      const words = `${lastWords(card, older, recent)} Superseded by ${tag}.`;
+      await retire(card, words, "void", "superseded");
     }
     await refreshBoard();
   }
 
   // `update.json`, copied and reported.
 
-  function copy(update: Update): ReleaseRow {
+  function writeRow(update: Update): ReleaseRow {
     const releaseState = update.state === "running" ? "installing" : update.state;
     const row = db
       .prepare("SELECT state, reason, update_id FROM releases WHERE tag = ?")
@@ -346,10 +383,13 @@ export function updates(deps: UpdatesDeps) {
     return rowOf(update.tag) as ReleaseRow;
   }
 
-  /** Shows `words` as the release's card, which is a new message when it has none to rewrite. */
+  /**
+   * Shows `words` as the release's card, which is a new message when it has none to rewrite or
+   * Discord would not rewrite the one it has.
+   */
   async function show(row: ReleaseRow, words: string, answer: string): Promise<void> {
     const card = cardOf(row);
-    if (card) return retire(card, words, "answered", answer);
+    if (card && (await retire(card, words, "answered", answer))) return;
     addCard("update", row.tag, await door.post("needsYou", { text: words }), "answered");
   }
 
@@ -373,7 +413,7 @@ export function updates(deps: UpdatesDeps) {
 
   /** Copies `update.json` into its row, and reports an update that ended and was not yet reported. */
   async function record(update: Update): Promise<void> {
-    const row = copy(update);
+    const row = writeRow(update);
     if (update.state === "running" || row.reported === update.updateId) return;
     if (update.state === "checked") {
       const words = `Updated to ${update.tag}.`;
@@ -428,39 +468,44 @@ export function updates(deps: UpdatesDeps) {
 
   // The presses.
 
-  const tell = (respond: Respond, text: string) => respond.ack(text, { ephemeral: true });
+  /** Answers a press, which was deferred before it waited its turn. */
+  const tell = (respond: Respond, text: string) => respond.followUp(text);
 
   const isCardOf = (tag: string, text: string) =>
     [`Release ${tag} is ready (commit `, `Update to ${tag} failed: `].some((start) =>
-      text.replace(/^<@\d+> /, "").startsWith(start),
+      unpinged(text).startsWith(start),
     );
 
   /**
    * Answers a press that changes nothing, and takes the buttons off the cards of the tag that are
-   * out of date: the open one of `row`, when the whole release is, and any that a restore of the
-   * database left without a row. A press that is only not the open card's own leaves that card be.
+   * out of date: the open one of `row`, when the whole release is, and then every recent message
+   * that reads as a card of the tag and is not its open card, since a press says nothing of which
+   * message it was on. Those are the cards a restore of the database left without a row, and the
+   * ones Discord would not rewrite. A press that is only not the open card's own leaves that card be.
    */
   async function refuse(respond: Respond, words: string, row: ReleaseRow | undefined, tag: string) {
     await tell(respond, words);
+    const recent = await recentPosts();
+    // The messages that are as they should be: the card this rewrites, and the tag's open card.
+    const kept = new Set<string>();
     const card = cardOf(row);
-    if (row && card?.state === "open")
-      await retire(card, wordsOf(card, row), "void", "out-of-date");
-    try {
-      for (const post of await door.recentOwnPosts("needsYou", LOOK_BACK)) {
-        const known = db
-          .prepare("SELECT 1 FROM cards WHERE channel_id = ? AND message_id = ?")
-          .get(post.ref.channelId, post.ref.messageId);
-        if (!known && isCardOf(tag, post.text))
-          await door.edit(post.ref, withoutButtons(post.text));
-      }
-    } catch (error) {
-      console.error(`Could not take the buttons off a lost card: ${said(error)}`);
+    if (row && card?.state === "open") {
+      const rewritten = await retire(card, lastWords(card, row, recent), "void", "out-of-date");
+      if (rewritten) kept.add(card.ref.messageId);
+    }
+    const asking = cardOf(rowOf(tag));
+    if (asking?.state === "open") kept.add(asking.ref.messageId);
+    // One message that cannot be rewritten must not leave the others their buttons.
+    for (const { ref, text } of recent) {
+      if (!kept.has(ref.messageId) && isCardOf(tag, text)) await rewrite(ref, unpinged(text));
     }
     await refreshBoard();
   }
 
   async function answer(action: Action, tag: string, respond: Respond): Promise<void> {
     const update = readUpdate(state);
+    // An update that ended since the last look is reported before a press may begin one over it.
+    if (update && update.state !== "running") await record(update);
     const row = rowOf(tag);
     const card = cardOf(row);
     const wanted = action === "update" || action === "skip" ? "update" : "update-failed";
@@ -486,6 +531,9 @@ export function updates(deps: UpdatesDeps) {
       return refuse(respond, `This card is out of date; ${newer} is newer.`, row, tag);
     }
     if (!asking) return refuse(respond, OUT_OF_DATE, undefined, tag);
+    // A button an earlier card left skips no model check: only the failure that offers it does.
+    const offersAnyway = update?.tag === tag && update.state === "failed" && update.modelOnly;
+    if (action === "anyway" && !offersAnyway) return refuse(respond, OUT_OF_DATE, undefined, tag);
     // Under the update lock, tried once and never waited on: the event loop stands still meanwhile.
     const begun = beginUpdate(
       { state, current: deps.current },
@@ -513,10 +561,17 @@ export function updates(deps: UpdatesDeps) {
       cancelCheck = clock.after(0, checkOn);
     },
     /** A press on a release's card, whose id is `release:<action>:<tag>`. */
-    press: ({ customId, respond }: Press): Promise<void> => {
+    press: async ({ customId, respond }: Press): Promise<void> => {
       const [, action, tag] = PRESS.exec(customId) ?? [];
-      if (!action || !tag) return tell(respond, OUT_OF_DATE);
-      return inTurn(() => answer(action as Action, tag, respond));
+      if (!action || !tag) return respond.ack(OUT_OF_DATE, { ephemeral: true });
+      // Before its turn, which may be behind a card being posted: Discord waits 3 seconds.
+      await respond.defer({ ephemeral: true });
+      return inTurn(() =>
+        answer(action as Action, tag, respond).catch(async (error) => {
+          console.error(`A press on a release's card failed: ${said(error)}`);
+          await tell(respond, `That failed: ${said(error)}`);
+        }),
+      );
     },
     /** Ends the timers and the requests, and waits for what is being written. */
     close: async (): Promise<void> => {

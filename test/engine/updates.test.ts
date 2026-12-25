@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync } from "node:fs";
+import { copyFileSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -8,7 +8,7 @@ import { gitHubApi } from "../../src/updater/github.ts";
 import { freshUpdate, readUpdate, type Step, type Update } from "../../src/updater/update.ts";
 import { activity, start, texts } from "../support/bumbo.ts";
 import { type FakeClock, fakeClock } from "../support/clock.ts";
-import { DANIEL, press, said } from "../support/daniel.ts";
+import { DANIEL, press, receipt, said } from "../support/daniel.ts";
 import { fakeGitHub, REPO } from "../support/github.ts";
 import { lockHolder, settled } from "../support/updater.ts";
 import {
@@ -44,8 +44,8 @@ const INSTALL_ANYWAY = `release:anyway:${TAG}`;
 
 const UPDATING = `Updating to ${TAG}…`;
 const UPDATED = `Updated to ${TAG}.`;
-const ALREADY = [["ack", "Already updating."]];
-const NEWER_RUNS = [["ack", `This card is out of date; ${NEWER} is newer.`]];
+const ALREADY = receipt("Already updating.");
+const NEWER_RUNS = receipt(`This card is out of date; ${NEWER} is newer.`);
 const REASON = "the model check was refused";
 const FAILED = `Update to ${TAG} failed: ${REASON}. Still on ${FROM}.`;
 const PINGED = `<@${DANIEL}> ${FAILED}`;
@@ -189,11 +189,32 @@ describe("the release check", () => {
   });
 });
 
+describe("a card that is superseded", () => {
+  it("keeps the words it had, whatever release runs by then", async () => {
+    const { door, paths, units, clock, github } = await running();
+    await press(door, UPDATE);
+    await begun(paths);
+    fails(paths, units);
+    await passes(clock, MINUTE);
+    // Since the card said "Still on v0.1.0.", another release was installed at a terminal.
+    runs(paths, "v0.1.5");
+
+    github.publish(NEWER, SHA);
+    await passes(clock, HALF_AN_HOUR);
+
+    expect(shown(door)).toEqual([
+      [FAILED],
+      [`${FAILED} Superseded by ${NEWER}.`],
+      [offer(NEWER), "Update", "Not now"],
+    ]);
+  });
+});
+
 describe("Not now", () => {
   it("declines the release, which is not offered again", async () => {
     const { door, clock, bumbo, paths } = await running();
 
-    expect(said(await press(door, NOT_NOW))).toEqual([["ack", `Not installing ${TAG}.`]]);
+    expect(said(await press(door, NOT_NOW))).toEqual(receipt(`Not installing ${TAG}.`));
     await passes(clock, HALF_AN_HOUR);
 
     expect(shown(door)).toEqual([[`${OFFER} Not installed.`]]);
@@ -210,7 +231,7 @@ describe("Update", () => {
   it("begins the update, starts its supervisor once and says so on the card", async () => {
     const { door, paths, units, bumbo } = await running();
 
-    expect(said(await press(door, UPDATE))).toEqual([["ack", UPDATING]]);
+    expect(said(await press(door, UPDATE))).toEqual(receipt(UPDATING));
 
     expect(await begun(paths)).toMatchObject({
       tag: TAG,
@@ -231,6 +252,21 @@ describe("Update", () => {
       releases: [{ tag: TAG, state: "approved", card_id: 1 }],
       cards: [{ id: 1, state: "answered" }],
     });
+  });
+
+  it("is answered in words when update.json cannot be read, and begins nothing", async () => {
+    const { door, paths, units } = await running();
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    writeFileSync(join(paths.state, "update.json"), "{}\n");
+
+    expect(said(await press(door, UPDATE))).toEqual([
+      ["defer", { ephemeral: true }],
+      ["followUp", expect.stringMatching(/^That failed: .*update\.json is no update/)],
+    ]);
+
+    expect(logged).toHaveBeenCalledWith(expect.stringContaining("update.json is no update"));
+    expect(units.started).toEqual([]);
+    expect(shown(door)).toEqual([[OFFER, "Update", "Not now"]]);
   });
 
   it("is answered at once while a second process holds the update lock, and after it began its own update", async () => {
@@ -279,10 +315,10 @@ describe("Update", () => {
 
     succeeds(paths, units);
 
-    expect(said(await press(door, UPDATE))).toEqual([
-      ["ack", `This card is out of date; ${TAG} is already running.`],
-    ]);
-    expect(shown(door)).toEqual([[OFFER]]);
+    expect(said(await press(door, UPDATE))).toEqual(
+      receipt(`This card is out of date; ${TAG} is already running.`),
+    );
+    expect(shown(door)).toEqual([[UPDATED]]);
 
     await passes(clock, MINUTE);
 
@@ -292,6 +328,18 @@ describe("Update", () => {
       releases: [{ tag: TAG, state: "checked", card_id: 1 }],
       cards: [{ id: 1, state: "answered" }],
     });
+  });
+
+  it("reports an update that failed at a terminal before it answers, and begins nothing over it", async () => {
+    const { door, paths, units } = await running();
+    // `bumbo update v0.2.0` failed, less than a minute ago.
+    const failed = updateIs(paths, { state: "failed", step: "2", reason: REASON });
+
+    expect(said(await press(door, UPDATE))).toEqual(receipt("This card is out of date."));
+
+    expect(shown(door)).toEqual([[FAILED], [PINGED, "Try again"]]);
+    expect(readUpdate(paths.state)).toEqual(failed);
+    expect(units.started).toEqual([]);
   });
 
   it("on the card of a release older than the one that runs is refused, and the card loses its buttons", async () => {
@@ -318,7 +366,7 @@ describe("Update", () => {
     db.close();
     const { door, paths } = await running({ paths: first.paths, door: first.door, published: [] });
 
-    expect(said(await press(door, UPDATE))).toEqual([["ack", "This card is out of date."]]);
+    expect(said(await press(door, UPDATE))).toEqual(receipt("This card is out of date."));
 
     expect(shown(door)).toEqual([[OFFER]]);
     expect(readUpdate(paths.state)).toBeUndefined();
@@ -358,7 +406,7 @@ describe("an update that ended", () => {
     expect(shown(door)).toEqual([[FAILED], [PINGED, "Try again"]]);
     expect(door.posts("brief")).toEqual([]);
 
-    expect(said(await press(door, TRY_AGAIN))).toEqual([["ack", UPDATING]]);
+    expect(said(await press(door, TRY_AGAIN))).toEqual(receipt(UPDATING));
 
     const second = await begun(paths);
     expect(second).toMatchObject({ state: "running", step: "1", attempts: 0, runs: 0 });
@@ -418,7 +466,7 @@ describe("an update that ended", () => {
 
     expect(shown(door)).toEqual([[FAILED], [PINGED, "Install anyway"]]);
 
-    expect(said(await press(door, INSTALL_ANYWAY))).toEqual([["ack", UPDATING]]);
+    expect(said(await press(door, INSTALL_ANYWAY))).toEqual(receipt(UPDATING));
 
     expect(await begun(paths)).toMatchObject({ state: "running", step: "1", skipModelCheck: true });
     expect(units.started).toHaveLength(2);
@@ -478,11 +526,25 @@ describe("an update that ended", () => {
     const failed = fails(paths, units);
     await passes(clock, MINUTE);
 
-    expect(said(await press(door, UPDATE))).toEqual([["ack", "This card is out of date."]]);
-    expect(said(await press(door, NOT_NOW))).toEqual([["ack", "This card is out of date."]]);
+    expect(said(await press(door, UPDATE))).toEqual(receipt("This card is out of date."));
+    expect(said(await press(door, NOT_NOW))).toEqual(receipt("This card is out of date."));
 
     expect(shown(door)).toEqual([[FAILED], [PINGED, "Try again"]]);
     expect(readUpdate(paths.state)).toEqual(failed);
+  });
+
+  it("failed for more than the model check refuses an Install anyway an earlier card left", async () => {
+    const { door, paths, units, clock } = await running();
+    await press(door, UPDATE);
+    await begun(paths);
+    const failed = fails(paths, units);
+    await passes(clock, MINUTE);
+
+    expect(said(await press(door, INSTALL_ANYWAY))).toEqual(receipt("This card is out of date."));
+
+    expect(shown(door)).toEqual([[FAILED], [PINGED, "Try again"]]);
+    expect(readUpdate(paths.state)).toEqual(failed);
+    expect(units.started).toHaveLength(1);
   });
 
   it("failed is found by a start, which offers Install anyway only for a model check", async () => {
@@ -578,10 +640,8 @@ describe("an update that ended", () => {
 
     expect(said(await press(ran.door, TRY_AGAIN))).toEqual(NEWER_RUNS);
 
-    expect(shown(ran.door)).toEqual([
-      [FAILED],
-      [`Update to ${TAG} failed: ${REASON}. Still on ${NEWER}.`],
-    ]);
+    // The refusal takes the buttons and leaves the card its words.
+    expect(shown(ran.door)).toEqual([[FAILED], [FAILED]]);
     expect(readUpdate(ran.paths.state)).toEqual(before);
 
     const offered = await running();
@@ -608,6 +668,56 @@ describe("an update that ended", () => {
       { id: 2, subject: NEWER, state: "open" },
       { id: 3, kind: "update-failed", state: "void" },
     ]);
+  });
+});
+
+describe("a card Discord would not rewrite", () => {
+  /** Discord refuses the next rewrite of a message, and Bumbo's log says so. */
+  function refusesRewrite(door: FakeDoor) {
+    vi.spyOn(door, "edit").mockRejectedValueOnce(new Error("Unknown Message"));
+    return vi.spyOn(console, "error").mockImplementation(() => {});
+  }
+
+  it("is not asked about any more, and loses its buttons at the next press on it", async () => {
+    const { door, paths, bumbo } = await running();
+    const logged = refusesRewrite(door);
+
+    expect(said(await press(door, NOT_NOW))).toEqual(receipt(`Not installing ${TAG}.`));
+
+    expect(shown(door)).toEqual([[OFFER, "Update", "Not now"]]);
+    expect(logged).toHaveBeenCalledWith("Could not rewrite a release's card: Unknown Message");
+
+    expect(said(await press(door, UPDATE))).toEqual(receipt("This card is out of date."));
+
+    expect(shown(door)).toEqual([[OFFER]]);
+    expect(readUpdate(paths.state)).toBeUndefined();
+    await bumbo.close();
+    expect(recorded(paths.home)).toMatchObject({
+      releases: [{ tag: TAG, state: "declined" }],
+      cards: [{ id: 1, state: "answered" }],
+    });
+  });
+
+  it("has its update's end in a new message instead, once, with its line in #activity", async () => {
+    const { door, paths, units, clock, bumbo } = await running();
+    await press(door, UPDATE);
+    await begun(paths);
+    succeeds(paths, units);
+    refusesRewrite(door);
+
+    await passes(clock, MINUTE);
+    await passes(clock, MINUTE);
+
+    expect(shown(door)).toEqual([[UPDATING], [UPDATED]]);
+    expect(texts(door.posts("activity")).filter((line) => line === UPDATED)).toHaveLength(1);
+    await bumbo.close();
+    expect(recorded(paths.home)).toMatchObject({
+      releases: [{ tag: TAG, state: "checked", card_id: 2 }],
+      cards: [
+        { id: 1, kind: "update", state: "answered" },
+        { id: 2, kind: "update", state: "answered" },
+      ],
+    });
   });
 });
 
