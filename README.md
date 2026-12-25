@@ -45,7 +45,7 @@ A running Bumbo also asks GitHub every 30 minutes for the latest release of the 
 Update begins the update as `bumbo update` does, and the same card then says how it ended: a failed update comes with Try again, or with Install anyway when only the model check failed.
 `bumbo run` started while an update has the service down opens no database and connects to no Discord: it waits, and exits 75 once the update has left the steps that have the service down, so that systemd starts the release it left current.
 A pushed `v*` tag becomes that GitHub release through [`.github/workflows/release.yml`](.github/workflows/release.yml).
-It runs the release it is in with the Node installed beside the releases on the host, never the system's, and reads everything under the home directory of the user who runs it: the home in `~/home`, the bot token as `DISCORD_TOKEN` in `~/.config/bumbo/secrets.env`, and its state in `~/app/state`.
+`bin/bumbo` runs the release it is in with the Node installed beside the releases on the host, never the system's, and reads everything under the home directory of the user who runs it: the home in `~/home`, the bot token as `DISCORD_TOKEN` in `~/.config/bumbo/secrets.env`, and its state in `~/app/state`.
 A checkout has no such Node beside it, so it names its own in `BUMBO_NODE`.
 
 Daniel's steps for the install, in order and each with its command, and those to run Bumbo day to day are in [`deploy/RUNBOOK.md`](deploy/RUNBOOK.md).

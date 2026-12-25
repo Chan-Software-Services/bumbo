@@ -160,8 +160,6 @@ export interface UpdatesDeps {
   github: (repo: string) => GitHubApi;
 }
 
-export type Updates = ReturnType<typeof updates>;
-
 type RecentPosts = Awaited<ReturnType<Door["recentOwnPosts"]>>;
 
 /** A message's words without the mention a ping put before them. */
