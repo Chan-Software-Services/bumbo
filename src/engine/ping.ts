@@ -69,6 +69,10 @@ export function pinger({ store, home, door, clock }: PingerDeps) {
   const flush = (): Promise<void> => oneAtATime(send);
 
   return {
+    /**
+     * Posts `text` in `#needs-you`, with a mention of Daniel until the day's cap is reached, or
+     * holds it to the end of quiet hours.
+     */
     ping: (text: string): Promise<void> => {
       hold(text);
       return flush();
@@ -84,6 +88,7 @@ export function pinger({ store, home, door, clock }: PingerDeps) {
         if (quiet(now)) hold(later);
         return ref;
       }),
+    /** Sends what is held, when it may be. */
     flush,
   };
 }

@@ -169,7 +169,7 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
     board: shown,
     talk: talk.message,
     selfCheck,
-    release: releases.press,
+    releasePress: releases.press,
   });
   // The events being answered, each of which may still have the store to write.
   const answering = new Set<Promise<unknown>>();
