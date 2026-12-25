@@ -91,6 +91,9 @@ Code, tests, documents and messages use these words, and a new concept is added 
 
 - **The agent team**: Daniel's own agents that build and review Bumbo's code, its builders among them; not part of Bumbo.
 - **Updater**: the plain code that offers each release as a card.
+- **Release check**: the updater asking GitHub, at start and every 30 minutes, for the latest release; it offers one that is above the running release and above every release the database has a row for, a declined one included.
+- **Update card**: the message in `#needs-you` that offers one release with Update and Not now, and is rewritten in place as its update begins and ends.
+- **Failure card**: the message that says an update failed and why, with Try again, or Install anyway when only the model check failed; from then on it is the release's card, which the next outcome rewrites.
 - **Supervisor**: the plain code outside the engine that installs an approved release, waits for its self-check, and puts the previous release back when it fails.
 - **Update**: one approved change of the host from the release it runs to another, recorded in `app/state/update.json` from its approval to its outcome, `checked` or `failed`.
 - **Step**: one part of an update that the supervisor names in `update.json` before it begins it, so that a supervisor started again decides from the disk whether that part is made.
@@ -99,6 +102,7 @@ Code, tests, documents and messages use these words, and a new concept is added 
 - **Update lock**: the lock under which an update is begun, so that two approvals at once begin one update: `update.json` is read, and a fresh one written, only while it is held, and no network call is made under it.
 - **Rollback**: step 5 of an update, in which the supervisor puts the previous release and, when it must, the database's copy back after a failure.
 - **Restore marker**: the mark a rollback writes into its copy of the saved database, by which the supervisor reads from `bumbo.db` itself whether that copy is the one in place.
+- To **wait out** an update: what a start of the engine does while an update has the service down; it opens no database and no door, keeps the supervisor unit loaded, and exits 75 when the update is over, so that systemd starts the release the update left.
 - **Self-check**: what every start of a release runs to show that the door and the model work and that the harness is safe.
 - **Tool probe**: the part of the self-check that asks a session to read a file of the host, which it must not be able to do.
 - **Canary**: the file of random characters the tool probe asks a session to read; a reply that holds them fails the probe.
