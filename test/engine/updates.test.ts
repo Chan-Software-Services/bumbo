@@ -621,6 +621,19 @@ describe("an update that ended", () => {
     });
   });
 
+  it("failed after its tag moved has Try again ask for the commit that failed", async () => {
+    const { door, paths, units, clock } = await running();
+    const moved = "fedcba0987654321fedcba0987654321fedcba09";
+    // `bumbo update v0.2.0`, after the tag offered at `SHA` moved.
+    updateIs(paths, { commit: moved, state: "failed", step: "1", reason: REASON });
+    await passes(clock, MINUTE);
+
+    await press(door, TRY_AGAIN);
+
+    expect(await begun(paths)).toMatchObject({ state: "running", commit: moved });
+    expect(units.started).toEqual([{ tag: TAG, from: FROM }]);
+  });
+
   it("failed is reported in a card of its own when the bot never offered its release", async () => {
     const { door, paths, units, clock, bumbo } = await running({ published: [] });
     updateIs(paths);

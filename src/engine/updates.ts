@@ -365,20 +365,22 @@ export function updates(deps: UpdatesDeps) {
   function writeRow(update: Update): ReleaseRow {
     const releaseState = update.state === "running" ? "installing" : update.state;
     const row = db
-      .prepare("SELECT state, reason, update_id FROM releases WHERE tag = ?")
+      .prepare("SELECT commit_sha, state, reason, update_id FROM releases WHERE tag = ?")
       .get(update.tag);
     if (!row) {
       db.prepare(
         "INSERT INTO releases (tag, commit_sha, state, reason, update_id, at) VALUES (?, ?, ?, ?, ?, ?)",
       ).run(update.tag, update.commit, releaseState, update.reason, update.updateId, stamp());
     } else if (
+      // The tag may have moved since the row was written, and Try again asks for the row's commit.
+      row.commit_sha !== update.commit ||
       row.state !== releaseState ||
       row.reason !== update.reason ||
       row.update_id !== update.updateId
     ) {
       db.prepare(
-        "UPDATE releases SET state = ?, reason = ?, update_id = ?, at = ? WHERE tag = ?",
-      ).run(releaseState, update.reason, update.updateId, stamp(), update.tag);
+        "UPDATE releases SET commit_sha = ?, state = ?, reason = ?, update_id = ?, at = ? WHERE tag = ?",
+      ).run(update.commit, releaseState, update.reason, update.updateId, stamp(), update.tag);
     }
     return rowOf(update.tag) as ReleaseRow;
   }
