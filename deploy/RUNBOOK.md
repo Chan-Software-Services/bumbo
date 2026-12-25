@@ -85,7 +85,9 @@ In the Bumbo server, run the slash command:
 
 The answer is shown to you alone.
 It ends with `Walk passed: the answer names the open count (<n>) and the oldest open item's number (<m>).`, which `#activity` holds too.
-A line that starts with `Walk failed:` names what the answer left out: a number counts only where it stands in a sentence, not as the marker of a line in a list or within a day or a time.
+The walk asks for one line of the answer to read `Open: <n>. Oldest: #<m>.`, or `Open: 0. Oldest: none.` when nothing is open.
+The code checks that line and reads nothing else of the answer, so a passed walk says nothing about the words around it.
+A line that starts with `Walk failed:` says whether the answer's line is missing, stands more than once or holds a wrong number.
 Read the answer above that line and run the walk once more, since a model words an answer differently each time.
 A line that starts with `Walk not run:` says why, and `Walk: the model turn failed (<kind>).` says that the harness gave no answer.
 On either of those, or on a second `Walk failed:`, run `/bumbo status` and "Check the host" below, then switch the harness as "When talking stops" below says and run the walk again.

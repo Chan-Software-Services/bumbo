@@ -287,10 +287,10 @@ export async function devRun(server: Server, bench: Bench): Promise<void> {
 
     await ask("/todo list", { kind: "command", name: "todo", subcommand: "list", options: {} });
 
-    // Items 1, 3 and 4 are open by now, which is what the scripted answer has to name.
+    // Items 1, 3 and 4 are open by now, which is what the scripted answer's line has to hold.
     opencode.script({
       calls: [{ tool: "home_index", args: {} }],
-      reply: "You have 3 open items. The oldest is number 1, Water the fern: do it next.",
+      reply: "Water the fern has waited longest: do it next.\nOpen: 3. Oldest: #1.",
     });
     const walk = await ask("/bumbo walk", {
       kind: "command",

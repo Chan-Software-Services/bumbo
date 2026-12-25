@@ -36,6 +36,15 @@ const walked = (answer: string, line: string) => [
   ["followUp", `${answer}\n\n${line}`],
 ];
 
+/** The line a right answer about `threeOpen` holds. */
+const RIGHT = "Open: 3. Oldest: #2.";
+
+const NO_LINE = "the answer has no `Open: <n>. Oldest: #<m>.` line";
+const TWO_LINES = "the answer has more than one `Open: <n>. Oldest: #<m>.` line";
+const COUNT = "the open count (3)";
+const NUMBER = "the oldest open item's number (2)";
+const wrong = (what: string) => `the answer's line does not hold ${what}`;
+
 describe("/bumbo walk with the scripted model", () => {
   async function scripted(reply: string) {
     const opencode = await scriptedOpencode();
@@ -48,8 +57,8 @@ describe("/bumbo walk with the scripted model", () => {
     return { door, opencode };
   }
 
-  it("passes when the answer names the open count and the oldest open item's number", async () => {
-    const answer = "3 items are open. The oldest is number 2, Glue: do it next.";
+  it("passes when the answer's line holds the open count and the oldest item's number", async () => {
+    const answer = `${RIGHT}\nGlue has waited longest: do it next.`;
     const { door, opencode } = await scripted(answer);
 
     expect(await walk(door)).toEqual(walked(answer, PASSED));
@@ -61,10 +70,10 @@ describe("/bumbo walk with the scripted model", () => {
     expect(opencode.offered().sort()).toEqual(["home_index", "status", "todo_list"]);
   });
 
-  it("fails naming what the answer leaves out", async () => {
-    const answer = "3 items are open. Glue has waited longest: do it next.";
+  it("fails an answer without the line", async () => {
+    const answer = "3 items are open. The oldest is number 2, Glue: do it next.";
     const { door } = await scripted(answer);
-    const failed = "Walk failed: the answer does not name the oldest open item's number (2).";
+    const failed = `Walk failed: ${NO_LINE}.`;
 
     expect(await walk(door)).toEqual(walked(answer, failed));
 
@@ -82,76 +91,39 @@ describe("the check of a walk's answer", () => {
   }
 
   it.each([
-    ["Number 2 is the oldest. Do it next.", "the open count (3)"],
-    ["Things are fine.", "the open count (3) or the oldest open item's number (2)"],
-    // Neither number stands alone in a longer number, a day or a time.
-    [
-      "It is 2026-12-18, 12:30, and 23 things happened.",
-      "the open count (3) or the oldest open item's number (2)",
-    ],
-    ["Three are open, and the oldest is #2.", "the open count (3)"],
-    // Nor in a day as Bumbo and people write one.
-    ["Nothing since 2 Dec or 3 Dec.", "the open count (3) or the oldest open item's number (2)"],
-    [
-      "Glue has waited since Dec 2, Stamps since December 3.",
-      "the open count (3) or the oldest open item's number (2)",
-    ],
-    // Nor as the marker of a line in a list, which counts lines and not the to-do.
-    [
-      "Next:\n1. Rest\n2. Read\n3. Sleep",
-      "the open count (3) or the oldest open item's number (2)",
-    ],
-    [
-      "Next:\n 1) Rest\n 2) Read\n 3) Sleep",
-      "the open count (3) or the oldest open item's number (2)",
-    ],
-  ])("fails %j for %s", async (answer, missing) => {
-    expect(await answered(answer)).toBe(`Walk failed: the answer does not name ${missing}.`);
+    // Every right number stands in the prose, and the answer is wrong.
+    ["5 items are open: number 2 is the oldest, then 3 and 4.", NO_LINE],
+    ["Things are fine.", NO_LINE],
+    // The line stands by itself.
+    [`I would say ${RIGHT}`, NO_LINE],
+    [`${RIGHT}\n${RIGHT}`, TWO_LINES],
+    [`Open: 5. Oldest: #2.\n${RIGHT}`, TWO_LINES],
+    ["Open: 2. Oldest: #3.", wrong(`${COUNT} or ${NUMBER}`)],
+    ["Open: 5. Oldest: #2.", wrong(COUNT)],
+    ["Open: 3. Oldest: #4.", wrong(NUMBER)],
+    ["Open: 3. Oldest: none.", wrong(NUMBER)],
+  ])("fails %j: %s", async (answer, why) => {
+    expect(await answered(answer)).toBe(`Walk failed: ${why}.`);
   });
 
   it.each([
-    "Open: 3. Oldest: #2.",
-    "There are 3 open items; item 2 (Glue) is the oldest.",
-    "**3** open, oldest is 2.",
-    // A list whose lines say both, beside their markers.
-    "1. Open: 3\n2. Oldest: number 2",
+    RIGHT,
+    // What stands around the line is not read, whatever else it names.
+    `Stamps (3) and the leaves (4) wait behind 2, of 17 ever.\n${RIGHT}\nDo 2 next.`,
+    `Here it is.\n   ${RIGHT}  \nDo 2 next.`,
   ])("passes %j", async (answer) => {
     expect(await answered(answer)).toBe(PASSED);
   });
 });
 
-describe("a walk of a to-do whose count and oldest number are one number", () => {
-  async function answered(answer: string) {
-    const harness = fakeHarness();
-    const dir = home();
-    addAt(dir, at(17, "12:00"), ["Oil the gate", "Glue", "Stamps"]);
-    const { door } = await start(dir, fakeClock(at(18, "09:00")), { harness });
-    await command(door, "todo", "done", { numbers: "1" });
-    harness.script(() => answer);
-    return walk(door);
-  }
-
-  it("passes when the answer names it for each", async () => {
-    const answer = "2 items are open, and the oldest is number 2.";
-    const passed =
-      "Walk passed: the answer names the open count (2) and the oldest open item's number (2).";
-
-    expect(await answered(answer)).toEqual(walked(answer, passed));
-  });
-
-  it("fails when the answer names it once", async () => {
-    const answer = "2 items are open.";
-    const failed =
-      "Walk failed: the answer does not name the open count (2) and the oldest open item's number (2) each.";
-
-    expect(await answered(answer)).toEqual(walked(answer, failed));
-  });
-});
-
 describe("a walk of a to-do with nothing open", () => {
   it.each([
-    ["0 items are open.", "Walk passed: the answer names the open count (0), and nothing is open."],
-    ["Nothing is open.", "Walk failed: the answer does not name the open count (0)."],
+    [
+      "Open: 0. Oldest: none.",
+      "Walk passed: the answer names the open count (0), and nothing is open.",
+    ],
+    ["Nothing is open: 0 items.", `Walk failed: ${NO_LINE}.`],
+    ["Open: 0. Oldest: #1.", `Walk failed: ${wrong("`none` for the oldest item")}.`],
   ])("answers %j with %j", async (answer, line) => {
     const harness = fakeHarness();
     const { door } = await start(home(), fakeClock(at(18, "09:00")), { harness });
@@ -215,10 +187,10 @@ describe("a walk beside Daniel's conversations", () => {
       ] as const) {
         tried.push((await call(tool, args)).isError);
       }
-      return "3 open, oldest 2.";
+      return RIGHT;
     });
 
-    expect(await walk(door)).toEqual(walked("3 open, oldest 2.", PASSED));
+    expect(await walk(door)).toEqual(walked(RIGHT, PASSED));
 
     expect(tried).toEqual([true, true, true, true, true]);
   });
@@ -228,10 +200,10 @@ describe("a walk beside Daniel's conversations", () => {
     const { door } = await threeOpen({ harness });
     harness.script(async () => {
       await command(door, "todo", "done", { numbers: "2, 3" });
-      return "3 open, oldest 2.";
+      return RIGHT;
     });
 
-    expect(await walk(door)).toEqual(walked("3 open, oldest 2.", PASSED));
+    expect(await walk(door)).toEqual(walked(RIGHT, PASSED));
   });
 
   it("is checked against the to-do as its turn ended when the answer names that one", async () => {
@@ -239,12 +211,12 @@ describe("a walk beside Daniel's conversations", () => {
     const { door } = await threeOpen({ harness });
     harness.script(async () => {
       await command(door, "todo", "done", { numbers: "2, 3" });
-      return "1 open, oldest 4.";
+      return "Open: 1. Oldest: #4.";
     });
     const passed =
       "Walk passed: the answer names the open count (1) and the oldest open item's number (4).";
 
-    expect(await walk(door)).toEqual(walked("1 open, oldest 4.", passed));
+    expect(await walk(door)).toEqual(walked("Open: 1. Oldest: #4.", passed));
   });
 
   it("waits behind a conversation, and says that Bumbo stopped when its turn never came", async () => {
