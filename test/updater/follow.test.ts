@@ -1,27 +1,21 @@
 import { rmSync } from "node:fs";
-import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import type { Paths } from "../../src/cli/paths.ts";
 import { followUpdate } from "../../src/updater/follow.ts";
-import { freshUpdate, type Update, writeUpdate } from "../../src/updater/update.ts";
-import { type FakeHost, FROM, fakeHost, installed, made, TAG } from "../support/updater.ts";
+import { type Update, writeUpdate } from "../../src/updater/update.ts";
+import {
+  earlier,
+  type FakeHost,
+  FROM,
+  fakeHost,
+  installed,
+  made,
+  settled,
+  TAG,
+  updateFile,
+} from "../support/updater.ts";
 
 /** An update to `TAG` as it began, unless `change` says other. */
-const update = (change: Partial<Update> = {}): Update => ({
-  ...freshUpdate({
-    tag: TAG,
-    commit: "a1".repeat(20),
-    from: FROM,
-    skipModelCheck: false,
-    updateId: "update-1",
-    attemptId: "attempt-0",
-    at: new Date("2026-01-01T00:00:00Z"),
-  }),
-  ...change,
-});
-
-/** Lets what is under way run until it waits for the clock or for nothing. */
-const settled = () => new Promise((resolve) => setImmediate(resolve));
+const update = (change: Partial<Update> = {}): Update => earlier(TAG, { step: "1", ...change });
 
 /** A root whose `update.json` is `first`, and one following its update to `TAG`. */
 async function following(first: Update, prepare: (fake: FakeHost) => void = () => {}) {
@@ -60,8 +54,6 @@ async function following(first: Update, prepare: (fake: FakeHost) => void = () =
     },
   };
 }
-
-const file = (paths: Paths) => join(paths.state, "update.json");
 
 describe("following an update", () => {
   it("starts its supervisor unit once and says each step it reads, until it is checked", async () => {
@@ -168,12 +160,29 @@ describe("following an update", () => {
 
     expect(followed.said).toEqual([
       "step 1",
-      "the supervisor was not started, and is tried again: systemctl --user exited 1: no bus",
+      "the supervisor's unit could not be looked at, and is at the next read: systemctl --user exited 1: no bus",
     ]);
 
     await followed.read();
 
     expect(followed.fake.unitsStarted).toEqual([{ tag: TAG, from: FROM }]);
+  });
+
+  it("does not say of a unit that may be running that it was not started", async () => {
+    const followed = await following(update({ step: "3-copy" }), (fake) => {
+      fake.unitsLoaded.add(TAG);
+      fake.faults.unitLoaded = [new Error("systemctl --user exited 1: no bus")];
+    });
+
+    expect(followed.said).toEqual([
+      "step 3-copy",
+      "the supervisor's unit could not be looked at, and is at the next read: systemctl --user exited 1: no bus",
+    ]);
+
+    await followed.read();
+
+    expect(followed.said).toHaveLength(2);
+    expect(followed.fake.unitsStarted).toEqual([]);
   });
 
   it("takes a start refused because the unit exists for the unit running", async () => {
@@ -200,12 +209,32 @@ describe("following an update", () => {
 
     expect(followed.fake.stopped).toEqual([{ name: "unitLoaded", at: 120_000 }]);
     expect(followed.said.at(-1)).toBe(
-      "the supervisor was not started, and is tried again: the look at the supervisor unit took longer than 2 minutes",
+      "the supervisor's unit could not be looked at, and is at the next read: the look at the supervisor unit took longer than 2 minutes",
     );
 
     await followed.read();
 
     expect(followed.fake.unitsStarted).toEqual([{ tag: TAG, from: FROM }]);
+  });
+
+  it("says so when the update ended unseen and another to its tag began, and follows that one", async () => {
+    const followed = await following(update({ step: "2" }));
+    const second = update({ updateId: "update-2", attemptId: "attempt-1", step: "2" });
+
+    // Between two reads the first update failed, and a second to the tag was begun.
+    await followed.read(second);
+
+    expect(followed.said).toEqual([
+      "step 2",
+      "the supervisor is started",
+      "the update ended, and another to v0.3.0 has begun, which is followed",
+      "step 2",
+    ]);
+    expect(followed.end()).toBeUndefined();
+
+    await followed.read({ ...second, step: "4", state: "checked" });
+
+    expect(followed.end()).toEqual({ ...second, step: "4", state: "checked" });
   });
 
   it("fails once update.json records the update no more", async () => {
@@ -218,7 +247,7 @@ describe("following an update", () => {
 
   it("fails once there is no update.json", async () => {
     const followed = await following(update());
-    rmSync(file(followed.paths));
+    rmSync(updateFile(followed.paths));
 
     await followed.read();
 

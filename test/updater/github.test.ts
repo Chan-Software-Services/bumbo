@@ -1,3 +1,4 @@
+import { type AddressInfo, createServer } from "node:net";
 import { describe, expect, it } from "vitest";
 import { gitHubApi } from "../../src/updater/github.ts";
 import { fakeGitHub, REPO } from "../support/github.ts";
@@ -11,6 +12,8 @@ describe("the GitHub API client", () => {
 
     const commit = await gitHubApi(REPO, { api: fake.url }).commitOf("v0.3.0");
 
+    // The made-up API has the tag annotated, with an object of its own, and its release cut from
+    // `dev`: only this address follows the tag to its commit.
     expect(commit).toBe(SHA);
     expect(fake.asked).toEqual([`/repos/${REPO}/commits/v0.3.0`]);
     expect(fake.headers[0]).not.toHaveProperty("authorization");
@@ -79,10 +82,30 @@ describe("the GitHub API client", () => {
     ).rejects.toThrow("GitHub did not answer in 0.05 seconds");
   });
 
-  it("fails when GitHub cannot be reached", async () => {
-    // Nothing listens on the discard port of this machine.
-    const api = gitHubApi(REPO, { api: "http://127.0.0.1:9" });
+  it("fails, saying why, when GitHub cannot be reached", async () => {
+    const port = await closedPort();
+    const api = gitHubApi(REPO, { api: `http://127.0.0.1:${port}` });
 
-    await expect(api.commitOf("v0.3.0")).rejects.toThrow(/^GitHub could not be reached: /);
+    await expect(api.commitOf("v0.3.0")).rejects.toThrow(
+      `GitHub could not be reached: connect ECONNREFUSED 127.0.0.1:${port}`,
+    );
+  });
+
+  it("says why of each address, when it is reached at none of several", async () => {
+    // A name with an address or more: where it has several, the failure is one of each.
+    const api = gitHubApi(REPO, { api: `http://localhost:${await closedPort()}` });
+
+    await expect(api.commitOf("v0.3.0")).rejects.toThrow(
+      /^GitHub could not be reached: connect ECONNREFUSED /,
+    );
   });
 });
+
+/** A port of this machine that nothing listens on: one that was listened on, and is no more. */
+async function closedPort(): Promise<number> {
+  const server = createServer();
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  await new Promise((resolve) => server.close(resolve));
+  return port;
+}

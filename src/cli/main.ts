@@ -12,7 +12,6 @@ import { claudeCodeHarness } from "../harness/claude-code/claude-code.ts";
 import { opencodeHarness } from "../harness/opencode/opencode.ts";
 import type { HarnessFactory } from "../harness/port.ts";
 import { assertHome, type Home, openHome } from "../home/home.ts";
-import { parseSettings, SETTINGS_PATH } from "../home/settings.ts";
 import { openStore, type Store, StoreHeld } from "../store/store.ts";
 import { openTodo } from "../todo/todo.ts";
 import { beginUpdate } from "../updater/begin.ts";
@@ -20,7 +19,7 @@ import { followUpdate } from "../updater/follow.ts";
 import { gitHubApi } from "../updater/github.ts";
 import type { ServiceController } from "../updater/port.ts";
 import { supervise } from "../updater/supervisor.ts";
-import { programs, systemdService, systemHost } from "../updater/system.ts";
+import { programs, releaseRepo, systemdService, systemHost } from "../updater/system.ts";
 import { readUpdate, type Update } from "../updater/update.ts";
 import { doctor } from "./doctor.ts";
 import { type Paths, pathsOf } from "./paths.ts";
@@ -211,8 +210,7 @@ async function update(at: Surroundings, tag: string): Promise<number> {
   const paths = pathsOf(at.root);
   if (!underWay(readUpdate(paths.state), tag)) {
     // GitHub is asked before the lock is taken: the lock is held for no network call.
-    const settings = parseSettings(readFileSync(join(paths.home, SETTINGS_PATH), "utf8"));
-    const commit = await gitHubApi(settings.releaseRepo, { api: at.github }).commitOf(tag);
+    const commit = await gitHubApi(releaseRepo(paths), { api: at.github }).commitOf(tag);
     if (commit === undefined) throw new Refused(`No release ${tag} on GitHub.`);
     const begun = beginUpdate(
       paths,

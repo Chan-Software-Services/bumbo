@@ -8,8 +8,12 @@ const TIMEOUT_MS = 30_000;
 const Latest = z.object({ tag_name: z.string().min(1), html_url: z.string().min(1) });
 const Commit = z.object({ sha: z.string().regex(/^[0-9a-f]{40}$/) });
 
+/** Why a request failed: one tried at several addresses failed at each, and says nothing itself. */
+const why = (cause: unknown): string =>
+  cause instanceof AggregateError ? cause.errors.map(said).join("; ") : said(cause);
+
 /** A release as GitHub has it published. */
-export interface Published {
+export interface PublishedRelease {
   tag: string;
   /** The address of the release's page. */
   page: string;
@@ -17,7 +21,7 @@ export interface Published {
 
 export interface GitHubApi {
   /** The latest published release, or undefined when none is published. */
-  latest(): Promise<Published | undefined>;
+  latest(): Promise<PublishedRelease | undefined>;
   /**
    * The commit `tag` is at, an annotated tag followed to its commit, or undefined when GitHub has
    * no such tag. Never the release's `target_commitish`, which is usually a branch's name.
@@ -56,7 +60,7 @@ export function gitHubApi(
     } catch (error) {
       if (limit.aborted) throw new Error(`GitHub did not answer in ${timeoutMs / 1000} seconds`);
       if (error instanceof TypeError) {
-        throw new Error(`GitHub could not be reached: ${said(error.cause ?? error)}`);
+        throw new Error(`GitHub could not be reached: ${why(error.cause ?? error)}`);
       }
       throw error;
     }

@@ -145,13 +145,16 @@ export async function copyWhole(
   }
 }
 
+/** How long systemd is given to answer one thing asked of it. */
+export const SYSTEMD_ANSWERS_IN = 2 * MINUTE;
+
 /** Asks systemd one thing of the service, `what`, and gives it two minutes to answer. */
 export function ask<T>(
   start: Start,
   what: string,
   of: (service: ServiceController, signal: AbortSignal) => Promise<T>,
 ): Promise<T> {
-  return start.limited(2 * MINUTE, what, (signal) => of(start.host.service, signal));
+  return start.limited(SYSTEMD_ANSWERS_IN, what, (signal) => of(start.host.service, signal));
 }
 
 /** Stops the service: nothing writes to the database once it has. */

@@ -1,52 +1,36 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { main, type Surroundings } from "../../src/cli/main.ts";
 import type { Paths } from "../../src/cli/paths.ts";
-import { freshUpdate, type Update, writeUpdate } from "../../src/updater/update.ts";
+import { type Update, writeUpdate } from "../../src/updater/update.ts";
 import { type FakeGitHub, fakeGitHub, REPO } from "../support/github.ts";
 import { emptyDir } from "../support/home.ts";
 import {
+  earlier,
   type FakeHost,
   FROM,
   fakeHost,
   installed,
+  type LockHolder,
   lockFree,
   lockHolder,
   made,
+  settled,
   TAG,
+  UUID,
+  updateFile,
   updateOf,
 } from "../support/updater.ts";
 
 /** The commit the made-up API has the tag at. */
 const SHA = "c3".repeat(20);
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-
-const file = (paths: Paths) => join(paths.state, "update.json");
-const bytes = (paths: Paths) => readFileSync(file(paths), "utf8");
+const bytes = (paths: Paths) => readFileSync(updateFile(paths), "utf8");
 /** `update.json` as a second process writes it. */
 const written = (update: Update) => `${JSON.stringify(update, null, 2)}\n`;
-
-/** An update as one that began earlier left it: under way, to `tag`, unless `change` says other. */
-const earlier = (tag: string, change: Partial<Update> = {}): Update => ({
-  ...freshUpdate({
-    tag,
-    commit: "b2".repeat(20),
-    from: FROM,
-    skipModelCheck: false,
-    updateId: "update-1",
-    attemptId: "attempt-0",
-    at: new Date("2026-01-01T00:00:00Z"),
-  }),
-  step: "2",
-  ...change,
-});
-
-/** Lets what is under way run until it waits for the clock or for nothing. */
-const settled = () => new Promise((resolve) => setImmediate(resolve));
 
 let github: FakeGitHub;
 
@@ -62,8 +46,7 @@ beforeEach(async () => {
  * `update`, or that has none; and its fake controller, which no command here clones through.
  */
 function host(update?: Update): { paths: Paths; fake: FakeHost } {
-  const paths = installed(update ?? earlier(TAG));
-  if (!update) rmSync(file(paths));
+  const paths = installed(update);
   mkdirSync(join(paths.home, "settings"));
   writeFileSync(join(paths.home, "settings/bumbo.json"), JSON.stringify({ releaseRepo: REPO }));
   const fake = fakeHost(paths, {
@@ -94,9 +77,12 @@ function update(
     out,
     err,
     code,
-    /** Resolves once the command has looked at the supervisor unit and waits for its next read. */
+    /**
+     * Resolves once the command has looked at the supervisor unit and waits for its next read. Its
+     * wait for the lock holds this process up, so the time allowed is past the longest one here.
+     */
     async following() {
-      await vi.waitFor(() => expect(made(fake)).toContain("unitLoaded"));
+      await vi.waitFor(() => expect(made(fake)).toContain("unitLoaded"), { timeout: 10_000 });
       await settled();
     },
     /** Lets the five seconds to the next read pass, `update.json` being `next` by then. */
@@ -153,7 +139,7 @@ describe("bumbo update", () => {
     expect(await command.code).toBe(1);
     expect(command.err).toEqual(["No release v0.9.0 on GitHub."]);
     expect(command.out).toEqual([]);
-    expect(existsSync(file(at.paths))).toBe(false);
+    expect(existsSync(updateFile(at.paths))).toBe(false);
     expect(made(at.fake)).toEqual([]);
   });
 
@@ -182,7 +168,7 @@ describe("bumbo update", () => {
 
     expect(await command.code).toBe(1);
     expect(command.err).toEqual([`${FROM} is already the current release; run bumbo doctor.`]);
-    expect(existsSync(file(at.paths))).toBe(false);
+    expect(existsSync(updateFile(at.paths))).toBe(false);
     expect(made(at.fake)).toEqual([]);
   });
 
@@ -265,6 +251,20 @@ describe("bumbo update, with an update under way", () => {
   });
 });
 
+/**
+ * Starts `bumbo update` with its own wait for the lock, which `holder` lets go two seconds after
+ * the command has GitHub's answer: far longer than the command takes to reach the lock, and far
+ * shorter than the half minute it waits there.
+ */
+async function updateAsHeld(at: { paths: Paths; fake: FakeHost }, holder: LockHolder) {
+  const answer = github.hold();
+  const command = update(at, TAG);
+  await github.waiting();
+  await holder.letGoAfter(2000);
+  answer();
+  return command;
+}
+
 describe("bumbo update and the update lock", () => {
   it("asks GitHub before it takes the lock", async () => {
     const at = host();
@@ -274,7 +274,7 @@ describe("bumbo update and the update lock", () => {
     await github.waiting();
 
     expect(lockFree(at.paths)).toBe(true);
-    expect(existsSync(file(at.paths))).toBe(false);
+    expect(existsSync(updateFile(at.paths))).toBe(false);
 
     answer();
     await command.following();
@@ -291,7 +291,7 @@ describe("bumbo update and the update lock", () => {
     expect(await command.code).toBe(1);
     expect(command.err).toEqual([`Another update is starting; run bumbo update ${TAG} again.`]);
     expect(command.out).toEqual([]);
-    expect(existsSync(file(at.paths))).toBe(false);
+    expect(existsSync(updateFile(at.paths))).toBe(false);
     expect(made(at.fake)).toEqual([]);
   });
 
@@ -312,9 +312,9 @@ describe("bumbo update and the update lock", () => {
     const at = host();
     // Written as the lock goes, so only one that waited for the lock reads it.
     const began = earlier(TAG, { step: "1" });
-    const holder = await lockHolder(at.paths, { forMs: 400, thenWrites: began });
+    const holder = await lockHolder(at.paths, { thenWrites: began });
 
-    const command = update(at, TAG);
+    const command = await updateAsHeld(at, holder);
     await command.following();
     await holder.ended;
 
@@ -329,9 +329,9 @@ describe("bumbo update and the update lock", () => {
   it("waits for the lock, and refuses when its holder began an update to another tag", async () => {
     const at = host();
     const began = earlier("v0.2.0", { step: "1" });
-    const holder = await lockHolder(at.paths, { forMs: 400, thenWrites: began });
+    const holder = await lockHolder(at.paths, { thenWrites: began });
 
-    const command = update(at, TAG);
+    const command = await updateAsHeld(at, holder);
 
     expect(await command.code).toBe(1);
     await holder.ended;
@@ -359,7 +359,7 @@ describe("bumbo update, as the wrapper runs it", () => {
     program("systemctl", [`echo "$*" >> "${dir}/systemctl.asked"`, "echo not-found"]);
     program("systemd-run", [
       `echo "$*" >> "${dir}/systemd-run.asked"`,
-      `mv "${checked}" "${file(paths)}"`,
+      `mv "${checked}" "${updateFile(paths)}"`,
     ]);
 
     const child = spawn(WRAPPER, ["update", TAG], {

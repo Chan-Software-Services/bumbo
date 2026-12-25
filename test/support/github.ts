@@ -5,6 +5,8 @@ import { afterEach } from "vitest";
 
 /** The repository whose releases the made-up API holds. */
 export const REPO = "made-up/bumbo";
+/** The object of every tag the made-up API holds, each being annotated: never a tag's commit. */
+export const TAG_OBJECT = "7a".repeat(20);
 
 export interface FakeGitHub {
   /** The address a client is given in place of GitHub's own. */
@@ -13,7 +15,10 @@ export interface FakeGitHub {
   asked: string[];
   /** What each request said of itself. */
   headers: Record<string, string | string[] | undefined>[];
-  /** Publishes a release under `tag`, at the commit `sha`; the last one published is the latest. */
+  /**
+   * Publishes a release under `tag`, an annotated tag at the commit `sha`, cut from the branch
+   * `dev`; the last one published is the latest.
+   */
   publish(tag: string, sha: string): void;
   /** Keeps every answer back until what it returns is called. */
   hold(): () => void;
@@ -54,6 +59,17 @@ export async function fakeGitHub(): Promise<FakeGitHub> {
         tag_name: latest.tag,
         target_commitish: "dev",
         html_url: `https://github.com/${REPO}/releases/tag/${latest.tag}`,
+      });
+    }
+    if (rest?.startsWith("git/ref/tags/")) {
+      const tag = decodeURIComponent(rest.slice("git/ref/tags/".length));
+      if (!releases.some((one) => one.tag === tag)) {
+        return send(response, 404, { message: "Not Found" });
+      }
+      // Every tag here is an annotated one: the reference names the tag's object, not its commit.
+      return send(response, 200, {
+        ref: `refs/tags/${tag}`,
+        object: { type: "tag", sha: TAG_OBJECT },
       });
     }
     if (rest?.startsWith("commits/")) {

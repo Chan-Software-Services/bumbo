@@ -58,8 +58,32 @@ export function freshTo(repo: ReleaseRepo, tag: keyof ReleaseRepo["commits"] = T
   });
 }
 
-/** A root as the install leaves it, running `FROM`, whose `update.json` is `update`. */
-export function installed(update: Update): Paths {
+/** An update as one that began earlier left it: under way, to `tag`, unless `change` says other. */
+export const earlier = (tag: string, change: Partial<Update> = {}): Update => ({
+  ...freshUpdate({
+    tag,
+    commit: "b2".repeat(20),
+    from: FROM,
+    skipModelCheck: false,
+    updateId: "update-1",
+    attemptId: "attempt-0",
+    at: new Date("2026-01-01T00:00:00Z"),
+  }),
+  step: "2",
+  ...change,
+});
+
+/** An id as a beginning update makes up for itself. */
+export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+/** Lets what is under way run until it waits for the clock or for nothing. */
+export const settled = () => new Promise((resolve) => setImmediate(resolve));
+
+/**
+ * A root as the install leaves it, running `FROM`, whose `update.json` is `update`, or that has
+ * none.
+ */
+export function installed(update?: Update): Paths {
   const paths = pathsOf(emptyDir());
   mkdirSync(join(paths.releases, FROM), { recursive: true });
   symlinkSync(join(paths.releases, FROM), paths.current);
@@ -70,9 +94,11 @@ export function installed(update: Update): Paths {
   database.exec("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
   database.exec("INSERT INTO cards VALUES ('before the update')");
   database.close();
-  writeUpdate(paths.state, update);
+  if (update) writeUpdate(paths.state, update);
   return paths;
 }
+
+export const updateFile = (paths: Paths) => join(paths.state, "update.json");
 
 export const databaseOf = (paths: Paths) => join(paths.home, "store/bumbo.db");
 
@@ -313,29 +339,42 @@ export async function supervised(fake: FakeHost, paths: Paths, tag: string = TAG
 const HOLDER = `
 import { writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-const [lockFile, forMs, updateFile, update] = process.argv.slice(1);
+const [lockFile, updateFile, update] = process.argv.slice(1);
 const lock = new DatabaseSync(lockFile);
 lock.exec("BEGIN EXCLUSIVE");
 console.log("held");
-if (forMs === "") setInterval(() => {}, 1000);
-else {
+// Held until it is killed, or for as long from now as its input then says.
+process.stdin.once("data", (ms) => {
   setTimeout(() => {
     if (update) writeFileSync(updateFile, update);
     lock.exec("COMMIT");
     lock.close();
-  }, Number(forMs));
-}
+    process.exit();
+  }, Number(ms));
+  console.log("counting");
+});
 `;
+
+export interface LockHolder {
+  /**
+   * Has the holder let the lock go `ms` from now, having first written its `thenWrites` as
+   * `update.json`; resolves once it counts them. One who then waits for the lock at once, as a
+   * waiter in this process must, its wait holding the process up, is waiting all the while.
+   */
+  letGoAfter(ms: number): Promise<void>;
+  kill(): Promise<void>;
+  /** Resolves once the holder is no more. */
+  ended: Promise<unknown>;
+}
 
 /**
  * A second process that takes the update lock as the spec words it, and is returned once it holds
- * it. It lets go after `forMs`, having first written `thenWrites` as `update.json`; with no
- * `forMs` it holds the lock until it is killed.
+ * it, which it does until it is killed or told to let go.
  */
 export async function lockHolder(
   paths: Paths,
-  { forMs, thenWrites }: { forMs?: number; thenWrites?: Update } = {},
-): Promise<{ kill(): Promise<void>; ended: Promise<unknown> }> {
+  { thenWrites }: { thenWrites?: Update } = {},
+): Promise<LockHolder> {
   const child = spawn(
     process.execPath,
     [
@@ -343,22 +382,29 @@ export async function lockHolder(
       "--eval",
       HOLDER,
       join(paths.state, "update-lock.db"),
-      forMs === undefined ? "" : String(forMs),
       join(paths.state, "update.json"),
       thenWrites ? `${JSON.stringify(thenWrites, null, 2)}\n` : "",
     ],
-    { stdio: ["ignore", "pipe", "inherit"] },
+    { stdio: ["pipe", "pipe", "inherit"] },
   );
   holders.push(child);
   const ended = once(child, "close");
-  await Promise.race([
-    once(child.stdout, "data"),
-    ended.then(() => {
-      throw new Error("the lock's holder ended before it held the lock");
-    }),
-  ]);
+  /** The holder's next word, which it has for each thing it has done. */
+  const said = (what: string) =>
+    Promise.race([
+      once(child.stdout, "data"),
+      ended.then(() => {
+        throw new Error(`the lock's holder ended before it ${what}`);
+      }),
+    ]);
+  await said("held the lock");
   return {
     ended,
+    letGoAfter: async (ms) => {
+      const counting = said("counted its hold");
+      child.stdin.write(`${ms}\n`);
+      await counting;
+    },
     kill: async () => {
       child.kill("SIGKILL");
       await ended;

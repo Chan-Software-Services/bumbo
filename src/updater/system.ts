@@ -291,14 +291,15 @@ export function systemDisk(): Disk {
   };
 }
 
+/** The repository of releases that the home's settings name, read anew at each call. */
+export const releaseRepo = (paths: Paths): string =>
+  parseSettings(readFileSync(join(paths.home, SETTINGS_PATH), "utf8")).releaseRepo;
+
 /** The host a supervisor run from the command line works on, and the way to end what it started. */
 export function systemHost(paths: Paths, log: (line: string) => void) {
   const started = programs();
   // Read at the clone, so that settings that cannot be read fail step 1 and not the supervisor.
-  const url = () => {
-    const settings = parseSettings(readFileSync(join(paths.home, SETTINGS_PATH), "utf8"));
-    return `https://github.com/${settings.releaseRepo}.git`;
-  };
+  const url = () => `https://github.com/${releaseRepo(paths)}.git`;
   const host: Host = {
     service: systemdService(started, paths.releases),
     source: gitSource(url, paths.runtime, started),
