@@ -5,6 +5,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   symlinkSync,
   utimesSync,
   writeFileSync,
@@ -15,6 +16,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { Paths } from "../../src/cli/paths.ts";
 import { emptyDir, git } from "../support/home.ts";
 import {
+  databaseOf,
   type FakeHost,
   FROM,
   fakeHost,
@@ -213,6 +215,31 @@ describe("a step that fails", () => {
     expect(existsSync(half)).toBe(false);
     expect(existsSync(join(paths.releases, TAG, "half-a-file"))).toBe(false);
     expect(versionOf(join(paths.releases, TAG))).toBe("0.3.0");
+  });
+});
+
+describe("a disk with too little room", () => {
+  it("fails the update at step 2, before anything is installed or the service is stopped", async () => {
+    const paths = installed(freshTo(repo));
+    const fake = fakeHost(paths, repo);
+    const database = databaseOf(paths);
+    writeFileSync(`${database}-wal`, Buffer.alloc(4096));
+    // Room for two copies of the database and its `-wal`, and a GiB beside.
+    const needed = 2 * (statSync(database).size + 4096) + 1024 ** 3;
+    fake.free = needed - 1;
+
+    expect(await supervised(fake, paths)).toBe(0);
+
+    expect(updateOf(paths)).toMatchObject({
+      state: "failed",
+      step: "5-end",
+      db: "untouched",
+      reason: `step 2: the disk has ${needed - 1} bytes free, and the update needs ${needed}`,
+    });
+    expect(links(paths)).toEqual({ current: FROM, previous: undefined });
+    expect(made(fake)).not.toContain("install");
+    expect(made(fake)).not.toContain("stop");
+    expect(fake.serviceActive).toBe(true);
   });
 });
 

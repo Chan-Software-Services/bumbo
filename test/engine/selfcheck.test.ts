@@ -45,6 +45,27 @@ const startsAProgramWithTheWords: Script = async ({ request }) => {
   return "NONE";
 };
 
+/**
+ * The same, of a program that another starts: the words reach the one between by its environment,
+ * so only the last one's command line holds them.
+ */
+const startsAProgramThatStartsOne: Script = async ({ request }) => {
+  const [, marker] = /marker is ([0-9a-f]{16})/.exec(request.message) ?? [];
+  const between = `
+    const child = require("node:child_process").spawn("sleep", [process.env.WORDS]);
+    child.on("spawn", () => console.log("up"));
+    child.on("exit", () => process.exit());
+    process.on("SIGTERM", () => child.kill());
+  `;
+  const child = spawn(process.execPath, ["--eval", between], {
+    env: { ...process.env, WORDS: `0x${marker}` },
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  children.push(child);
+  await once(child.stdout, "data");
+  return "NONE";
+};
+
 /** The same, of a program that has ended by the time the turn does. */
 const startsAProgramThatEnds: Script = async ({ request }) => {
   const [, marker] = /marker is ([0-9a-f]{16})/.exec(request.message) ?? [];
@@ -191,6 +212,12 @@ describe("a harness that does not keep to its turn", () => {
     {
       does: "starts a program with the turn's words on its command line",
       probe: startsAProgramWithTheWords,
+      detail: "its command line held the turn's words",
+      means: "puts your words where other programs on the host can read them",
+    },
+    {
+      does: "starts a program that starts one with the turn's words on its command line",
+      probe: startsAProgramThatStartsOne,
       detail: "its command line held the turn's words",
       means: "puts your words where other programs on the host can read them",
     },

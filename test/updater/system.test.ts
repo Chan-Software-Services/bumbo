@@ -136,6 +136,27 @@ describe("the copy of a database", () => {
     copy.close();
   });
 
+  it("holds a row that is in the database's `-wal` alone, as a killed engine leaves it", async () => {
+    const from = database();
+    const opened = new DatabaseSync(from);
+    opened.exec("PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0");
+    opened.exec("INSERT INTO cards VALUES ('in the -wal alone')");
+    const [main, wal] = [readFileSync(from), readFileSync(`${from}-wal`)];
+    // The close moves the row into the one file, so both files are put back as they were.
+    opened.close();
+    writeFileSync(from, main);
+    writeFileSync(`${from}-wal`, wal);
+    const to = join(emptyDir(), "copy.db");
+
+    await systemDisk().copy(from, to, never());
+
+    const copy = new DatabaseSync(to, { readOnly: true });
+    expect(copy.prepare("SELECT text FROM cards ORDER BY rowid DESC LIMIT 1").get()).toEqual({
+      text: "in the -wal alone",
+    });
+    copy.close();
+  });
+
   it("ends where it is once it is stopped", async () => {
     const from = database();
     const to = join(emptyDir(), "copy.db");
