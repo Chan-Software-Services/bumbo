@@ -4,7 +4,7 @@ Date: 2026-12-18
 
 ## Status
 
-Accepted.
+Replaced by 0009.
 
 ## Context
 
@@ -18,7 +18,6 @@ Daniel also has to be able to change the list when no model can run.
 - Model sessions wait in one job queue that runs at most `maxModelSessions` at once, a setting that defaults to 1.
 - Daniel's turns come before the engine's own jobs, and within a priority the order is by arrival.
   The turns of one thread run one at a time.
-- The self-check that an update waits for goes before every turn that waits, since the update gives it only so long.
 - Buttons, menus and slash commands never enter the queue: code answers them within Discord's three seconds.
 
 ## Consequences
