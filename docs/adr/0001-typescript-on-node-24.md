@@ -14,7 +14,7 @@ A release reaches the host and may have to be rolled back, so what runs should b
 
 ## Decision
 
-- Bumbo is TypeScript, run directly by Node 24 with its built-in type stripping, with no build step: `bin/bumbo`, not written yet, will run `node src/cli/main.ts`.
+- Bumbo is TypeScript, run directly by Node 24 with its built-in type stripping, with no build step: `bin/bumbo` runs `node src/cli/main.ts`.
   The agent team reviews TypeScript well, discord.js is the strongest Discord library and the MCP SDK is TypeScript.
 - `tsconfig.json` sets `strict`, `noEmit`, `erasableSyntaxOnly`, `verbatimModuleSyntax`, `allowImportingTsExtensions` and `nodenext` modules.
   Imports carry their `.ts` extension, and `tsc --noEmit` is the typecheck.
