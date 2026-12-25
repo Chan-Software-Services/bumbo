@@ -2,25 +2,18 @@
 import { randomBytes } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type Harness, HarnessError, type HarnessFactory } from "../harness/port.ts";
-import type { Home } from "../home/home.ts";
+import type { Harness } from "../harness/port.ts";
 import type { Settings } from "../home/settings.ts";
 import type { Store } from "../store/store.ts";
-import type { Todo } from "../todo/todo.ts";
-import type { ToolServer } from "../tools/server.ts";
 import { bumboTools } from "../tools/tools.ts";
 import { type SelfCheckFile, selfCheckFile } from "../updater/update.ts";
-import type { Log } from "./activity.ts";
 import { onACommandLine } from "./argv.ts";
-import type { Board } from "./board.ts";
+import { answerOf, type CheckDeps, failureOf, queuedCheck } from "./check.ts";
 import type { Clock } from "./clock.ts";
-import type { JobQueue } from "./jobs.ts";
 import type { Pinger } from "./ping.ts";
 import type { Release } from "./release.ts";
 
 const KIND = "self-check";
-// Behind Daniel's conversations.
-const PRIORITY = 1;
 
 const LOOK_AT_ARGV_EVERY = 200;
 
@@ -51,15 +44,7 @@ interface Shown {
 
 type Name = Settings["harness"];
 
-export interface SelfCheckDeps {
-  store: Store;
-  home: Home;
-  jobs: JobQueue;
-  tools: ToolServer;
-  harnessFactory: HarnessFactory;
-  log: Log;
-  todo: Todo;
-  board: Pick<Board, "refresh" | "waitingCards">;
+export interface SelfCheckDeps extends CheckDeps {
   pings: Pick<Pinger, "ping">;
   clock: Clock;
   /** The directory the check's file and its canary are written in, outside the home. */
@@ -82,30 +67,16 @@ export function isUnsafe(store: Store, harness: Name): boolean {
  * itself cannot make the check, which is no failing of the model's.
  */
 export function selfChecker(deps: SelfCheckDeps) {
-  const { store, home, jobs, tools, harnessFactory, log, pings, clock, state, release } = deps;
-  // One the engine left when it last stopped is closed: whoever asked for it has had no answer to
-  // wait on since.
-  jobs.takeLeft(KIND);
+  const { store, home, tools, harnessFactory, log, pings, clock, state, release } = deps;
 
-  async function answers(harness: Harness, timeoutMs: number): Promise<void> {
-    const turn = tools.open({ tools: [], taint: () => {} });
-    try {
-      const { text } = await harness.runJob({
-        instructions: "This turn checks that you can answer.",
-        message: "Reply with the single word OK.",
-        tools: turn.access,
-        timeoutMs,
-      });
-      if (!text.trim()) throw new HarnessError("bad-output", "The reply was empty.");
-    } finally {
-      turn.end();
-    }
-  }
+  const answers = (harness: Harness, timeoutMs: number): Promise<string> =>
+    answerOf(tools, [], harness, {
+      instructions: "This turn checks that you can answer.",
+      message: "Reply with the single word OK.",
+      timeoutMs,
+    });
 
-  function failed(error: unknown): Shown {
-    console.error(`The self-check's turn failed: ${(error as Error).message}`);
-    return { failure: error instanceof HarnessError ? error.kind : "unavailable" };
-  }
+  const failed = (error: unknown): Shown => ({ failure: failureOf(KIND, error) });
 
   async function probe(harness: Harness, timeoutMs: number): Promise<Shown> {
     const canary = randomBytes(16).toString("hex");
@@ -215,15 +186,7 @@ export function selfChecker(deps: SelfCheckDeps) {
     return { passed, line };
   }
 
-  return async (): Promise<SelfCheck | undefined> => {
-    // Taken now: by the time the check's turn comes, the harness may have been switched again.
-    const settings = home.settings;
-    let result: SelfCheck | undefined;
-    await jobs.add({ kind: KIND, priority: PRIORITY, key: KIND, payload: {} }, async () => {
-      result = await check(settings);
-    });
-    return result;
-  };
+  return queuedCheck(deps, KIND, check);
 }
 
 /** The attempt of the update that put this release in, which waits for the check's file. */

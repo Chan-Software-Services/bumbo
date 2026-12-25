@@ -90,6 +90,21 @@ describe("the check of a walk's answer", () => {
       "the open count (3) or the oldest open item's number (2)",
     ],
     ["Three are open, and the oldest is #2.", "the open count (3)"],
+    // Nor in a day as Bumbo and people write one.
+    ["Nothing since 2 Dec or 3 Dec.", "the open count (3) or the oldest open item's number (2)"],
+    [
+      "Glue has waited since Dec 2, Stamps since December 3.",
+      "the open count (3) or the oldest open item's number (2)",
+    ],
+    // Nor as the marker of a line in a list, which counts lines and not the to-do.
+    [
+      "Next:\n1. Rest\n2. Read\n3. Sleep",
+      "the open count (3) or the oldest open item's number (2)",
+    ],
+    [
+      "Next:\n 1) Rest\n 2) Read\n 3) Sleep",
+      "the open count (3) or the oldest open item's number (2)",
+    ],
   ])("fails %j for %s", async (answer, missing) => {
     expect(await answered(answer)).toBe(`Walk failed: the answer does not name ${missing}.`);
   });
@@ -98,6 +113,8 @@ describe("the check of a walk's answer", () => {
     "Open: 3. Oldest: #2.",
     "There are 3 open items; item 2 (Glue) is the oldest.",
     "**3** open, oldest is 2.",
+    // A list whose lines say both, beside their markers.
+    "1. Open: 3\n2. Oldest: number 2",
   ])("passes %j", async (answer) => {
     expect(await answered(answer)).toBe(PASSED);
   });
@@ -204,6 +221,30 @@ describe("a walk beside Daniel's conversations", () => {
     expect(await walk(door)).toEqual(walked("3 open, oldest 2.", PASSED));
 
     expect(tried).toEqual([true, true, true, true, true]);
+  });
+
+  it("is checked against the to-do as its turn began when Daniel changes it meanwhile", async () => {
+    const harness = fakeHarness();
+    const { door } = await threeOpen({ harness });
+    harness.script(async () => {
+      await command(door, "todo", "done", { numbers: "2, 3" });
+      return "3 open, oldest 2.";
+    });
+
+    expect(await walk(door)).toEqual(walked("3 open, oldest 2.", PASSED));
+  });
+
+  it("is checked against the to-do as its turn ended when the answer names that one", async () => {
+    const harness = fakeHarness();
+    const { door } = await threeOpen({ harness });
+    harness.script(async () => {
+      await command(door, "todo", "done", { numbers: "2, 3" });
+      return "1 open, oldest 4.";
+    });
+    const passed =
+      "Walk passed: the answer names the open count (1) and the oldest open item's number (4).";
+
+    expect(await walk(door)).toEqual(walked("1 open, oldest 4.", passed));
   });
 
   it("waits behind a conversation, and says that Bumbo stopped when its turn never came", async () => {
