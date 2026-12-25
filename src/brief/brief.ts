@@ -2,7 +2,7 @@
 import { LIMIT, outboundScan } from "../door/guard.ts";
 import type { Message, SelectMenu } from "../door/port.ts";
 import { shortDay } from "../todo/dates.ts";
-import type { DayFile, Item } from "../todo/format.ts";
+import { type DayFile, type Item, openOldestFirst } from "../todo/format.ts";
 
 // A select of Discord's holds 25 options, each with a label of 100 characters.
 const OPTIONS = 25;
@@ -28,9 +28,7 @@ const scanner = (danielUserId: string) => (text: string) => outboundScan(text, {
 
 /** The open items, oldest first, and the lines a list writes for them and for the dated ones. */
 function listed(file: DayFile, clean: (text: string) => string) {
-  const open = file.items
-    .filter((item) => item.state === "open")
-    .sort((a, b) => a.since.localeCompare(b.since) || a.number - b.number);
+  const open = openOldestFirst(file.items);
   const openLines = open.map((item) =>
     clean(`${item.number}. ${item.text} · since ${shortDay(item.since)}`),
   );

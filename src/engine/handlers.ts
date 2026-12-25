@@ -13,6 +13,7 @@ import type { Log } from "./activity.ts";
 import type { Board } from "./board.ts";
 import { releaseTag } from "./release.ts";
 import { lastSelfCheck, type SelfCheck } from "./selfcheck.ts";
+import type { Walk } from "./walk.ts";
 
 // An add box holds this many items.
 const AT_MOST = 20;
@@ -62,6 +63,8 @@ export interface HandlerDeps {
   talk: (message: Said) => Promise<void>;
   /** Checks the harness the settings name; nothing when the engine stops first. */
   selfCheck: () => Promise<SelfCheck | undefined>;
+  /** Walks the home with the harness the settings name; nothing when the engine stops first. */
+  walk: () => Promise<Walk | undefined>;
   /** Answers a press on a release's card. */
   releasePress: (press: Press) => Promise<void>;
 }
@@ -88,6 +91,7 @@ export function handlers({
   board,
   talk,
   selfCheck,
+  walk,
   releasePress,
 }: HandlerDeps): (event: DoorEvent) => Promise<void> {
   /** Why what was asked could not be done. */
@@ -173,9 +177,17 @@ export function handlers({
     return `${made}\n${check.line}\nThe switch to ${harness} stays made.`;
   }
 
-  async function setHarness(respond: Respond, harness: string): Promise<void> {
+  // Answered as `reply` does, once work that takes its time has ended.
+  async function replyAfter(respond: Respond, work: () => Promise<string>): Promise<void> {
     await respond.defer({ ephemeral: true });
-    await respond.followUp(await switched(harness).catch(why));
+    await respond.followUp(await work().catch(why));
+  }
+
+  /** The walk's answer, then the code's check of it. */
+  async function walked(): Promise<string> {
+    const done = await walk();
+    if (!done) return "Bumbo stopped before the walk ran.";
+    return done.answer === undefined ? done.line : `${done.answer}\n\n${done.line}`;
   }
 
   function status(): string {
@@ -210,9 +222,9 @@ export function handlers({
       case "bumbo status":
         return tell(respond, status());
       case "harness set":
-        return setHarness(respond, option("name"));
+        return replyAfter(respond, () => switched(option("name")));
       case "bumbo walk":
-        return tell(respond, "Not available yet.");
+        return replyAfter(respond, walked);
     }
   }
 

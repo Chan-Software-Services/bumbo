@@ -2,10 +2,9 @@
 // model here is the scripted one, so this shows that such a session reaches the home through
 // OpenCode; what a real model makes of the question is seen on the host alone.
 import { expect, onTestFinished, test } from "vitest";
+import { WALK_QUESTION } from "../src/engine/walk.ts";
 import { scriptedOpencode } from "./support/opencode.ts";
 import { toolTurn } from "./support/turn.ts";
-
-const WALK = "Read the home's index first, then say where things stand and what the next step is.";
 
 test("the walk's session reads the home's index first", async () => {
   const opencode = await scriptedOpencode();
@@ -16,7 +15,7 @@ test("the walk's session reads the home's index first", async () => {
 
   await opencode.harness.runJob({
     instructions: "You are Bumbo.",
-    message: WALK,
+    message: WALK_QUESTION,
     tools: access,
     timeoutMs: 60_000,
   });

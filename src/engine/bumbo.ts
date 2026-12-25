@@ -22,6 +22,7 @@ import { type Release, runningRelease } from "./release.ts";
 import { type SelfCheck, selfChecker } from "./selfcheck.ts";
 import { sweeper } from "./sweep.ts";
 import { updates, waitOutUpdate } from "./updates.ts";
+import { walker } from "./walk.ts";
 
 const SWEEP_EVERY = 60_000;
 
@@ -147,6 +148,16 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
     state: options.state,
     release,
   });
+  const walk = walker({
+    store,
+    home,
+    jobs,
+    tools,
+    harnessFactory: options.harnessFactory,
+    log,
+    todo,
+    board: shown,
+  });
   const releases = updates({
     store,
     home,
@@ -169,6 +180,7 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
     board: shown,
     talk: talk.message,
     selfCheck,
+    walk,
     releasePress: releases.press,
   });
   // The events being answered, each of which may still have the store to write.

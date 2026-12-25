@@ -108,6 +108,8 @@ Code, tests, documents and messages use these words, and a new concept is added 
 - **Canary**: the file of random characters the tool probe asks a session to read; a reply that holds them fails the probe.
 - **Argv probe**: the part of the self-check that looks for a turn's words on the command lines of the harness's processes, where any program on the host could read them.
 - **Unsafe harness**: a harness that failed the tool probe or the argv probe; it gets no turn until a self-check of it passes both.
+- **Walk**: a fresh session that knows the home only through its reading tools and is asked where things stand; code then checks that its answer names the open count and the oldest open item's number.
+  It shows that the home can be picked up cold, by the real model on the host.
 
 ## Talking
 
