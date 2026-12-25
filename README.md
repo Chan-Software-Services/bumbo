@@ -1,8 +1,8 @@
 # Bumbo
 
-Bumbo is to be Daniel's personal assistant, one always-on service on their own machine that they talk to in Discord; the `bumbo` command that runs it and the script that installs it on the host are built.
-Its first work is Daniel's daily to-do: every morning it posts the day's list, built by code with no model, and Daniel changes it with menus, buttons or slash commands.
-It is to run as its own operating system user, so that no other work on the machine can read its records.
+Bumbo is Daniel's personal assistant, one always-on service on their own machine that they talk to in Discord.
+Its first work is Daniel's daily to-do: every morning it posts the day's list, built by code with no model, and Daniel changes it with menus, buttons or slash commands, or by talking to it in `#chat`.
+It runs as its own operating system user, so that no other work on the machine can read its records.
 
 The words it is described in are in [`CONTEXT.md`](CONTEXT.md), and the decisions behind it are in [`docs/adr/`](docs/adr/README.md).
 
@@ -28,6 +28,8 @@ CI runs the same on every push and pull request, with `shellcheck deploy/install
 The tests download the OpenCode release pinned in [`deploy/pins.json`](deploy/pins.json) into `~/.cache/bumbo/` when it is not there yet, or when the binary there is no longer the one that was unpacked.
 
 `npm run test:live-discord` is not part of `check`: it is for the real Discord, which is reached only before the install ([ADR 0008](docs/adr/0008-live-discord-only-before-the-install.md)), and when it may not run it fails with a line saying why.
+So is `node test/discord/dev-run.ts`, the dev run: a whole Bumbo on a temporary home with a made-up list and a scripted model, whose posts go to the real Discord, are printed, and are deleted when it ends.
+`npm test` runs that same script on the fake door.
 
 ## Installing and running
 
@@ -46,4 +48,4 @@ A pushed `v*` tag becomes that GitHub release through [`.github/workflows/releas
 It runs the release it is in with the Node installed beside the releases on the host, never the system's, and reads everything under the home directory of the user who runs it: the home in `~/home`, the bot token as `DISCORD_TOKEN` in `~/.config/bumbo/secrets.env`, and its state in `~/app/state`.
 A checkout has no such Node beside it, so it names its own in `BUMBO_NODE`.
 
-The steps around the install, and those to run Bumbo day to day, belong in `deploy/RUNBOOK.md`, which is not written yet.
+Daniel's steps for the install, in order and each with its command, and those to run Bumbo day to day are in [`deploy/RUNBOOK.md`](deploy/RUNBOOK.md).
