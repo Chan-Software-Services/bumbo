@@ -68,7 +68,7 @@ Either way the command of step 4 is the rerun.
 ### 6. Let the install finish
 
 Step 6 imports the list file.
-Step 7 enables `bumbo.service`, runs `bumbo doctor`, starts the service and waits up to 3 minutes for the self-check, which it prints.
+Step 7 enables `bumbo.service`, runs `bumbo doctor`, starts the service and waits up to 8 minutes for the self-check, which it prints.
 A self-check that passed holds `"door": true`, `"model": true` and `"probe": "pass"`.
 The last line reads `7. bumbo.service enabled and started, and its self-check: done`.
 The bot is already in the Bumbo server; were it in none, the install would print a link to invite it with, and go on once it is in.
@@ -160,7 +160,7 @@ It prints each step, and exits 0 when the new release passed its self-check and 
 While another update runs, it follows that one for the same tag and refuses another tag.
 
 An update changes the release alone: it never writes the installed `bumbo.service`, and `bumbo doctor` does not compare it with the release's.
-After an update to a release that changes `deploy/bumbo.service`, clone that release's tag as in step 1 of the install, run `sudo ./deploy/install.sh` from it, and then restart Bumbo as "Restart, stop and start" below says.
+After an update to a release that changes `deploy/bumbo.service`, run `sudo ./deploy/install.sh` from a fresh clone of that release's tag, in a new directory, and then restart Bumbo as "Restart, stop and start" below says.
 
 ### When talking stops
 

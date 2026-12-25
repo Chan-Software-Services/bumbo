@@ -66,9 +66,15 @@ function asBumbo(userHome: string, fn: string, args: string[], input: string | B
 /**
  * Runs the script's step 2 for the release `name` in a shell of its own, on a made-up installed
  * home with these releases and `current` naming one. Nothing is run as `bumbo`: each such run is
- * only listed.
+ * only listed. `recordInBuild` is the `update.json` written while the release is built.
  */
-function stepRelease(host: { name: string; releases: string[]; current: string; record?: string }) {
+function stepRelease(host: {
+  name: string;
+  releases: string[];
+  current: string;
+  record?: string;
+  recordInBuild?: string;
+}) {
   const userHome = emptyDir();
   const app = join(userHome, "app");
   const nodeBin = join(app, "runtime/node/bin");
@@ -85,7 +91,13 @@ function stepRelease(host: { name: string; releases: string[]; current: string; 
   if (host.record) writeFileSync(join(app, "state/update.json"), host.record);
 
   const functions = tracked("deploy/install.sh").match(/^\w+\(\) \{$[\s\S]*?^\}$/gm) ?? [];
-  const listed = `as_bumbo() { if [[ $1 == bumbo_release ]]; then cat >/dev/null; fi; echo "as_bumbo $*"; }`;
+  const listed = `as_bumbo() {
+    if [[ $1 == bumbo_release ]]; then
+      cat >/dev/null
+      if [[ -n "$record_in_build" ]]; then printf %s "$record_in_build" >"$APP/state/update.json"; fi
+    fi
+    echo "as_bumbo $*"
+  }`;
   const run = spawnSync(
     "bash",
     ["-eu", "-o", "pipefail", "-c", [...functions, listed, "step_release"].join("\n")],
@@ -101,6 +113,7 @@ function stepRelease(host: { name: string; releases: string[]; current: string; 
         node_sha256: "0".repeat(64),
         name: host.name,
         checkout: untaggedCheckout(),
+        record_in_build: host.recordInBuild ?? "",
       },
       encoding: "utf8",
     },
@@ -110,6 +123,41 @@ function stepRelease(host: { name: string; releases: string[]; current: string; 
     .filter((line) => line.startsWith("as_bumbo "))
     .map((line) => line.split(" ").slice(1, 3).join(" "));
   return { ...run, ran };
+}
+
+/**
+ * Runs the script's step 7 in a shell of its own, on a clock that only its sleeps move. The
+ * self-check of the start it makes is written `checkAfter` seconds in, and from `noServerAfter`
+ * seconds in the journal says that the bot is in no server.
+ */
+function stepStart(host: { checkAfter?: number; noServerAfter?: number }) {
+  const script = tracked("deploy/install.sh");
+  const functions = script.match(/^\w+\(\) \{$[\s\S]*?^\}$/gm) ?? [];
+  const constants = script.match(/^[A-Z_]+=('[^']*'|\d+)$/gm) ?? [];
+  const host7 = `
+    now=0 SECONDS=0
+    sleep() { now=$((now + $1)); SECONDS=$now; if ((now >= check_after)); then : >"$CHECK"; fi; }
+    journalctl() { if ((now >= no_server_after)); then echo "$NO_SERVER"; fi; }
+    id() { echo 999; }
+    user_systemctl() { if [[ $1 == is-enabled ]]; then echo enabled; fi; }
+    run_bumbo() { :; }
+    as_bumbo() { echo '{ "model": true, "probe": "pass" }'; }
+  `;
+  return spawnSync(
+    "bash",
+    ["-eu", "-o", "pipefail", "-c", [...constants, ...functions, host7, "step_start"].join("\n")],
+    {
+      env: {
+        ...env,
+        CHECK: join(emptyDir(), "selfcheck-v0.2.0.json"),
+        name: "v0.2.0",
+        ci: "false",
+        check_after: String(host.checkAfter ?? 1_000_000),
+        no_server_after: String(host.noServerAfter ?? 1_000_000),
+      },
+      encoding: "utf8",
+    },
+  );
 }
 
 function modeOf(path: string): string {
@@ -231,6 +279,19 @@ describe("deploy/install.sh's step 2", () => {
     expect(status).toBe(1);
   });
 
+  it("does not move `current` under an update that began while it built", () => {
+    const { ran, stderr, status } = stepRelease({
+      name: "v0.2.0",
+      releases: ["v0.1.0"],
+      current: "v0.1.0",
+      recordInBuild: record("running"),
+    });
+
+    expect(ran).toEqual(["bumbo_release v0.2.0"]);
+    expect(stderr).toContain("An update of Bumbo has not ended");
+    expect(status).toBe(1);
+  });
+
   it("builds a release that an update left half built before it points at it", () => {
     const { ran, status } = stepRelease({
       name: "v0.2.0",
@@ -336,5 +397,25 @@ describe.skipIf(process.getuid?.() === 0)("deploy/install.sh", () => {
 
     expect(stderr).toContain("Usage: sudo ./deploy/install.sh [--import <file>] [--ci]");
     expect(status).toBe(2);
+  });
+});
+
+describe("deploy/install.sh's step 7", () => {
+  it.each([
+    ["from the start it made", { checkAfter: 420 }],
+    ["anew once it has said how to invite the bot", { noServerAfter: 400, checkAfter: 820 }],
+  ])("waits 8 minutes for the self-check %s", (_name, host) => {
+    const { stdout, stderr, status } = stepStart(host);
+
+    expect(stderr).toBe("");
+    expect(stdout).toContain("7. bumbo.service enabled and started, and its self-check: done");
+    expect(status).toBe(0);
+  });
+
+  it("gives up on a self-check that never comes, and says after how long", () => {
+    const { stderr, status } = stepStart({});
+
+    expect(stderr).toContain("No self-check of v0.2.0 after 8 minutes");
+    expect(status).toBe(1);
   });
 });

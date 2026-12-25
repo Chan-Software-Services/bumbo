@@ -5,8 +5,10 @@
 # A rerun changes nothing that is already right: each of the seven steps ends with a line that
 # says "done", "already done" when it changed nothing, or why it was skipped.
 #
-# It stops at step 2, leaving every release and `current` as they are, while an update has not
-# ended, and when `current` names a later release than HEAD's.
+# It stops at step 2, without moving `current`, while an update has not ended, and when `current`
+# names a later release than HEAD's. It looks for both before it builds a release and again before
+# it points `current` at it. An update to HEAD's own tag that begins while the install builds uses
+# the same `releases/<name>.partial`, so either build can break the other.
 #
 # Under /home/bumbo, root changes that directory's own mode and nothing else, and what it reads
 # there it only compares: none of it goes on to a file or to the terminal. Every other write there,
@@ -101,6 +103,8 @@ CI_TOKEN='ci-fake-token'
 CI_USER_ID='100000000000000000'
 # What Bumbo says, in its journal, when its bot has not been invited yet.
 NO_SERVER='The bot is in no server'
+# How long step 7 waits for a self-check, whose two turns alone may take 6 minutes.
+CHECK_WAIT_MINUTES=8
 
 # Bumbo's checkout may be closed to `bumbo`, and a shell wants a directory it can read.
 cd /
@@ -257,9 +261,11 @@ later() {
     "$(printf '%s\n' "$1" "$2" | sort -V | tail -n 1)" == "$1" ]]
 }
 
-step_release() {
-  local changed=false current record="$APP/state/update.json"
-  # An update moves `current` itself, so the install moves it neither under one nor back past one.
+# Stops the install where step 2 may not move `current`, and reads into step_release's `current`
+# what it names. An update moves it itself, so the install moves it neither under one nor back past
+# one.
+look_at_current() {
+  local record="$APP/state/update.json"
   if [[ -f "$record" && "$(tr -d ' \n' <"$record")" == *'"state":"running"'* ]]; then
     fail "An update of Bumbo has not ended: $record names its tag, and \`sudo -iu bumbo $BUMBO update <tag>\` follows it to its end. Run this again after it."
   fi
@@ -267,6 +273,11 @@ step_release() {
   if later "${current##*/}" "$name"; then
     fail "$APP/current names a later release than $name: check out that release's tag and run this again. \`sudo readlink $APP/current\` names it."
   fi
+}
+
+step_release() {
+  local changed=false current
+  look_at_current
   if [[ ! -x "$NODE_BIN/node" ]]; then
     as_bumbo bumbo_node "$node_version" "$NODE_NAME" "$node_sha256"
     changed=true
@@ -276,6 +287,8 @@ step_release() {
   if [[ ! -d "$RELEASE" || "$current" != "$RELEASE" ]]; then
     git -C "$checkout" archive HEAD | as_bumbo bumbo_release "$name" "$NODE_BIN"
     changed=true
+    # An update may have begun, and even ended, while it built.
+    look_at_current
   fi
   if [[ "$current" != "$RELEASE" ||
     "$(readlink "$BUMBO" 2>/dev/null || true)" != "$APP/current/bin/bumbo" ||
@@ -424,17 +437,17 @@ step_start() {
     user_systemctl restart bumbo.service
     changed=true
   fi
-  deadline=$((SECONDS + 180))
+  deadline=$((SECONDS + CHECK_WAIT_MINUTES * 60))
   until [[ -e "$CHECK" && "$(stat -c %Y "$CHECK")" -ge "$since" ]]; do
     if ((SECONDS >= deadline)); then
-      fail "No self-check of $name after 3 minutes: see sudo journalctl _UID=$uid"
+      fail "No self-check of $name after $CHECK_WAIT_MINUTES minutes: see sudo journalctl _UID=$uid"
     fi
     journal="$(journalctl "_UID=$uid" --since "@$since" --output cat --no-pager || true)"
     if ! "$invited" && [[ "$journal" == *"$NO_SERVER"* ]]; then
       echo 'The bot is in no server yet. Invite it to yours with this link; Bumbo tries again every 30 seconds:'
       run_bumbo invite-url
       invited=true
-      deadline=$((SECONDS + 180))
+      deadline=$((SECONDS + CHECK_WAIT_MINUTES * 60))
     fi
     sleep 2
   done
