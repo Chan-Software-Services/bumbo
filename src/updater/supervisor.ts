@@ -32,7 +32,7 @@ const GIB = 1024 ** 3;
 /** How long step 4 waits for the new release's self-check, and how often it looks. */
 const CHECK_WAIT_MS = 5 * MINUTE;
 const CHECK_EVERY_MS = 1000;
-/** The start from which the supervisor tries nothing more: it has kept stopping. */
+/** The start from which the supervisor no longer tries the step the update names: it has kept stopping. */
 const LATE_START = 6;
 /** How many copies of the database a made update leaves: its own and the one before. */
 const COPIES_KEPT = 2;

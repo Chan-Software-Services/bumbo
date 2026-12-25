@@ -60,7 +60,9 @@ At step 3 it asks three things.
 
 At its step 5 the install runs the Claude login as the user `bumbo`.
 Follow what it prints: open its link in a browser, sign in, and paste the code it gives back into the terminal.
-When the login does not finish, the install says `The Claude login did not finish: run the install again.`, and the command of step 4 is that rerun.
+When the login ends without an error but Claude is still not logged in, the install says `The Claude login did not finish: run the install again.`
+When the login itself fails, the install stops there.
+Either way the command of step 4 is the rerun.
 
 ### 6. Let the install finish
 
@@ -176,7 +178,7 @@ sudo systemctl --user -M bumbo@ start bumbo.service
 sudo systemctl --user -M bumbo@ status bumbo.service
 ```
 
-A `bumbo` command that opens the store, such as `bumbo todo import`, refuses while the service runs, and says to stop it first.
+`bumbo todo import` refuses while the service runs, and says to stop it first.
 
 ### Change the bot token
 

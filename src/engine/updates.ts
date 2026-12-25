@@ -98,7 +98,7 @@ export function waitOutUpdate({
 }): UpdateWait | undefined {
   const first = readOr(state, undefined);
   if (!hasServiceDown(first)) return undefined;
-  console.log(`Waiting for the update to ${first.tag} to finish.`);
+  console.log(`Waiting for the update to ${first.tag}, which has the service down.`);
   let closed = false;
   let cancel: (() => void) | undefined;
   const over = new Promise<void>((resolve) => {
@@ -520,7 +520,7 @@ export function updates(deps: UpdatesDeps) {
       await retire(asking.card, words, "answered", "skip");
       return refreshBoard();
     }
-    // First of all, so that a press during any update never reads as out of date.
+    // First of all for the other buttons, so that a press of one during any update never reads as out of date.
     if (update?.state === "running") return tell(respond, ALREADY);
     const running = `This card is out of date; ${tag} is already running.`;
     const now = current();

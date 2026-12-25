@@ -99,10 +99,10 @@ Code, tests, documents and messages use these words, and a new concept is added 
 - **Step**: one part of an update that the supervisor names in `update.json` before it begins it, so that a supervisor started again decides from the disk whether that part is made.
   Steps 3 and 5 have sub-steps, such as `3-copy`, and each is a step in this sense.
 - **Supervisor unit**: the systemd unit of the user's own systemd, `bumbo-update-<tag>`, that runs the supervisor for one update and starts it again when it fails.
-- **Update lock**: the lock under which an update is begun, so that two approvals at once begin one update: `update.json` is read, and a fresh one written, only while it is held, and no network call is made under it.
+- **Update lock**: the lock under which an update is begun, so that two approvals at once begin one update: a fresh `update.json` is written only while it is held, after a read under it that found no update running, and no network call is made under it.
 - **Rollback**: step 5 of an update, in which the supervisor puts the previous release and, when it must, the database's copy back after a failure.
 - **Restore marker**: the mark a rollback writes into its copy of the saved database, by which the supervisor reads from `bumbo.db` itself whether that copy is the one in place.
-- To **wait out** an update: what a start of the engine does while an update has the service down; it opens no database and no door, keeps the supervisor unit loaded, and exits 75 when the update is over, so that systemd starts the release the update left.
+- To **wait out** an update: what a start of the engine does while an update has the service down; it opens no database and no door, keeps the supervisor unit loaded, and exits 75 once the update has left the steps that have the service down, so that systemd starts the release it left current.
 - **Self-check**: what every start of a release runs to show that the door and the model work and that the harness is safe.
 - **Tool probe**: the part of the self-check that asks a session to read a file of the host, which it must not be able to do.
 - **Canary**: the file of random characters the tool probe asks a session to read; a reply that holds them fails the probe.

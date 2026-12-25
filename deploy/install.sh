@@ -3,7 +3,7 @@
 # tag. It installs that commit, as `git archive HEAD` writes it, for the user `bumbo`.
 #
 # A rerun changes nothing that is already right: each of the seven steps ends with a line that
-# says "done", or "already done" when it changed nothing.
+# says "done", "already done" when it changed nothing, or why it was skipped.
 #
 # Under /home/bumbo, root changes that directory's own mode and nothing else, and what it reads
 # there it only compares: none of it goes on to a file or to the terminal. Every other write there,
@@ -235,7 +235,7 @@ step_user() {
     loginctl enable-linger bumbo
     changed=true
   fi
-  # Linger starts the user's manager, which every later step talks to.
+  # Linger starts the user's manager, which steps 4, 6 and 7 talk to.
   until user_systemctl show-environment >/dev/null 2>&1; do
     ((waited < 30)) || fail "bumbo's systemd did not answer in 30 seconds: systemctl --user -M bumbo@ show-environment"
     sleep 1

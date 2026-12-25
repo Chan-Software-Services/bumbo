@@ -826,7 +826,7 @@ describe("a start during an update that has the service down", () => {
       await passes(clock, 5000);
       await passes(clock, 5000);
 
-      expect(said.mock.calls).toEqual([[`Waiting for the update to ${TAG} to finish.`]]);
+      expect(said.mock.calls).toEqual([[`Waiting for the update to ${TAG}, which has the service down.`]]);
       expect(units.started).toEqual([{ tag: TAG, from: FROM }]);
       expect(door.calls).toEqual([]);
       expect(existsSync(join(paths.home, "store", "bumbo.db"))).toBe(false);

@@ -262,7 +262,7 @@ describe("bumbo run", () => {
       expect(opened).toEqual([]);
       expect(existsSync(join(root, "home/store/bumbo.db"))).toBe(false);
       expect(units.started).toEqual([{ tag: "v0.2.0", from: "v0.1.0" }]);
-      expect(log.mock.calls).toEqual([["Waiting for the update to v0.2.0 to finish."]]);
+      expect(log.mock.calls).toEqual([["Waiting for the update to v0.2.0, which has the service down."]]);
     },
   );
 });
