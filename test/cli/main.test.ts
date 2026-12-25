@@ -10,12 +10,15 @@ import { fakeHarness } from "../../src/harness/fake.ts";
 import { HarnessError } from "../../src/harness/port.ts";
 import { createHome } from "../../src/home/home.ts";
 import { openStore } from "../../src/store/store.ts";
-import { freshUpdate, writeUpdate } from "../../src/updater/update.ts";
+import { freshUpdate, type Step, type Update, writeUpdate } from "../../src/updater/update.ts";
 import { fakeDiscord } from "../discord/fake-discord.ts";
 import { answeringChecks, start, texts } from "../support/bumbo.ts";
 import { fakeClock } from "../support/clock.ts";
 import { DANIEL } from "../support/daniel.ts";
+import { fakeGitHub } from "../support/github.ts";
 import { emptyDir, read, write } from "../support/home.ts";
+import { settled } from "../support/updater.ts";
+import { fakeUnits } from "../support/updates.ts";
 
 const EIGHT = "2026-12-18T00:00:00Z";
 const TOKEN = "made-up-token";
@@ -34,6 +37,7 @@ const MAIN = new URL("../../src/cli/main.ts", import.meta.url).href;
 const doors: FakeDoor[] = [];
 
 afterEach(() => {
+  vi.restoreAllMocks();
   for (const door of doors.splice(0)) door.check();
 });
 
@@ -51,8 +55,8 @@ function installed(): string {
   return root;
 }
 
-/** Leaves the record of an update to `v0.2.0` in `root`, in `state`. */
-function updateIs(root: string, state: "running" | "checked"): void {
+/** Leaves the record of an update to `v0.2.0` in `root`, in `state` and at `step`. */
+function updateIs(root: string, state: Update["state"], step: Step = "4"): void {
   mkdirSync(join(root, "app/state"), { recursive: true });
   const update = freshUpdate({
     tag: "v0.2.0",
@@ -63,7 +67,7 @@ function updateIs(root: string, state: "running" | "checked"): void {
     attemptId: "attempt-0",
     at: new Date(EIGHT),
   });
-  writeUpdate(join(root, "app/state"), { ...update, step: "4", state });
+  writeUpdate(join(root, "app/state"), { ...update, step, state });
 }
 
 /** Runs `bumbo <args>` in `root`, on a fake door and a harness that passes the self-check. */
@@ -83,6 +87,9 @@ async function bumbo(root: string, args: string[], given: Partial<Surroundings> 
     },
     harnessFactory: answeringChecks(() => fakeHarness()),
     clock: fakeClock(EIGHT),
+    // No test of these reaches the real GitHub or the real systemd.
+    github: (await fakeGitHub()).url,
+    service: fakeUnits().service,
     // The service is told to stop once its start is over.
     stop: () =>
       vi.waitFor(() => expect(texts(door.posts("activity"))).toContain("Self-check passed."), {
@@ -230,6 +237,34 @@ describe("bumbo run", () => {
 
     expect(opened.map(({ token }) => token)).toEqual([TOKEN]);
   });
+
+  it.each(["3-switch", "5-clear"] as const)(
+    "waits out an update at %s with no door and no database, and exits 75 when it failed",
+    async (step) => {
+      const root = installed();
+      updateIs(root, "running", step);
+      const clock = fakeClock(EIGHT);
+      const units = fakeUnits();
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+
+      const ran = bumbo(root, ["run"], {
+        clock,
+        service: units.service,
+        stop: () => new Promise(() => {}),
+      });
+      await settled();
+      updateIs(root, "failed", step);
+      await clock.advance(5000);
+      const { code, opened, err } = await ran;
+
+      expect(code).toBe(75);
+      expect(err).toEqual([]);
+      expect(opened).toEqual([]);
+      expect(existsSync(join(root, "home/store/bumbo.db"))).toBe(false);
+      expect(units.started).toEqual([{ tag: "v0.2.0", from: "v0.1.0" }]);
+      expect(log.mock.calls).toEqual([["Waiting for the update to v0.2.0 to finish."]]);
+    },
+  );
 });
 
 describe("bumbo todo import", () => {

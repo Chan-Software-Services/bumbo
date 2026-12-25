@@ -31,7 +31,7 @@ const isHeld = (error: unknown) =>
  * write and nothing else.
  */
 export function beginUpdate(
-  paths: Paths,
+  paths: Pick<Paths, "state" | "current">,
   { tag, commit, skipModelCheck }: { tag: string; commit: string; skipModelCheck: boolean },
   { waitMs, now }: { waitMs: number; now: Date },
 ): Begun {

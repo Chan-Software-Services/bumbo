@@ -5,7 +5,7 @@ import { said } from "./start.ts";
 const GITHUB = "https://api.github.com";
 const TIMEOUT_MS = 30_000;
 
-const Latest = z.object({ tag_name: z.string().min(1), html_url: z.string().min(1) });
+const Latest = z.object({ tag_name: z.string().min(1) });
 const Commit = z.object({ sha: z.string().regex(/^[0-9a-f]{40}$/) });
 
 /** Why a request failed: one tried at several addresses failed at each, and says nothing itself. */
@@ -15,18 +15,17 @@ const why = (cause: unknown): string =>
 /** A release as GitHub has it published. */
 export interface PublishedRelease {
   tag: string;
-  /** The address of the release's page. */
-  page: string;
 }
 
+/** Each request ends when `signal` aborts, its promise then rejecting. */
 export interface GitHubApi {
   /** The latest published release, or undefined when none is published. */
-  latest(): Promise<PublishedRelease | undefined>;
+  latest(signal?: AbortSignal): Promise<PublishedRelease | undefined>;
   /**
    * The commit `tag` is at, an annotated tag followed to its commit, or undefined when GitHub has
    * no such tag. Never the release's `target_commitish`, which is usually a branch's name.
    */
-  commitOf(tag: string): Promise<string | undefined>;
+  commitOf(tag: string, signal?: AbortSignal): Promise<string | undefined>;
 }
 
 /** The API of the repository `repo`, such as `Chan-Software-Services/bumbo`. */
@@ -35,13 +34,18 @@ export function gitHubApi(
   { api = GITHUB, timeoutMs = TIMEOUT_MS }: { api?: string; timeoutMs?: number } = {},
 ): GitHubApi {
   /** What GitHub answers to `path`, or undefined when its status is one of `none`. */
-  async function get<T>(path: string, shape: z.ZodType<T>, none: number[]): Promise<T | undefined> {
+  async function get<T>(
+    path: string,
+    shape: z.ZodType<T>,
+    none: number[],
+    stop?: AbortSignal,
+  ): Promise<T | undefined> {
     const limit = AbortSignal.timeout(timeoutMs);
     let response: Response;
     let body: unknown;
     try {
       response = await fetch(`${api}${path}`, {
-        signal: limit,
+        signal: stop ? AbortSignal.any([limit, stop]) : limit,
         headers: {
           accept: "application/vnd.github+json",
           "x-github-api-version": "2022-11-28",
@@ -70,14 +74,14 @@ export function gitHubApi(
   }
 
   return {
-    async latest() {
-      const latest = await get(`/repos/${repo}/releases/latest`, Latest, [404]);
-      return latest && { tag: latest.tag_name, page: latest.html_url };
+    async latest(stop) {
+      const latest = await get(`/repos/${repo}/releases/latest`, Latest, [404], stop);
+      return latest && { tag: latest.tag_name };
     },
-    async commitOf(tag) {
+    async commitOf(tag, stop) {
       // GitHub answers 422 to a name it has no commit for, and 404 to one it cannot read as a name.
       const path = `/repos/${repo}/commits/${encodeURIComponent(tag)}`;
-      return (await get(path, Commit, [404, 422]))?.sha;
+      return (await get(path, Commit, [404, 422], stop))?.sha;
     },
   };
 }

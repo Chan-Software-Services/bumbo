@@ -25,6 +25,7 @@ import { DANIEL } from "../support/daniel.ts";
 import { emptyDir, freshHome } from "../support/home.ts";
 import { scriptedOpencode } from "../support/opencode.ts";
 import { toolTurn } from "../support/turn.ts";
+import { fakeUnits } from "../support/updates.ts";
 
 harnessContract("OpenCode", scriptedOpencode);
 
@@ -208,6 +209,10 @@ describe("the OpenCode adapter", () => {
       sessions: { claudeCode: emptyDir(), opencode: opencode.paths.databases },
       turns: opencode.paths.turns,
       state: emptyDir(),
+      // A checkout, which no update is begun on, and a GitHub that has published nothing.
+      current: join(emptyDir(), "current"),
+      service: fakeUnits().service,
+      github: () => ({ latest: async () => undefined, commitOf: async () => undefined }),
       clock: fakeClock("2026-12-23T01:00:00Z"),
     });
     onTestFinished(() => bumbo.close());

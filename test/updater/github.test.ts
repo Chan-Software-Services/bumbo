@@ -35,7 +35,7 @@ describe("the GitHub API client", () => {
     expect(fake.asked).toEqual([`/repos/${REPO}/commits/..%2Fv1%20x`]);
   });
 
-  it("reads the latest release's tag and page, and none where nothing is published", async () => {
+  it("reads the latest release's tag, and none where nothing is published", async () => {
     const fake = await fakeGitHub();
     const api = gitHubApi(REPO, { api: fake.url });
 
@@ -44,10 +44,7 @@ describe("the GitHub API client", () => {
     fake.publish("v0.2.0", "b2".repeat(20));
     fake.publish("v0.3.0", SHA);
 
-    expect(await api.latest()).toEqual({
-      tag: "v0.3.0",
-      page: `https://github.com/${REPO}/releases/tag/v0.3.0`,
-    });
+    expect(await api.latest()).toEqual({ tag: "v0.3.0" });
     expect(fake.asked.at(-1)).toBe(`/repos/${REPO}/releases/latest`);
   });
 

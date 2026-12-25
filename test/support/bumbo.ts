@@ -9,6 +9,7 @@ import { openHome } from "../../src/home/home.ts";
 import { openTodo } from "../../src/todo/todo.ts";
 import type { FakeClock } from "./clock.ts";
 import { DANIEL } from "./daniel.ts";
+import { fakeUnits } from "./updates.ts";
 
 const running: Bumbo[] = [];
 const doors = new Set<FakeDoor>();
@@ -63,6 +64,11 @@ export async function start(
     // Made by the self-check, beside the home and not in it.
     state = `${homeDir}-state`,
     release = { tag: "dev", commit: "0000000" },
+    // A link that is not there: a checkout, which no update can be begun on.
+    current = `${homeDir}-current`,
+    service = fakeUnits().service,
+    // A GitHub that has published nothing, so that no test reaches the real one.
+    github = () => ({ latest: async () => undefined, commitOf: async () => undefined }),
     answersChecks = true,
   }: {
     door?: FakeDoor;
@@ -73,6 +79,9 @@ export async function start(
     turns?: BumboOptions["turns"];
     state?: BumboOptions["state"];
     release?: BumboOptions["release"];
+    current?: BumboOptions["current"];
+    service?: BumboOptions["service"];
+    github?: BumboOptions["github"];
     answersChecks?: boolean;
   } = {},
 ) {
@@ -87,6 +96,9 @@ export async function start(
     turns,
     state,
     release,
+    current,
+    service,
+    github,
   });
   running.push(bumbo);
   await bumbo.checked;

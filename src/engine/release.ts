@@ -47,3 +47,20 @@ function commitOf(root: string): string {
     return "unknown";
   }
 }
+
+const VERSION = /^v(\d+)\.(\d+)\.(\d+)$/;
+
+/** The numbers of a `vX.Y.Z` tag, or undefined for any other name, such as `dev`. */
+function version(tag: string): number[] | undefined {
+  return VERSION.exec(tag)?.slice(1).map(Number);
+}
+
+/**
+ * Orders two release tags: below zero when `a` is the lower, above it when the higher. A tag that is
+ * no `vX.Y.Z` sorts below every one that is, and beside every other such tag.
+ */
+export function compareTags(a: string, b: string): number {
+  const [one, other] = [version(a), version(b)];
+  if (!one || !other) return Number(one !== undefined) - Number(other !== undefined);
+  return one.map((part, at) => part - (other[at] ?? 0)).find((difference) => difference !== 0) ?? 0;
+}

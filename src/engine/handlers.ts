@@ -62,6 +62,8 @@ export interface HandlerDeps {
   talk: (message: Said) => Promise<void>;
   /** Checks the harness the settings name; nothing when the engine stops first. */
   selfCheck: () => Promise<SelfCheck | undefined>;
+  /** Answers a press on a release's card. */
+  release: (press: Press) => Promise<void>;
 }
 
 /** What the activity log calls an event someone tried. */
@@ -86,6 +88,7 @@ export function handlers({
   board,
   talk,
   selfCheck,
+  release,
 }: HandlerDeps): (event: DoorEvent) => Promise<void> {
   /** Why what was asked could not be done. */
   function why(error: unknown): string {
@@ -269,6 +272,7 @@ export function handlers({
         if (event.customId === "brief:add") return event.respond.openModal(ADD_BOX);
         if (event.customId === "brief:date") return event.respond.openModal(DATE_BOX);
         if (event.customId.startsWith("card:")) return onCard(event);
+        if (event.customId.startsWith("release:")) return release(event);
         return;
       case "select": {
         const numbers = event.values.map(Number);

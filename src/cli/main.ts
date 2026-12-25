@@ -132,11 +132,14 @@ async function run(at: Surroundings): Promise<number> {
     sessions: paths.sessions,
     turns: paths.turns,
     state: paths.state,
+    current: paths.current,
+    service: at.service ?? systemdService(programs(), paths.releases),
+    github: (repo) => gitHubApi(repo, { api: at.github }),
     clock: at.clock,
   });
-  await at.stop();
+  const restart = await Promise.race([bumbo.restart.then(() => true), at.stop().then(() => false)]);
   await bumbo.close();
-  return 0;
+  return restart ? STOPPED : 0;
 }
 
 /** Thrown with words for the one who ran the command, which exits 1 saying them. */
@@ -236,7 +239,7 @@ async function update(at: Surroundings, tag: string): Promise<number> {
   return 1;
 }
 
-/** The exit status that has systemd start the supervisor again: it was told to stop, not done. */
+/** The exit status that has systemd start the unit again: it was told to stop, not done. */
 const STOPPED = 75;
 
 /** Makes the update to `tag`, and exits at once when told to stop: every start of it is a resume. */

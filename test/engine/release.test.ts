@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { releaseTag } from "../../src/engine/release.ts";
+import { compareTags, releaseTag } from "../../src/engine/release.ts";
 import { emptyDir } from "../support/home.ts";
 
 const run = (command: string, args: string[], cwd?: string) =>
@@ -36,5 +36,21 @@ describe("the release the code runs from", () => {
       tag: "v0.1.0",
       commit: run("git", ["rev-parse", "--short", "HEAD"]),
     });
+  });
+});
+
+describe("the order of release tags", () => {
+  it("is by number, part by part, and not by letter", () => {
+    expect(compareTags("v0.10.0", "v0.9.9")).toBeGreaterThan(0);
+    expect(compareTags("v0.2.0", "v0.2.1")).toBeLessThan(0);
+    expect(compareTags("v1.0.0", "v0.99.99")).toBeGreaterThan(0);
+    expect(compareTags("v0.2.0", "v0.2.0")).toBe(0);
+  });
+
+  it("puts a tag that is no version below every version", () => {
+    expect(compareTags("dev", "v0.0.1")).toBeLessThan(0);
+    expect(compareTags("v0.0.1", "ci-0123abc")).toBeGreaterThan(0);
+    expect(compareTags("dev", "ci-0123abc")).toBe(0);
+    expect(compareTags("v0.2", "v0.1.0")).toBeLessThan(0);
   });
 });
