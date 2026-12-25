@@ -113,7 +113,7 @@ describe("bumbo update", () => {
       attemptId: expect.stringMatching(UUID),
     });
     // The tag's commit comes of its own address, never of the release's `target_commitish`.
-    expect(github.asked).toEqual([`/repos/${REPO}/commits/${TAG}`]);
+    expect(github.asked).toEqual([`/repos/${REPO}/commits/tags/${TAG}`]);
     expect(at.fake.unitsStarted).toEqual([{ tag: TAG, from: FROM }]);
 
     await command.read({ ...begun, step: "3-copy" });
@@ -129,6 +129,17 @@ describe("bumbo update", () => {
       `the update to ${TAG} is made`,
     ]);
     expect(at.fake.unitsStarted).toHaveLength(1);
+  });
+
+  it("refuses the name of a branch, which GitHub has a commit for and no release", async () => {
+    const at = host();
+
+    const command = update(at, "dev");
+
+    expect(await command.code).toBe(1);
+    expect(command.err).toEqual(["No release dev on GitHub."]);
+    expect(existsSync(updateFile(at.paths))).toBe(false);
+    expect(made(at.fake)).toEqual([]);
   });
 
   it("refuses a tag that GitHub has no release of", async () => {

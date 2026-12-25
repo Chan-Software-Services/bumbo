@@ -79,8 +79,9 @@ export function gitHubApi(
       return latest && { tag: latest.tag_name };
     },
     async commitOf(tag, stop) {
+      // `tags/`, since a bare name answers for a branch too, and only a tag may be installed.
       // GitHub answers 422 to a name it has no commit for, and 404 to one it cannot read as a name.
-      const path = `/repos/${repo}/commits/${encodeURIComponent(tag)}`;
+      const path = `/repos/${repo}/commits/tags/${encodeURIComponent(tag)}`;
       return (await get(path, Commit, [404, 422], stop))?.sha;
     },
   };

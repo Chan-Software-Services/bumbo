@@ -7,6 +7,8 @@ import { afterEach } from "vitest";
 export const REPO = "made-up/bumbo";
 /** The object of every tag the made-up API holds, each being annotated: never a tag's commit. */
 export const TAG_OBJECT = "7a".repeat(20);
+/** The head of `dev`, the one branch of the made-up repository: no release's commit. */
+export const BRANCH_HEAD = "de".repeat(20);
 
 export interface FakeGitHub {
   /** The address a client is given in place of GitHub's own. */
@@ -73,10 +75,15 @@ export async function fakeGitHub(): Promise<FakeGitHub> {
       });
     }
     if (rest?.startsWith("commits/")) {
-      const tag = decodeURIComponent(rest.slice("commits/".length));
-      const release = releases.find((one) => one.tag === tag);
-      if (!release) return send(response, 422, { message: `No commit found for SHA: ${tag}` });
-      return send(response, 200, { sha: release.sha, commit: { message: `release ${tag}` } });
+      // As GitHub has it: a bare name is a tag's or a branch's, and `tags/<name>` a tag's alone.
+      const ref = rest.slice("commits/".length);
+      const tagged = ref.startsWith("tags/");
+      const name = decodeURIComponent(tagged ? ref.slice("tags/".length) : ref);
+      const sha =
+        releases.find((one) => one.tag === name)?.sha ??
+        (!tagged && name === "dev" ? BRANCH_HEAD : undefined);
+      if (!sha) return send(response, 422, { message: `No commit found for SHA: ${ref}` });
+      return send(response, 200, { sha, commit: { message: `made up` } });
     }
     return send(response, 404, { message: "Not Found" });
   };

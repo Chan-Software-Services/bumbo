@@ -144,14 +144,14 @@ describe("the release check", () => {
   it("offers a newer release once, as a card naming the commit its tag is at", async () => {
     const { door, clock, github } = await running();
 
-    // The made-up release is cut from `dev` and its tag is annotated: only `/commits/<tag>` has
+    // The made-up release is cut from `dev` and its tag is annotated: only `/commits/tags/<tag>` has
     // the commit.
     expect(door.posts("needsYou")).toEqual([
       { text: OFFER, components: BUTTONS, suppressEmbeds: true, allowedMentions: { users: [] } },
     ]);
     expect(github.asked).toEqual([
       `/repos/${REPO}/releases/latest`,
-      `/repos/${REPO}/commits/${TAG}`,
+      `/repos/${REPO}/commits/tags/${TAG}`,
     ]);
 
     await passes(clock, HALF_AN_HOUR);

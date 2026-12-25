@@ -6,7 +6,7 @@ import { fakeGitHub, REPO } from "../support/github.ts";
 const SHA = "a1".repeat(20);
 
 describe("the GitHub API client", () => {
-  it("resolves a tag to the commit `/commits/<tag>` names, with no token", async () => {
+  it("resolves a tag to the commit `/commits/tags/<tag>` names, with no token", async () => {
     const fake = await fakeGitHub();
     fake.publish("v0.3.0", SHA);
 
@@ -15,7 +15,7 @@ describe("the GitHub API client", () => {
     // The made-up API has the tag annotated, with an object of its own, and its release cut from
     // `dev`: only this address follows the tag to its commit.
     expect(commit).toBe(SHA);
-    expect(fake.asked).toEqual([`/repos/${REPO}/commits/v0.3.0`]);
+    expect(fake.asked).toEqual([`/repos/${REPO}/commits/tags/v0.3.0`]);
     expect(fake.headers[0]).not.toHaveProperty("authorization");
     expect(fake.headers[0]).toMatchObject({ accept: "application/vnd.github+json" });
   });
@@ -32,7 +32,7 @@ describe("the GitHub API client", () => {
 
     await gitHubApi(REPO, { api: fake.url }).commitOf("../v1 x");
 
-    expect(fake.asked).toEqual([`/repos/${REPO}/commits/..%2Fv1%20x`]);
+    expect(fake.asked).toEqual([`/repos/${REPO}/commits/tags/..%2Fv1%20x`]);
   });
 
   it("reads the latest release's tag, and none where nothing is published", async () => {
@@ -54,7 +54,7 @@ describe("the GitHub API client", () => {
     const api = gitHubApi(REPO, { api: fake.url });
 
     await expect(api.commitOf("v0.3.0")).rejects.toThrow(
-      `GitHub answered 403 to /repos/${REPO}/commits/v0.3.0`,
+      `GitHub answered 403 to /repos/${REPO}/commits/tags/v0.3.0`,
     );
     await expect(api.latest()).rejects.toThrow(
       `GitHub answered 403 to /repos/${REPO}/releases/latest`,
@@ -66,7 +66,7 @@ describe("the GitHub API client", () => {
     fake.publish("v0.3.0", "dev");
 
     await expect(gitHubApi(REPO, { api: fake.url }).commitOf("v0.3.0")).rejects.toThrow(
-      /GitHub's answer to .*commits\/v0\.3\.0 is not as expected/,
+      /GitHub's answer to .*commits\/tags\/v0\.3\.0 is not as expected/,
     );
   });
 
