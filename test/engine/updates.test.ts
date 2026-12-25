@@ -225,6 +225,16 @@ describe("Not now", () => {
       cards: [{ id: 1, kind: "update", state: "answered" }],
     });
   });
+
+  it("leaves a release older than the declined one unoffered, when GitHub names it the latest", async () => {
+    const { door, clock, github } = await running();
+    await press(door, NOT_NOW);
+
+    github.publish("v0.1.5", SHA);
+    await passes(clock, HALF_AN_HOUR);
+
+    expect(shown(door)).toEqual([[`${OFFER} Not installed.`]]);
+  });
 });
 
 describe("Update", () => {
