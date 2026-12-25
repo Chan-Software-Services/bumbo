@@ -83,8 +83,10 @@ In the Bumbo server, run the slash command:
 
 The answer is shown to you alone.
 It ends with `Walk passed: the answer names the open count (<n>) and the oldest open item's number (<m>).`, which `#activity` holds too.
-A line that starts with `Walk failed:` names what the answer left out, and one that starts with `Walk not run:` says why.
-On either, run `/bumbo status`, then switch the harness as "When talking stops" below says and run the walk again.
+A line that starts with `Walk failed:` names what the answer left out: a number counts only where it stands in a sentence, not as the marker of a line in a list or within a day or a time.
+Read the answer above that line and run the walk once more, since a model words an answer differently each time.
+A line that starts with `Walk not run:` says why, and `Walk: the model turn failed (<kind>).` says that the harness gave no answer.
+On either of those, or on a second `Walk failed:`, run `/bumbo status` and "Check the host" below, then switch the harness as "When talking stops" below says and run the walk again.
 
 ### 8. Read the first brief
 
@@ -100,8 +102,9 @@ It reads like this, with your own items:
 3. Oil the gate · since Fri 25 Dec
 ```
 
-Items put away until a day are named on a last line that starts with `**Dated**:`.
-Under it are two menus, "Mark done…" and "Drop…", and two buttons, "Add" and "Date…".
+Items put away until a day are named on a line that starts with `**Dated**:`.
+When a card waits for you, a last line reads `**Needs you**: 1 card in #needs-you`.
+Under the text are two menus, "Mark done…" and "Drop…", and two buttons, "Add" and "Date…".
 The brief has a thread, named for the day.
 `#activity` says `Posted the brief for <day>.`.
 
