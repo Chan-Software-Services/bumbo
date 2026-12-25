@@ -1,11 +1,20 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { commit, git } from "../../src/home/git.ts";
 import { createHome, openHome } from "../../src/home/home.ts";
 import { openTodo } from "../../src/todo/todo.ts";
+import { freshUpdate, type Update } from "../../src/updater/update.ts";
 import { emptyDir } from "../support/home.ts";
 
 const CHECKOUT = fileURLToPath(new URL("../..", import.meta.url));
@@ -43,7 +52,7 @@ function install(checkout: string, args: string[]) {
  * Runs one of the script's `bumbo_*` functions as the script's `as_bumbo` does, in a shell of its
  * own, for a made-up user whose `HOME` is `userHome`.
  */
-function asBumbo(userHome: string, fn: string, args: string[], input = "") {
+function asBumbo(userHome: string, fn: string, args: string[], input: string | Buffer = "") {
   const [body] =
     new RegExp(`^${fn}\\(\\) \\{$[\\s\\S]*?^\\}$`, "m").exec(tracked("deploy/install.sh")) ?? [];
   if (!body) throw new Error(`deploy/install.sh has no function ${fn}`);
@@ -52,6 +61,55 @@ function asBumbo(userHome: string, fn: string, args: string[], input = "") {
     input,
     encoding: "utf8",
   });
+}
+
+/**
+ * Runs the script's step 2 for the release `name` in a shell of its own, on a made-up installed
+ * home with these releases and `current` naming one. Nothing is run as `bumbo`: each such run is
+ * only listed.
+ */
+function stepRelease(host: { name: string; releases: string[]; current: string; record?: string }) {
+  const userHome = emptyDir();
+  const app = join(userHome, "app");
+  const nodeBin = join(app, "runtime/node/bin");
+  const bumbo = join(userHome, ".local/bin/bumbo");
+  mkdirSync(nodeBin, { recursive: true });
+  writeFileSync(join(nodeBin, "node"), "", { mode: 0o755 });
+  for (const release of host.releases) {
+    mkdirSync(join(app, "releases", release), { recursive: true });
+  }
+  symlinkSync(join(app, "releases", host.current), join(app, "current"));
+  mkdirSync(join(userHome, ".local/bin"), { recursive: true });
+  symlinkSync(join(app, "current/bin/bumbo"), bumbo);
+  mkdirSync(join(app, "state"), { mode: 0o700 });
+  if (host.record) writeFileSync(join(app, "state/update.json"), host.record);
+
+  const functions = tracked("deploy/install.sh").match(/^\w+\(\) \{$[\s\S]*?^\}$/gm) ?? [];
+  const listed = `as_bumbo() { if [[ $1 == bumbo_release ]]; then cat >/dev/null; fi; echo "as_bumbo $*"; }`;
+  const run = spawnSync(
+    "bash",
+    ["-eu", "-o", "pipefail", "-c", [...functions, listed, "step_release"].join("\n")],
+    {
+      env: {
+        ...env,
+        APP: app,
+        RELEASE: join(app, "releases", host.name),
+        BUMBO: bumbo,
+        NODE_BIN: nodeBin,
+        NODE_NAME: "node",
+        node_version: "24.0.0",
+        node_sha256: "0".repeat(64),
+        name: host.name,
+        checkout: untaggedCheckout(),
+      },
+      encoding: "utf8",
+    },
+  );
+  const ran = run.stdout
+    .split("\n")
+    .filter((line) => line.startsWith("as_bumbo "))
+    .map((line) => line.split(" ").slice(1, 3).join(" "));
+  return { ...run, ran };
 }
 
 function modeOf(path: string): string {
@@ -113,6 +171,101 @@ describe("deploy/install.sh as the user bumbo", () => {
     openTodo(openHome(home), () => new Date("2026-12-29T03:00:00Z")).import(HAND_KEPT);
 
     expect(asBumbo(userHome, "bumbo_imported", [])).toMatchObject({ status: 0, stderr: "" });
+  });
+});
+
+describe("deploy/install.sh's step 2", () => {
+  const record = (state: Update["state"]) => {
+    const begun = freshUpdate({
+      tag: "v0.2.0",
+      commit: "0".repeat(40),
+      from: "v0.1.0",
+      skipModelCheck: false,
+      updateId: "a-made-up-update",
+      attemptId: "a-made-up-attempt",
+      at: new Date("2026-12-29T03:00:00Z"),
+    });
+    // A reason that quotes the words of a running update is not one.
+    const reason = state === "failed" ? 'It said "state": "running".' : null;
+    return `${JSON.stringify({ ...begun, state, reason }, null, 2)}\n`;
+  };
+
+  it("changes nothing where the release is already the one that runs", () => {
+    const { ran, stdout, status } = stepRelease({
+      name: "v0.2.0",
+      releases: ["v0.2.0"],
+      current: "v0.2.0",
+    });
+
+    expect(ran).toEqual([]);
+    expect(stdout.trim()).toBe("2. Node 24.0.0 and the release v0.2.0: already done");
+    expect(status).toBe(0);
+  });
+
+  it.each([
+    ["v0.1.0", "v0.2.0"],
+    ["v0.9.0", "v0.10.0"],
+  ])("leaves a later release running, and says so: %s under %s", (name, current) => {
+    const { ran, stdout, stderr, status } = stepRelease({
+      name,
+      releases: [name, current],
+      current,
+    });
+
+    expect(ran).toEqual([]);
+    expect(stderr).toContain(`names a later release than ${name}`);
+    expect(stdout).toBe("");
+    expect(status).toBe(1);
+  });
+
+  it("moves nothing while an update has not ended", () => {
+    const { ran, stderr, status } = stepRelease({
+      name: "v0.1.0",
+      releases: ["v0.1.0", "v0.2.0"],
+      current: "v0.2.0",
+      record: record("running"),
+    });
+
+    expect(ran).toEqual([]);
+    expect(stderr).toContain("An update of Bumbo has not ended");
+    expect(status).toBe(1);
+  });
+
+  it("builds a release that an update left half built before it points at it", () => {
+    const { ran, status } = stepRelease({
+      name: "v0.2.0",
+      releases: ["v0.1.0", "v0.2.0"],
+      current: "v0.1.0",
+      record: record("failed"),
+    });
+
+    expect(ran).toEqual(["bumbo_release v0.2.0", "bumbo_point v0.2.0"]);
+    expect(status).toBe(0);
+  });
+
+  it("puts a release it has built in the place of a half built one", () => {
+    const userHome = emptyDir();
+    const release = join(userHome, "app/releases/v0.2.0");
+    mkdirSync(release, { recursive: true });
+    writeFileSync(join(release, "left-by-an-update"), "");
+    // A Node whose `npm ci` and fetch succeed and do nothing.
+    const nodeBin = emptyDir();
+    for (const program of ["node", "npm"]) {
+      writeFileSync(join(nodeBin, program), "#!/bin/sh\n", { mode: 0o755 });
+    }
+    const checkout = untaggedCheckout();
+
+    const { status, stderr } = asBumbo(
+      userHome,
+      "bumbo_release",
+      ["v0.2.0", nodeBin],
+      execFileSync("git", ["-C", checkout, "archive", "HEAD"], { env }),
+    );
+
+    expect(stderr).toBe("");
+    expect(status).toBe(0);
+    expect(readdirSync(release).sort()).toEqual([".nvmrc", "deploy"]);
+    expect(readdirSync(join(userHome, "app/releases"))).toEqual(["v0.2.0"]);
   });
 });
 

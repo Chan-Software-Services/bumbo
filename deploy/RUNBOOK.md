@@ -8,6 +8,7 @@ Bumbo's own command is always named by its full path, `/home/bumbo/.local/bin/bu
 
 Run these steps in order.
 The install script changes nothing that is already right, so any step that stops can be run again.
+It stops at step 2, leaving the release that runs as it is, while an update has not ended, and when run from a tag older than that release.
 
 ### 1. Clone the release tag
 
@@ -158,6 +159,9 @@ sudo -iu bumbo /home/bumbo/.local/bin/bumbo update <tag>
 It prints each step, and exits 0 when the new release passed its self-check and 1 when the update failed.
 While another update runs, it follows that one for the same tag and refuses another tag.
 
+An update changes the release alone: it never writes the installed `bumbo.service`, and `bumbo doctor` does not compare it with the release's.
+After an update to a release that changes `deploy/bumbo.service`, clone that release's tag as in step 1 of the install, run `sudo ./deploy/install.sh` from it, and then restart Bumbo as "Restart, stop and start" below says.
+
 ### When talking stops
 
 When Bumbo stops answering in `#chat`, or `#needs-you` marks the harness unsafe with a line that ends `so talking is off.`, switch the harness in the Bumbo server:
@@ -168,6 +172,19 @@ When Bumbo stops answering in `#chat`, or `#needs-you` marks the harness unsafe 
 
 It switches, runs the self-check on the new harness and says whether it passed.
 `/bumbo status` shows where Bumbo stands at any time.
+
+Both harnesses use the Claude login of the user `bumbo`, so switching does not help when that login has ended.
+This says whether it has:
+
+```sh
+sudo -iu bumbo env DISABLE_AUTOUPDATER=1 /home/bumbo/app/current/node_modules/.bin/claude auth status
+```
+
+Log in again with this, without running the install, and then restart Bumbo as "Restart, stop and start" below says:
+
+```sh
+sudo -iu bumbo env DISABLE_AUTOUPDATER=1 /home/bumbo/app/current/node_modules/.bin/claude auth login
+```
 
 ### Restart, stop and start
 

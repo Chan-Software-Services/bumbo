@@ -5,6 +5,9 @@
 # A rerun changes nothing that is already right: each of the seven steps ends with a line that
 # says "done", "already done" when it changed nothing, or why it was skipped.
 #
+# It stops at step 2, leaving every release and `current` as they are, while an update has not
+# ended, and when `current` names a later release than HEAD's.
+#
 # Under /home/bumbo, root changes that directory's own mode and nothing else, and what it reads
 # there it only compares: none of it goes on to a file or to the terminal. Every other write there,
 # and every program run from there, is `bumbo`'s own: `as_bumbo` runs one of the functions named
@@ -171,7 +174,8 @@ bumbo_node() {
   mv "$work/$name" "$runtime/$name"
 }
 
-# Builds the release from the archive on its stdin, and gives it its name only once it is whole.
+# Builds the release from the archive on its stdin, and gives it its name only once it is whole, in
+# the place of whatever had that name.
 bumbo_release() {
   local name="$1" node_bin="$2" releases="$HOME/app/releases"
   local partial="$releases/$name.partial"
@@ -183,6 +187,7 @@ bumbo_release() {
   PATH="$node_bin:$PATH" npm ci --omit=dev
   "$node_bin/node" scripts/fetch-opencode.ts
   cd /
+  rm -rf "${releases:?}/$name"
   mv "$partial" "$releases/$name"
 }
 
@@ -244,17 +249,35 @@ step_user() {
   step 1 'The user bumbo, its home at 700 and linger' "$(outcome "$changed")"
 }
 
+# Whether the first release tag is a later version than the second. No other name has a place in
+# that order.
+later() {
+  local version='^v[0-9]+\.[0-9]+\.[0-9]+$'
+  [[ "$1" =~ $version && "$2" =~ $version && "$1" != "$2" &&
+    "$(printf '%s\n' "$1" "$2" | sort -V | tail -n 1)" == "$1" ]]
+}
+
 step_release() {
-  local changed=false
+  local changed=false current record="$APP/state/update.json"
+  # An update moves `current` itself, so the install moves it neither under one nor back past one.
+  if [[ -f "$record" && "$(tr -d ' \n' <"$record")" == *'"state":"running"'* ]]; then
+    fail "An update of Bumbo has not ended: $record names its tag, and \`sudo -iu bumbo $BUMBO update <tag>\` follows it to its end. Run this again after it."
+  fi
+  current="$(readlink "$APP/current" 2>/dev/null || true)"
+  if later "${current##*/}" "$name"; then
+    fail "$APP/current names a later release than $name: check out that release's tag and run this again. \`sudo readlink $APP/current\` names it."
+  fi
   if [[ ! -x "$NODE_BIN/node" ]]; then
     as_bumbo bumbo_node "$node_version" "$NODE_NAME" "$node_sha256"
     changed=true
   fi
-  if [[ ! -d "$RELEASE" ]]; then
+  # A release that `current` does not name is built, over one that is there: an update names a
+  # release's directory before its install has ended.
+  if [[ ! -d "$RELEASE" || "$current" != "$RELEASE" ]]; then
     git -C "$checkout" archive HEAD | as_bumbo bumbo_release "$name" "$NODE_BIN"
     changed=true
   fi
-  if [[ "$(readlink "$APP/current" 2>/dev/null || true)" != "$RELEASE" ||
+  if [[ "$current" != "$RELEASE" ||
     "$(readlink "$BUMBO" 2>/dev/null || true)" != "$APP/current/bin/bumbo" ||
     "$(stat -c %a "$APP/state" 2>/dev/null || true)" != 700 ]]; then
     as_bumbo bumbo_point "$name"
