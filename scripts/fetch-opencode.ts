@@ -21,10 +21,14 @@ const ARCHIVE = "opencode-linux-x64.tar.gz";
 const RELEASES = "https://github.com/anomalyco/opencode/releases/download";
 const DOWNLOAD_LIMIT_MS = 10 * 60_000;
 
+const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
+
 const pins = z.strictObject({
+  // The install's: `deploy/install.sh` reads it, for `node-v<version>-linux-x64.tar.gz`.
+  node: z.strictObject({ version: z.string().regex(/^\d+\.\d+\.\d+$/), sha256 }),
   opencode: z.strictObject({
     tag: z.string().regex(/^v\d+\.\d+\.\d+$/),
-    sha256: z.string().regex(/^[0-9a-f]{64}$/),
+    sha256,
   }),
 });
 

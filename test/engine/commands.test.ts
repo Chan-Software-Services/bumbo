@@ -67,21 +67,18 @@ describe("the slash commands", () => {
     expect(texts(door.posts("brief"))).toEqual([`**Fri 18 Dec** · Asia/Taipei\n${list}`]);
   });
 
-  it("say where Bumbo stands, and that the walk is still to come", async () => {
+  it("say where Bumbo stands", async () => {
     const { door } = await start(home(), fakeClock(at(18, "08:00")));
 
     const status = [
       "Release: dev",
       "Harness: opencode",
       "Model: claude-agent/sonnet",
-      "Last self-check: none yet",
+      "Last self-check: passed (opencode)",
       "Queue: 0",
     ].join("\n");
     expect((await command(door, "bumbo", "status")).uses).toMatchObject([
       { name: "ack", args: [status, { ephemeral: true }] },
-    ]);
-    expect((await command(door, "bumbo", "walk")).uses).toMatchObject([
-      { name: "ack", args: ["Not available yet.", { ephemeral: true }] },
     ]);
   });
 

@@ -4,7 +4,7 @@ Date: 2026-12-18
 
 ## Status
 
-Accepted.
+Replaced by 0009.
 
 ## Context
 

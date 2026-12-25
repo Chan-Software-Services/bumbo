@@ -39,3 +39,4 @@ The words used are those of [`CONTEXT.md`](../../CONTEXT.md).
 - [0006](0006-harness-port-opencode-first-claude-code-switch.md): A harness port, OpenCode first, Claude Code one switch away.
 - [0007](0007-releases-by-tap-with-supervisor-rollback.md): Releases reach the host by a tap, and a supervisor rolls back.
 - [0008](0008-live-discord-only-before-the-install.md): The real Discord is tested only before the install.
+- [0009](0009-awaited-self-check-goes-first.md): An update's self-check goes first.

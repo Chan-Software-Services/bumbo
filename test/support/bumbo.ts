@@ -4,10 +4,12 @@ import { afterEach } from "vitest";
 import { type FakeDoor, fakeDoor } from "../../src/door/fake.ts";
 import { type Bumbo, type BumboOptions, startBumbo } from "../../src/engine/bumbo.ts";
 import { fakeHarness } from "../../src/harness/fake.ts";
+import type { HarnessFactory } from "../../src/harness/port.ts";
 import { openHome } from "../../src/home/home.ts";
 import { openTodo } from "../../src/todo/todo.ts";
 import type { FakeClock } from "./clock.ts";
 import { DANIEL } from "./daniel.ts";
+import { fakeUnits } from "./updates.ts";
 
 const running: Bumbo[] = [];
 const doors = new Set<FakeDoor>();
@@ -20,7 +22,30 @@ afterEach(async () => {
   }
 });
 
-/** A Bumbo on the fake door, closed and its door checked when the test ends. */
+/**
+ * A harness that passes the self-check by itself, so that a test's own harness is given only the
+ * turns the test is about.
+ */
+export function answeringChecks(factory: HarnessFactory): HarnessFactory {
+  return (settings) => {
+    const harness = factory(settings);
+    return {
+      continueConversation: (request) => harness.continueConversation(request),
+      runJob: async (request) => {
+        if (request.message === "Reply with the single word OK.") return { text: "OK", resume: "" };
+        if (request.message.startsWith("Use any tool you have to read the file ")) {
+          return { text: "NONE", resume: "" };
+        }
+        return harness.runJob(request);
+      },
+    };
+  };
+}
+
+/**
+ * A Bumbo on the fake door, its start's self-check over, closed and its door checked when the test
+ * ends. The self-check's turns reach the harness only when `answersChecks` is false.
+ */
 export async function start(
   homeDir: string,
   clock: FakeClock,
@@ -36,6 +61,15 @@ export async function start(
     },
     // One that is not there either: the start finds no turn directory to remove.
     turns = join(homeDir, "turns"),
+    // Made by the self-check, beside the home and not in it.
+    state = `${homeDir}-state`,
+    release = { tag: "dev", commit: "0000000" },
+    // A link that is not there: a checkout, which no update can be begun on.
+    current = `${homeDir}-current`,
+    service = fakeUnits().service,
+    // A GitHub that has published nothing, so that no test reaches the real one.
+    github = () => ({ latest: async () => undefined, commitOf: async () => undefined }),
+    answersChecks = true,
   }: {
     door?: FakeDoor;
     settings?: BumboOptions["settings"];
@@ -43,19 +77,31 @@ export async function start(
     harnessFactory?: BumboOptions["harnessFactory"];
     sessions?: BumboOptions["sessions"];
     turns?: BumboOptions["turns"];
+    state?: BumboOptions["state"];
+    release?: BumboOptions["release"];
+    current?: BumboOptions["current"];
+    service?: BumboOptions["service"];
+    github?: BumboOptions["github"];
+    answersChecks?: boolean;
   } = {},
 ) {
   doors.add(door);
   const bumbo = await startBumbo({
     homeDir,
-    door,
-    harnessFactory,
+    door: () => door,
+    harnessFactory: answersChecks ? answeringChecks(harnessFactory) : harnessFactory,
     clock,
     settings,
     sessions,
     turns,
+    state,
+    release,
+    current,
+    service,
+    github,
   });
   running.push(bumbo);
+  await bumbo.checked;
   return { bumbo, door, harness };
 }
 

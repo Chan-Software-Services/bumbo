@@ -4,11 +4,13 @@ import type { Door } from "../door/port.ts";
 import { guardDoor } from "../door/wrap.ts";
 import type { HarnessFactory } from "../harness/port.ts";
 import { removeTurnDirectories } from "../harness/process.ts";
-import { assertHome, openHome } from "../home/home.ts";
+import { assertHome, type Home, openHome } from "../home/home.ts";
 import type { SettingsInput } from "../home/settings.ts";
 import { openStore, type Store } from "../store/store.ts";
 import { openTodo } from "../todo/todo.ts";
 import { toolServer } from "../tools/server.ts";
+import type { GitHubApi } from "../updater/github.ts";
+import type { ServiceController } from "../updater/port.ts";
 import { activityLog } from "./activity.ts";
 import { board } from "./board.ts";
 import type { Clock } from "./clock.ts";
@@ -16,8 +18,11 @@ import { handlers } from "./handlers.ts";
 import { jobQueue } from "./jobs.ts";
 import { pinger } from "./ping.ts";
 import type { SessionPaths } from "./prune.ts";
-import { selfChecker } from "./selfcheck.ts";
+import { type Release, runningRelease } from "./release.ts";
+import { isAwaited, type SelfCheck, selfChecker } from "./selfcheck.ts";
 import { sweeper } from "./sweep.ts";
+import { updates, waitOutUpdate } from "./updates.ts";
+import { walker } from "./walk.ts";
 
 const SWEEP_EVERY = 60_000;
 
@@ -27,7 +32,8 @@ const WAIT_FOR_CLOCK = 10 * 60_000;
 
 export interface BumboOptions {
   homeDir: string;
-  door: Door;
+  /** Makes the door, which may keep what it finds in the home's settings. */
+  door: (home: Home) => Door;
   /** Makes the harness the settings name, which answers Daniel. */
   harnessFactory: HarnessFactory;
   /** Where the harnesses keep their sessions, which the daily prune deletes from. */
@@ -37,6 +43,16 @@ export interface BumboOptions {
    * what is there, an earlier one left when it was killed.
    */
   turns: string;
+  /** Where the self-check's file and its canary are written, and an update's file is read: outside the home. */
+  state: string;
+  /** The link that names the current release, which an update moves. */
+  current: string;
+  /** The release the engine says it is, when not the one its code runs from. */
+  release?: Release;
+  /** Starts an update's supervisor unit. */
+  service: ServiceController;
+  /** Where the repository the settings name publishes its releases. */
+  github: (repo: string) => GitHubApi;
   clock: Clock;
   /** Read over the home's settings file. */
   settings?: SettingsInput;
@@ -44,15 +60,34 @@ export interface BumboOptions {
 
 /** A running engine. */
 export interface Bumbo {
+  /** The start's self-check, over: nothing when Bumbo stopped before its turn came. */
+  checked: Promise<SelfCheck | undefined>;
+  /**
+   * Settles when this Bumbo is to be started afresh: it waited out an update that had the service
+   * down, which has now left those steps. One that runs on a home never settles it.
+   */
+  restart: Promise<void>;
   /** Stops the sweeps, lets what is under way end, and lets go of the home. */
   close(): Promise<void>;
 }
 
 /**
- * Starts the engine on a home: the seam it is built and mostly tested through. It resolves once the
- * door is connected and, when the clock is already confirmed, the first sweep has run.
+ * Starts the engine on a home: the seam it is built and mostly tested through. Unless it waits out
+ * an update that has the service down, it resolves once the door is connected and, when the clock is
+ * already confirmed, the first sweep has run. The self-check of such a start is by then asked for and
+ * not waited on: a model's turn does not hold the sweeps, and a stop waits only for a turn that
+ * already runs.
  */
 export async function startBumbo(options: BumboOptions): Promise<Bumbo> {
+  // First of all: an update that has the service down must find no engine on the database.
+  const wait = waitOutUpdate(options);
+  if (wait) {
+    return {
+      checked: Promise.resolve(undefined),
+      restart: wait.over,
+      close: async () => wait.close(),
+    };
+  }
   // Before the store is opened, which would make a database wherever it is pointed.
   assertHome(options.homeDir);
   const store = openStore(options.homeDir);
@@ -73,7 +108,7 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
   const home = openHome(homeDir, settings);
   // Under the lock too: of two Bumbos started on one home, only the one that runs removes any.
   await removeTurnDirectories(options.turns);
-  const door = guardDoor(options.door, { danielUserId: home.settings.danielUserId ?? "" });
+  const door = guardDoor(options.door(home), { danielUserId: home.settings.danielUserId ?? "" });
   const log = activityLog(store, door, clock);
   // A day that a wrong clock ended would never come back, so no change ends one before the sweeps run.
   let trusted = false;
@@ -83,7 +118,12 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
     () => trusted,
   );
   const shown = board({ store, home, door, clock, todo });
-  const jobs = jobQueue(store, clock, () => home.settings.maxModelSessions);
+  const release = options.release ?? runningRelease();
+  // An update waits only so long for its new release's self-check, so then no job starts before the
+  // check is in the queue, ahead of every message.
+  const awaited = isAwaited(options.state, release.tag);
+  let held = awaited;
+  const jobs = jobQueue(store, clock, () => (held ? 0 : home.settings.maxModelSessions));
   const tools = await toolServer(() =>
     log("tool-refused", "Refused a tool call with no valid token."),
   );
@@ -99,12 +139,44 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
     tools,
     harnessFactory: options.harnessFactory,
   });
+  const pings = pinger({ store, home, door, clock });
   const selfCheck = selfChecker({
+    store,
     home,
     jobs,
     tools,
     harnessFactory: options.harnessFactory,
     log,
+    todo,
+    board: shown,
+    pings,
+    clock,
+    state: options.state,
+    release,
+  });
+  const walk = walker({
+    store,
+    home,
+    jobs,
+    tools,
+    harnessFactory: options.harnessFactory,
+    log,
+    todo,
+    board: shown,
+  });
+  const releases = updates({
+    store,
+    home,
+    door,
+    clock,
+    log,
+    pings,
+    board: shown,
+    state: options.state,
+    current: options.current,
+    release,
+    service: options.service,
+    github: options.github,
   });
   const handle = handlers({
     store,
@@ -114,6 +186,8 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
     board: shown,
     talk: talk.message,
     selfCheck,
+    walk,
+    releasePress: releases.press,
   });
   // The events being answered, each of which may still have the store to write.
   const answering = new Set<Promise<unknown>>();
@@ -122,7 +196,13 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
     answering.add(tracked);
     return tracked;
   }
-  await door.connect((event) => track(handle(event)));
+  try {
+    await door.connect((event) => track(handle(event)));
+  } catch (error) {
+    // A tool server left listening would keep a process that has no door from ending.
+    await tools.close();
+    throw error;
+  }
   // At once, so that what was left is picked up or queued before any message that now arrives.
   track(talk.resume());
   // The commands of the last start stay registered, so a failure here must not stop this one.
@@ -131,7 +211,6 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
   } catch (error) {
     console.error(`Could not register the commands: ${(error as Error).message}`);
   }
-  const pings = pinger({ store, home, door, clock });
   const sweep = sweeper({
     store,
     home,
@@ -188,13 +267,30 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
     later(CHECK_CLOCK_EVERY, awaitClock);
   }
 
+  let checked: Promise<SelfCheck | undefined>;
   try {
-    await log("start", "Bumbo started.");
+    const { harness, model } = home.settings;
+    await log(
+      "start",
+      `Bumbo ${release.tag} (${release.commit}) started · harness ${harness} · model ${model[harness]}`,
+    );
+    // Before the self-check and the sweeps, neither of which it waits for: an update that ended
+    // while no engine ran is told first.
+    await releases.begin();
+    // At once, and not waited on: the wait for the clock holds only the sweeps.
+    held = false;
+    checked = track(
+      selfCheck(awaited).catch((error: Error) => {
+        console.error(`The self-check failed: ${error.message}`);
+        return undefined;
+      }),
+    );
     await step(awaitClock);
   } catch (error) {
     // The caller gets no Bumbo to close, so the door is let go here, as `close` would.
     jobs.stop();
     await Promise.allSettled(answering);
+    await releases.close();
     await tools.close();
     await door.close().catch((failure: Error) => {
       console.error(`Could not close the door: ${failure.message}`);
@@ -203,6 +299,8 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
   }
 
   return {
+    checked,
+    restart: new Promise(() => {}),
     close: async () => {
       if (closed) return;
       closed = true;
@@ -211,6 +309,7 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
       jobs.stop();
       await working;
       await Promise.all(answering);
+      await releases.close();
       await tools.close();
       try {
         await door.close();

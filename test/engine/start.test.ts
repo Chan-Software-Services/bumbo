@@ -130,6 +130,22 @@ describe("the wait for the clock", () => {
     expect(texts(door.posts("activity"))).not.toContain(UNCONFIRMED);
   });
 
+  it("holds only the sweep: the self-check is written and said at once", async () => {
+    const answer = stubTimedatectl();
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const dir = freshHome();
+    const clock = fakeClock(EIGHT, ntpSynchronized);
+    const { door } = await start(dir, clock);
+
+    expect(existsSync(join(`${dir}-state`, "selfcheck-dev.json"))).toBe(true);
+    expect(texts(door.posts("activity"))).toContain("Self-check passed.");
+    expect(door.posts("brief")).toEqual([]);
+
+    answer("yes");
+    await clock.advance(5_000);
+    expect(door.posts("brief")).toHaveLength(1);
+  });
+
   it("sweeps after 10 minutes of no and says the clock is unconfirmed", async () => {
     stubTimedatectl();
     vi.spyOn(console, "log").mockImplementation(() => {});

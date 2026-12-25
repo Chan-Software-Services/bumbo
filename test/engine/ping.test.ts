@@ -101,3 +101,60 @@ describe("a ping", () => {
     expect(texts(door.posts("needsYou"))).toEqual([MENTIONED]);
   });
 });
+
+describe("a card that pings", () => {
+  const RETRY = {
+    kind: "button",
+    customId: "made-up",
+    label: "Try again",
+    style: "primary",
+  } as const;
+  const CARD = { text: "Update failed.", components: [RETRY] };
+
+  it("is posted with its buttons and the mention, and says which message it is", async () => {
+    const { door, pings } = setUp(at(18, "12:00"));
+
+    const ref = await pings.card(CARD, "Look at the card.");
+
+    expect(ref).toEqual({ channelId: "needsYou", messageId: "m1" });
+    expect(door.posts("needsYou")).toEqual([
+      { text: MENTIONED, components: [RETRY], allowedMentions: { users: [DANIEL] } },
+    ]);
+  });
+
+  it("in quiet hours is posted at once with no mention, and pings once they end", async () => {
+    const { door, clock, pings } = setUp(at(18, "23:30"));
+
+    await pings.card(CARD, "Look at the card.");
+
+    expect(door.posts("needsYou")).toEqual([CARD]);
+
+    clock.set(at(19, "08:00"));
+    await pings.flush();
+
+    expect(door.posts("needsYou").slice(1)).toEqual([
+      { text: `<@${DANIEL}> Look at the card.`, allowedMentions: { users: [DANIEL] } },
+    ]);
+  });
+
+  it("counts toward the day's cap, past which it is posted without the mention", async () => {
+    const { door, pings } = setUp(at(18, "12:00"));
+    for (let sent = 0; sent < 3; sent++) await pings.ping("Update failed.");
+
+    await pings.card(CARD, "Look at the card.");
+    await pings.flush();
+
+    expect(door.posts("needsYou").slice(3)).toEqual([CARD]);
+  });
+
+  it("holds no ping when its post fails", async () => {
+    const { door, clock, pings } = setUp(at(18, "23:30"));
+    door.failNext(1);
+
+    await expect(pings.card(CARD, "Look at the card.")).rejects.toThrow();
+    clock.set(at(19, "08:00"));
+    await pings.flush();
+
+    expect(door.posts("needsYou")).toEqual([]);
+  });
+});

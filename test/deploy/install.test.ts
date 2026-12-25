@@ -1,0 +1,421 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  cpSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import { commit, git } from "../../src/home/git.ts";
+import { createHome, openHome } from "../../src/home/home.ts";
+import { openTodo } from "../../src/todo/todo.ts";
+import { freshUpdate, type Update } from "../../src/updater/update.ts";
+import { emptyDir } from "../support/home.ts";
+
+const CHECKOUT = fileURLToPath(new URL("../..", import.meta.url));
+const HAND_KEPT = readFileSync(new URL("../fixtures/hand-kept-today.md", import.meta.url), "utf8");
+
+function tracked(path: string): string {
+  return readFileSync(join(CHECKOUT, path), "utf8");
+}
+
+/** A made-up checkout with one commit and no tag, holding the install script. */
+function untaggedCheckout(): string {
+  const dir = emptyDir();
+  git(dir, "init", "--quiet", "--initial-branch=main");
+  mkdirSync(join(dir, "deploy"));
+  cpSync(join(CHECKOUT, "deploy/install.sh"), join(dir, "deploy/install.sh"));
+  writeFileSync(join(dir, ".nvmrc"), tracked(".nvmrc"));
+  commit(dir, "a made-up commit", ["deploy/install.sh", ".nvmrc"]);
+  return dir;
+}
+
+// Nothing of a git hook's is in the environment of what runs here.
+const env = Object.fromEntries(
+  Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")),
+);
+
+/** Runs the checkout's install script. */
+function install(checkout: string, args: string[]) {
+  return spawnSync("bash", [join(checkout, "deploy/install.sh"), ...args], {
+    env,
+    encoding: "utf8",
+  });
+}
+
+/**
+ * Runs one of the script's `bumbo_*` functions as the script's `as_bumbo` does, in a shell of its
+ * own, for a made-up user whose `HOME` is `userHome`.
+ */
+function asBumbo(userHome: string, fn: string, args: string[], input: string | Buffer = "") {
+  const [body] =
+    new RegExp(`^${fn}\\(\\) \\{$[\\s\\S]*?^\\}$`, "m").exec(tracked("deploy/install.sh")) ?? [];
+  if (!body) throw new Error(`deploy/install.sh has no function ${fn}`);
+  return spawnSync("bash", ["-eu", "-o", "pipefail", "-c", `${body}\n${fn} "$@"`, fn, ...args], {
+    env: { ...env, HOME: userHome },
+    input,
+    encoding: "utf8",
+  });
+}
+
+/**
+ * Runs the script's step 2 for the release `name` in a shell of its own, on a made-up installed
+ * home with these releases and `current` naming one. Nothing is run as `bumbo`: each such run is
+ * only listed. `recordInBuild` is the `update.json` written while the release is built.
+ */
+function stepRelease(host: {
+  name: string;
+  releases: string[];
+  current: string;
+  record?: string;
+  recordInBuild?: string;
+}) {
+  const userHome = emptyDir();
+  const app = join(userHome, "app");
+  const nodeBin = join(app, "runtime/node/bin");
+  const bumbo = join(userHome, ".local/bin/bumbo");
+  mkdirSync(nodeBin, { recursive: true });
+  writeFileSync(join(nodeBin, "node"), "", { mode: 0o755 });
+  for (const release of host.releases) {
+    mkdirSync(join(app, "releases", release), { recursive: true });
+  }
+  symlinkSync(join(app, "releases", host.current), join(app, "current"));
+  mkdirSync(join(userHome, ".local/bin"), { recursive: true });
+  symlinkSync(join(app, "current/bin/bumbo"), bumbo);
+  mkdirSync(join(app, "state"), { mode: 0o700 });
+  if (host.record) writeFileSync(join(app, "state/update.json"), host.record);
+
+  const functions = tracked("deploy/install.sh").match(/^\w+\(\) \{$[\s\S]*?^\}$/gm) ?? [];
+  const listed = `as_bumbo() {
+    if [[ $1 == bumbo_release ]]; then
+      cat >/dev/null
+      if [[ -n "$record_in_build" ]]; then printf %s "$record_in_build" >"$APP/state/update.json"; fi
+    fi
+    echo "as_bumbo $*"
+  }`;
+  const run = spawnSync(
+    "bash",
+    ["-eu", "-o", "pipefail", "-c", [...functions, listed, "step_release"].join("\n")],
+    {
+      env: {
+        ...env,
+        APP: app,
+        RELEASE: join(app, "releases", host.name),
+        BUMBO: bumbo,
+        NODE_BIN: nodeBin,
+        NODE_NAME: "node",
+        node_version: "24.0.0",
+        node_sha256: "0".repeat(64),
+        name: host.name,
+        checkout: untaggedCheckout(),
+        record_in_build: host.recordInBuild ?? "",
+      },
+      encoding: "utf8",
+    },
+  );
+  const ran = run.stdout
+    .split("\n")
+    .filter((line) => line.startsWith("as_bumbo "))
+    .map((line) => line.split(" ").slice(1, 3).join(" "));
+  return { ...run, ran };
+}
+
+/**
+ * Runs the script's step 7 in a shell of its own, on a clock that only its sleeps move. The
+ * self-check of the start it makes is written `checkAfter` seconds in, and from `noServerAfter`
+ * seconds in the journal says that the bot is in no server.
+ */
+function stepStart(host: { checkAfter?: number; noServerAfter?: number }) {
+  const script = tracked("deploy/install.sh");
+  const functions = script.match(/^\w+\(\) \{$[\s\S]*?^\}$/gm) ?? [];
+  const constants = script.match(/^[A-Z_]+=('[^']*'|\d+)$/gm) ?? [];
+  const host7 = `
+    now=0 SECONDS=0
+    sleep() { now=$((now + $1)); SECONDS=$now; if ((now >= check_after)); then : >"$CHECK"; fi; }
+    journalctl() { if ((now >= no_server_after)); then echo "$NO_SERVER"; fi; }
+    id() { echo 999; }
+    user_systemctl() { if [[ $1 == is-enabled ]]; then echo enabled; fi; }
+    run_bumbo() { :; }
+    as_bumbo() { echo '{ "model": true, "probe": "pass" }'; }
+  `;
+  return spawnSync(
+    "bash",
+    ["-eu", "-o", "pipefail", "-c", [...constants, ...functions, host7, "step_start"].join("\n")],
+    {
+      env: {
+        ...env,
+        CHECK: join(emptyDir(), "selfcheck-v0.2.0.json"),
+        name: "v0.2.0",
+        ci: "false",
+        check_after: String(host.checkAfter ?? 1_000_000),
+        no_server_after: String(host.noServerAfter ?? 1_000_000),
+      },
+      encoding: "utf8",
+    },
+  );
+}
+
+function modeOf(path: string): string {
+  return (statSync(path).mode & 0o777).toString(8);
+}
+
+describe("deploy/pins.json", () => {
+  it("pins the Node that `.nvmrc` names, with the sum of its tarball", () => {
+    const { node } = JSON.parse(tracked("deploy/pins.json"));
+
+    expect(node.version).toBe(tracked(".nvmrc").trim());
+    expect(node.sha256).toMatch(/^[0-9a-f]{64}$/);
+  });
+});
+
+describe("deploy/install.sh's words", () => {
+  it("asks for the bot token in the words that have Daniel reset it first", () => {
+    expect(tracked("deploy/install.sh")).toContain(
+      "'Bot token (press Reset Token in the Discord developer portal first and paste the new one here only):'",
+    );
+  });
+
+  it("looks in the journal for the words the Discord door says of a bot in no server", () => {
+    const [, words] = /^NO_SERVER='(.+)'$/m.exec(tracked("deploy/install.sh")) ?? [];
+
+    expect(words).toBeTruthy();
+    expect(tracked("src/door/discord/discord.ts")).toContain(`"${words}: `);
+  });
+});
+
+describe("deploy/install.sh as the user bumbo", () => {
+  it("writes a private file that only its owner can read, whatever its directory gives new files", () => {
+    const userHome = emptyDir();
+    // As on a host whose home directories hand every new file to the group and to others.
+    execFileSync("setfacl", ["--default", "--modify", "u::rwx,g::rwx,o::rx", userHome]);
+
+    const { status, stderr } = asBumbo(
+      userHome,
+      "bumbo_write",
+      [".config/bumbo/secrets.env", "private"],
+      "DISCORD_TOKEN=a-made-up-token\n",
+    );
+
+    expect(stderr).toBe("");
+    expect(status).toBe(0);
+    const file = join(userHome, ".config/bumbo/secrets.env");
+    expect(readFileSync(file, "utf8")).toBe("DISCORD_TOKEN=a-made-up-token\n");
+    expect(modeOf(file)).toBe("600");
+  });
+
+  it("knows a home that has had its import from one that has not", () => {
+    const userHome = emptyDir();
+    const home = join(userHome, "home");
+    mkdirSync(home);
+    createHome(home, { soul: "You are Bumbo, a made-up voice.\n", settings: {} });
+
+    expect(asBumbo(userHome, "bumbo_imported", []).status).toBe(1);
+
+    openTodo(openHome(home), () => new Date("2026-12-29T03:00:00Z")).import(HAND_KEPT);
+
+    expect(asBumbo(userHome, "bumbo_imported", [])).toMatchObject({ status: 0, stderr: "" });
+  });
+});
+
+describe("deploy/install.sh's step 2", () => {
+  const record = (state: Update["state"]) => {
+    const begun = freshUpdate({
+      tag: "v0.2.0",
+      commit: "0".repeat(40),
+      from: "v0.1.0",
+      skipModelCheck: false,
+      updateId: "a-made-up-update",
+      attemptId: "a-made-up-attempt",
+      at: new Date("2026-12-29T03:00:00Z"),
+    });
+    // A reason that quotes the words of a running update is not one.
+    const reason = state === "failed" ? 'It said "state": "running".' : null;
+    return `${JSON.stringify({ ...begun, state, reason }, null, 2)}\n`;
+  };
+
+  it("changes nothing where the release is already the one that runs", () => {
+    const { ran, stdout, status } = stepRelease({
+      name: "v0.2.0",
+      releases: ["v0.2.0"],
+      current: "v0.2.0",
+    });
+
+    expect(ran).toEqual([]);
+    expect(stdout.trim()).toBe("2. Node 24.0.0 and the release v0.2.0: already done");
+    expect(status).toBe(0);
+  });
+
+  it.each([
+    ["v0.1.0", "v0.2.0"],
+    ["v0.9.0", "v0.10.0"],
+  ])("leaves a later release running, and says so: %s under %s", (name, current) => {
+    const { ran, stdout, stderr, status } = stepRelease({
+      name,
+      releases: [name, current],
+      current,
+    });
+
+    expect(ran).toEqual([]);
+    expect(stderr).toContain(`names a later release than ${name}`);
+    expect(stdout).toBe("");
+    expect(status).toBe(1);
+  });
+
+  it("moves nothing while an update has not ended", () => {
+    const { ran, stderr, status } = stepRelease({
+      name: "v0.1.0",
+      releases: ["v0.1.0", "v0.2.0"],
+      current: "v0.2.0",
+      record: record("running"),
+    });
+
+    expect(ran).toEqual([]);
+    expect(stderr).toContain("An update of Bumbo has not ended");
+    expect(status).toBe(1);
+  });
+
+  it("does not move `current` under an update that began while it built", () => {
+    const { ran, stderr, status } = stepRelease({
+      name: "v0.2.0",
+      releases: ["v0.1.0"],
+      current: "v0.1.0",
+      recordInBuild: record("running"),
+    });
+
+    expect(ran).toEqual(["bumbo_release v0.2.0"]);
+    expect(stderr).toContain("An update of Bumbo has not ended");
+    expect(status).toBe(1);
+  });
+
+  it("builds a release that an update left half built before it points at it", () => {
+    const { ran, status } = stepRelease({
+      name: "v0.2.0",
+      releases: ["v0.1.0", "v0.2.0"],
+      current: "v0.1.0",
+      record: record("failed"),
+    });
+
+    expect(ran).toEqual(["bumbo_release v0.2.0", "bumbo_point v0.2.0"]);
+    expect(status).toBe(0);
+  });
+
+  it("puts a release it has built in the place of a half built one", () => {
+    const userHome = emptyDir();
+    const release = join(userHome, "app/releases/v0.2.0");
+    mkdirSync(release, { recursive: true });
+    writeFileSync(join(release, "left-by-an-update"), "");
+    // A Node whose `npm ci` and fetch succeed and do nothing.
+    const nodeBin = emptyDir();
+    for (const program of ["node", "npm"]) {
+      writeFileSync(join(nodeBin, program), "#!/bin/sh\n", { mode: 0o755 });
+    }
+    const checkout = untaggedCheckout();
+
+    const { status, stderr } = asBumbo(
+      userHome,
+      "bumbo_release",
+      ["v0.2.0", nodeBin],
+      execFileSync("git", ["-C", checkout, "archive", "HEAD"], { env }),
+    );
+
+    expect(stderr).toBe("");
+    expect(status).toBe(0);
+    expect(readdirSync(release).sort()).toEqual([".nvmrc", "deploy"]);
+    expect(readdirSync(join(userHome, "app/releases"))).toEqual(["v0.2.0"]);
+  });
+});
+
+describe("deploy/install.sh on a self-check's file", () => {
+  // A file as the engine writes it: two spaces deep, a line a key.
+  const file = (found: { model: boolean; probe: string; detail: string }) =>
+    `${JSON.stringify({ tag: "v0.0.1", attemptId: "a-made-up-attempt", at: "2026-12-29T03:00:00.000Z", door: true, ...found }, null, 2)}\n`;
+  const passed = (found: { model: boolean; probe: string; detail: string }) =>
+    asBumbo(emptyDir(), "passed", [file(found)]).status === 0;
+
+  it("takes one whose model answered and whose harness is safe as passed", () => {
+    expect(passed({ model: true, probe: "pass", detail: "" })).toBe(true);
+  });
+
+  it("takes one whose model did not answer, or whose harness is unsafe, as not passed", () => {
+    expect(passed({ model: false, probe: "skipped", detail: "The model did not answer." })).toBe(
+      false,
+    );
+    expect(passed({ model: true, probe: "fail", detail: "The harness ran a command." })).toBe(
+      false,
+    );
+  });
+
+  it("is not told that it passed by the words of a failure", () => {
+    const detail = 'It said "model": true and "probe": "pass", and neither was so.';
+
+    expect(passed({ model: false, probe: "skipped", detail })).toBe(false);
+  });
+});
+
+// None of these gets past the script's check of who runs it; as root the one with a tagged HEAD
+// would.
+describe.skipIf(process.getuid?.() === 0)("deploy/install.sh", () => {
+  it("says what git says of a checkout that is none, and not that a tag is missing", () => {
+    const dir = emptyDir();
+    mkdirSync(join(dir, "deploy"));
+    cpSync(join(CHECKOUT, "deploy/install.sh"), join(dir, "deploy/install.sh"));
+
+    const { status, stdout, stderr } = install(dir, []);
+
+    expect(stderr).toContain("not a git repository");
+    expect(stderr).not.toContain("HEAD is no release tag");
+    expect(stdout).toBe("");
+    expect(status).not.toBe(0);
+  });
+
+  it("refuses a HEAD that is no release tag, naming how the tag is looked for", () => {
+    const { status, stdout, stderr } = install(untaggedCheckout(), []);
+
+    expect(stderr).toContain("git describe --tags --exact-match");
+    expect(stdout).toBe("");
+    expect(status).toBe(1);
+  });
+
+  it("names a tagged HEAD's release, and then asks to be run as root", () => {
+    const checkout = untaggedCheckout();
+    git(checkout, "tag", "v0.0.1");
+
+    const { status, stdout, stderr } = install(checkout, []);
+
+    expect(stderr.trim()).toBe("Run it as root: sudo ./deploy/install.sh");
+    expect(stdout).toBe("");
+    expect(status).toBe(1);
+  });
+
+  it("answers an option it does not know with its usage", () => {
+    const { status, stderr } = install(untaggedCheckout(), ["--force"]);
+
+    expect(stderr).toContain("Usage: sudo ./deploy/install.sh [--import <file>] [--ci]");
+    expect(status).toBe(2);
+  });
+});
+
+describe("deploy/install.sh's step 7", () => {
+  it.each([
+    ["from the start it made", { checkAfter: 420 }],
+    ["anew once it has said how to invite the bot", { noServerAfter: 400, checkAfter: 820 }],
+  ])("waits 8 minutes for the self-check %s", (_name, host) => {
+    const { stdout, stderr, status } = stepStart(host);
+
+    expect(stderr).toBe("");
+    expect(stdout).toContain("7. bumbo.service enabled and started, and its self-check: done");
+    expect(status).toBe(0);
+  });
+
+  it("gives up on a self-check that never comes, and says after how long", () => {
+    const { stderr, status } = stepStart({});
+
+    expect(stderr).toContain("No self-check of v0.2.0 after 8 minutes");
+    expect(status).toBe(1);
+  });
+});

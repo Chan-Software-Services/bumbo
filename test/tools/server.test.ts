@@ -145,7 +145,7 @@ test("the tools act on the to-do and say the origin of each text", async () => {
     code("The oldest open item:"),
     daniels("1. seed 1 (open since 2026-12-22)"),
     code("Open cards: 0"),
-    code("Last self-check: none yet"),
+    code("Last self-check: passed (opencode)"),
   ]);
   // A changed item is said with the words Daniel wrote it in.
   expect(parts("drop")).toEqual([daniels("dropped 2. seed 2"), code("Nothing open under 9.")]);

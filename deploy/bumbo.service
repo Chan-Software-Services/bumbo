@@ -1,0 +1,13 @@
+# The `bumbo` user's own unit: the install copies it to ~/.config/systemd/user/.
+[Unit]
+Description=Bumbo, Daniel's assistant
+
+[Service]
+EnvironmentFile=/home/bumbo/.config/bumbo/secrets.env
+ExecStart=/home/bumbo/app/current/bin/bumbo run
+# A failed login or a crash ends the process with a failure, and it is started again.
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=default.target

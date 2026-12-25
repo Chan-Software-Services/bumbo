@@ -58,7 +58,7 @@ export const COMMANDS: CommandSpec[] = [
     description: "Bumbo itself",
     subcommands: [
       sub("status", "Show where Bumbo stands"),
-      sub("walk", "Run the walk through your home (not available yet)"),
+      sub("walk", "Run the walk through your home"),
     ],
   },
 ];

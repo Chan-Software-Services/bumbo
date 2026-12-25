@@ -1,4 +1,8 @@
 {
+  "node": {
+    "version": "24.24.0",
+    "sha256": "dde10a3a9dc4b3a942ecd0aef322dd9ed3ad869eebe7988cfba8101efd6ea937"
+  },
   "opencode": {
     "tag": "v2.6.3",
     "sha256": "26959fd66d96c5d9241d308725a98abfdece1937174198f5a400418b2f4a7d30"

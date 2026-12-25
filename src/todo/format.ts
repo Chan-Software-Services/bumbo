@@ -28,6 +28,13 @@ export function carriedFields({ number, text, since, kept }: Item) {
   return { number, text, since, ...(kept ? { kept } : {}) };
 }
 
+/** The open items, the one open longest first. */
+export function openOldestFirst(items: readonly Item[]): Item[] {
+  return items
+    .filter((item) => item.state === "open")
+    .sort((a, b) => a.since.localeCompare(b.since) || a.number - b.number);
+}
+
 /** What one day file says. */
 export interface DayFile {
   day: Day;

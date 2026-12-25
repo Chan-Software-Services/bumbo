@@ -8,7 +8,7 @@ import type { Clock } from "../engine/clock.ts";
 import type { JobQueue, Keep } from "../engine/jobs.ts";
 import { RESUMABLE } from "../engine/prune.ts";
 import { queue } from "../engine/queue.ts";
-import { lastSelfCheck } from "../engine/selfcheck.ts";
+import { isUnsafe, lastSelfCheck } from "../engine/selfcheck.ts";
 import { type Answer, HarnessError, type HarnessFactory } from "../harness/port.ts";
 import type { Home } from "../home/home.ts";
 import type { Store } from "../store/store.ts";
@@ -225,28 +225,33 @@ export function conversation(deps: ConversationDeps) {
 
     let reply: Answer | undefined;
     let failure: string | undefined;
-    try {
+    const think = async (): Promise<Answer> => {
       const harness = harnessFactory(settings);
       const recent = clock.now().getTime() - Date.parse(String(row?.last_at)) < RESUMABLE;
       const last = recent && row?.harness === settings.harness ? row.harness_session : undefined;
       const resume = typeof last === "string" ? last : undefined;
-      const think = (from: string | undefined) =>
+      const from = (session: string | undefined) =>
         harness.continueConversation({
           conversationId: threadId,
-          resume: from,
+          resume: session,
           instructions: instructions(),
-          message: from === undefined ? replayed(history, said) : said,
+          message: session === undefined ? replayed(history, said) : said,
           tools: turn.access,
           timeoutMs: settings.turnTimeoutSeconds * 1000,
         });
-      reply = await think(resume).catch((error: unknown) => {
+      const answer = await from(resume).catch((error: unknown) => {
         const gone = error instanceof HarnessError && error.kind === "expired";
         if (!gone || resume === undefined) throw error;
-        return think(undefined);
+        return from(undefined);
       });
-      if (!reply.text.trim()) throw new HarnessError("bad-output", "The reply was empty.");
+      if (!answer.text.trim()) throw new HarnessError("bad-output", "The reply was empty.");
+      return answer;
+    };
+    try {
+      // An unsafe harness is given no turn: its self-check found that it does not keep to one.
+      if (isUnsafe(store, settings.harness)) failure = "unsafe harness";
+      else reply = await think();
     } catch (error) {
-      reply = undefined;
       const kind = error instanceof HarnessError ? error.kind : "unavailable";
       // A session the harness has lost even when it was given none is one that cannot be had.
       failure = kind === "expired" ? "unavailable" : kind.replace("-", " ");

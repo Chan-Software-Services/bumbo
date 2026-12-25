@@ -1,0 +1,24 @@
+import { join } from "node:path";
+
+/** Where Bumbo keeps things under `root`, its user's home directory. */
+export function pathsOf(root: string) {
+  const state = join(root, "app/state");
+  return {
+    root,
+    home: join(root, "home"),
+    secrets: join(root, ".config/bumbo/secrets.env"),
+    runtime: join(root, "app/runtime"),
+    releases: join(root, "app/releases"),
+    /** The links to the release that runs and to the one before it. */
+    current: join(root, "app/current"),
+    previous: join(root, "app/previous"),
+    state,
+    turns: join(state, "turns"),
+    sessions: {
+      claudeCode: join(root, ".claude/projects"),
+      opencode: join(root, ".local/share/bumbo/opencode"),
+    },
+  };
+}
+
+export type Paths = ReturnType<typeof pathsOf>;

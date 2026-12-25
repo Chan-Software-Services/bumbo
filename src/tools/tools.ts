@@ -3,7 +3,7 @@ import { z } from "zod";
 import { changedWords, type Verb } from "../brief/receipt.ts";
 import type { Board } from "../engine/board.ts";
 import type { Home } from "../home/home.ts";
-import type { Item } from "../todo/format.ts";
+import { type Item, openOldestFirst } from "../todo/format.ts";
 import type { Change, Todo } from "../todo/todo.ts";
 import type { Part, Tool } from "./server.ts";
 
@@ -65,10 +65,8 @@ export function bumboTools({ home, todo, board, changed, lastSelfCheck }: ToolDe
 
   function status(): Part[] {
     const { day, items } = todo.read();
-    const open = items.filter((item) => item.state === "open");
-    const [oldest] = open.toSorted(
-      (one, other) => one.since.localeCompare(other.since) || one.number - other.number,
-    );
+    const open = openOldestFirst(items);
+    const [oldest] = open;
     return [
       code(`Day: ${day}`),
       code(`Open items: ${open.length}`),
