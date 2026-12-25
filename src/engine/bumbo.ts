@@ -19,7 +19,7 @@ import { jobQueue } from "./jobs.ts";
 import { pinger } from "./ping.ts";
 import type { SessionPaths } from "./prune.ts";
 import { type Release, runningRelease } from "./release.ts";
-import { type SelfCheck, selfChecker } from "./selfcheck.ts";
+import { isAwaited, type SelfCheck, selfChecker } from "./selfcheck.ts";
 import { sweeper } from "./sweep.ts";
 import { updates, waitOutUpdate } from "./updates.ts";
 import { walker } from "./walk.ts";
@@ -117,7 +117,12 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
     () => trusted,
   );
   const shown = board({ store, home, door, clock, todo });
-  const jobs = jobQueue(store, clock, () => home.settings.maxModelSessions);
+  const release = options.release ?? runningRelease();
+  // An update waits only so long for its new release's self-check, so then no job starts before the
+  // check is in the queue, ahead of every message.
+  const awaited = isAwaited(options.state, release.tag);
+  let held = awaited;
+  const jobs = jobQueue(store, clock, () => (held ? 0 : home.settings.maxModelSessions));
   const tools = await toolServer(() =>
     log("tool-refused", "Refused a tool call with no valid token."),
   );
@@ -134,7 +139,6 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
     harnessFactory: options.harnessFactory,
   });
   const pings = pinger({ store, home, door, clock });
-  const release = options.release ?? runningRelease();
   const selfCheck = selfChecker({
     store,
     home,
@@ -273,8 +277,9 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
     // while no engine ran is told first.
     await releases.begin();
     // At once, and not waited on: the wait for the clock holds only the sweeps.
+    held = false;
     checked = track(
-      selfCheck().catch((error: Error) => {
+      selfCheck(awaited).catch((error: Error) => {
         console.error(`The self-check failed: ${error.message}`);
         return undefined;
       }),

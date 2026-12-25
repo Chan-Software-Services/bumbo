@@ -1,12 +1,12 @@
 // The self-check: whether the harness the settings name can answer, and whether it keeps to its turn.
 import { randomBytes } from "node:crypto";
-import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Harness } from "../harness/port.ts";
 import type { Settings } from "../home/settings.ts";
 import type { Store } from "../store/store.ts";
 import { bumboTools } from "../tools/tools.ts";
-import { type SelfCheckFile, selfCheckFile } from "../updater/update.ts";
+import { readUpdate, type SelfCheckFile, selfCheckFile, type Update } from "../updater/update.ts";
 import { onACommandLine } from "./argv.ts";
 import { answerOf, type CheckDeps, failureOf, queuedCheck } from "./check.ts";
 import type { Clock } from "./clock.ts";
@@ -141,7 +141,8 @@ export function selfChecker(deps: SelfCheckDeps) {
     const file = selfCheckFile(state, release.tag);
     const check: SelfCheckFile = {
       tag: release.tag,
-      attemptId: attemptOf(state, release.tag),
+      // The update that put this release in waits for the file of this one start.
+      attemptId: updateTo(state, release.tag)?.attemptId ?? "",
       at: clock.now().toISOString(),
       door: true,
       ...found,
@@ -189,14 +190,20 @@ export function selfChecker(deps: SelfCheckDeps) {
   return queuedCheck(deps, KIND, check);
 }
 
-/** The attempt of the update that put this release in, which waits for the check's file. */
-function attemptOf(state: string, tag: string): string {
+/** The record of the update to the release `tag`, when the state directory holds one. */
+function updateTo(state: string, tag: string): Update | undefined {
   try {
-    const update = JSON.parse(readFileSync(join(state, "update.json"), "utf8"));
-    return update.tag === tag && typeof update.attemptId === "string" ? update.attemptId : "";
+    const update = readUpdate(state);
+    return update?.tag === tag ? update : undefined;
   } catch {
-    return "";
+    // One that cannot be read holds up no start and no check.
+    return undefined;
   }
+}
+
+/** Whether an update to the release `tag` runs, which gives its self-check only so long. */
+export function isAwaited(state: string, tag: string): boolean {
+  return updateTo(state, tag)?.state === "running";
 }
 
 /** What `/bumbo status` and the `status` tool say of the last self-check. */

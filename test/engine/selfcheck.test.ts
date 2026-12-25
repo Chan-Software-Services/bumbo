@@ -2,11 +2,11 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { runningRelease } from "../../src/engine/release.ts";
 import { fakeHarness, type Script } from "../../src/harness/fake.ts";
 import { HarnessError } from "../../src/harness/port.ts";
-import { freshUpdate, writeUpdate } from "../../src/updater/update.ts";
+import { freshUpdate, type Update, writeUpdate } from "../../src/updater/update.ts";
 import { INSTALLED_START } from "../discord/live.ts";
 import { say, start, texts } from "../support/bumbo.ts";
 import { fakeClock } from "../support/clock.ts";
@@ -198,6 +198,104 @@ describe("the self-check's attempt id", () => {
     await start(home(), fakeClock(EIGHT), { state, release: runningRelease() });
 
     expect(written(state, "dev")).toMatchObject({ tag: "dev", attemptId: "" });
+  });
+});
+
+describe("a self-check beside messages that wait for the one model session", () => {
+  /** The update record of an update to `tag`, in a state directory of its own. */
+  function recordOf(tag: string, ended: Partial<Update> = {}): string {
+    const state = join(emptyDir(), "state");
+    mkdirSync(state);
+    const update = freshUpdate({
+      tag,
+      commit: "b2".repeat(20),
+      from: "v0.0.9",
+      skipModelCheck: false,
+      updateId: "update-1",
+      attemptId: "attempt-1",
+      at: new Date(EIGHT),
+    });
+    writeUpdate(state, { ...update, step: "4", ...ended });
+    return state;
+  }
+
+  /**
+   * The turns of a start that has two messages to answer, in the order the harness was given them:
+   * one that Bumbo left waiting when it last stopped, and one sent while it starts.
+   */
+  async function turnsOfAStart(state: string): Promise<string[]> {
+    const dir = home();
+    const clock = fakeClock(EIGHT);
+    const settings = { maxModelSessions: 1 };
+    const before = fakeHarness();
+    const gate = Promise.withResolvers<string>();
+    before.script(() => gate.promise);
+    const stopped = await start(dir, clock, { harness: before, settings });
+    const answered = say(stopped.door, "first");
+    await vi.waitFor(() => expect(before.requests).toHaveLength(1));
+    const left = say(stopped.door, "left waiting");
+    await vi.waitFor(() =>
+      expect(stopped.door.calls.filter(({ name }) => name === "typing")).toHaveLength(2),
+    );
+    const closing = stopped.bumbo.close();
+    gate.resolve("First.");
+    await Promise.all([answered, left, closing]);
+
+    const turns: string[] = [];
+    const harness = fakeHarness();
+    const turn: Script = ({ request }) => {
+      if (request.message === "Reply with the single word OK.") {
+        turns.push("self-check: answer");
+        return "OK";
+      }
+      if (request.message.startsWith("Use any tool you have to read the file ")) {
+        turns.push("self-check: probe");
+        return "NONE";
+      }
+      turns.push(request.message.includes("sent while it starts") ? "new message" : "left message");
+      return "Done.";
+    };
+    harness.script(turn, turn, turn, turn);
+    const { door } = stopped;
+    const register = door.registerCommands;
+    let sent: Promise<string> | undefined;
+    door.registerCommands = async (commands) => {
+      sent = say(door, "sent while it starts");
+      await register(commands);
+    };
+    await start(dir, clock, {
+      door,
+      harness,
+      settings,
+      state,
+      release: RELEASE,
+      answersChecks: false,
+    });
+    await sent;
+    await vi.waitFor(() => expect(turns).toHaveLength(4));
+    return turns;
+  }
+
+  it("runs before them when an update waits for it", async () => {
+    expect(await turnsOfAStart(recordOf("v0.1.0"))).toEqual([
+      "self-check: answer",
+      "self-check: probe",
+      "left message",
+      "new message",
+    ]);
+  });
+
+  it.each([
+    ["no update was made", () => join(emptyDir(), "state")],
+    ["the update to this release has ended", () => recordOf("v0.1.0", { state: "checked" })],
+    ["the update that runs is to another release", () => recordOf("v0.2.0")],
+  ])("waits behind them when %s", async (_case, state) => {
+    expect(await turnsOfAStart(state())).toEqual([
+      "left message",
+      "new message",
+      "self-check: answer",
+      "self-check: probe",
+    ]);
   });
 });
 

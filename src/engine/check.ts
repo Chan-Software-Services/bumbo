@@ -1,5 +1,5 @@
-// What the self-check and the walk share: one job behind Daniel's conversations, whose turn must
-// answer.
+// What the self-check and the walk share: one job, whose turn must answer. It goes behind Daniel's
+// conversations, but for a self-check that an update waits for.
 import {
   type Harness,
   HarnessError,
@@ -17,6 +17,8 @@ import type { JobQueue } from "./jobs.ts";
 
 // Behind Daniel's conversations.
 const PRIORITY = 1;
+// Ahead of them.
+const AHEAD = -1;
 
 /** What a check's turn is made of. */
 export interface CheckDeps {
@@ -31,23 +33,24 @@ export interface CheckDeps {
 }
 
 /**
- * Returns the check of `kind` as one job, behind Daniel's conversations, run with the settings as
- * they are when it is asked for. It ends with nothing when the engine stops before the check's turn
- * in the queue comes.
+ * Returns the check of `kind` as one job, behind Daniel's conversations unless it is asked for
+ * `ahead` of them, run with the settings as they are when it is asked for. It ends with nothing when
+ * the engine stops before the check's turn in the queue comes.
  */
 export function queuedCheck<Result>(
   { home, jobs }: Pick<CheckDeps, "home" | "jobs">,
   kind: string,
   run: (settings: Settings) => Promise<Result>,
-): () => Promise<Result | undefined> {
+): (ahead?: boolean) => Promise<Result | undefined> {
   // One the engine left when it last stopped is closed: whoever asked for it has had no answer to
   // wait on since.
   jobs.takeLeft(kind);
-  return async () => {
+  return async (ahead = false) => {
     // Taken now: by the time the check's turn comes, the harness may have been switched.
     const settings = home.settings;
     let result: Result | undefined;
-    await jobs.add({ kind, priority: PRIORITY, key: kind, payload: {} }, async () => {
+    const priority = ahead ? AHEAD : PRIORITY;
+    await jobs.add({ kind, priority, key: kind, payload: {} }, async () => {
       result = await run(settings);
     });
     return result;

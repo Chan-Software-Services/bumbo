@@ -6,7 +6,7 @@ export interface Job {
   kind: string;
   /** Lower goes first, and the earlier of two that are alike. */
   priority: number;
-  /** No two jobs of one key run at once, and they run in the order they came. */
+  /** No two jobs of one key run at once, and those of one priority run in the order they came. */
   key: string;
   payload: unknown;
 }

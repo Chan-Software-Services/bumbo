@@ -25,6 +25,8 @@ export const STEPS = [
 
 export type Step = (typeof STEPS)[number];
 
+// The supervisor that writes it is of the release being replaced, so a release must read the shape
+// the one before it writes, or the update to it fails.
 const Shape = z.strictObject({
   /** The release being installed. */
   tag: z.string().min(1),
