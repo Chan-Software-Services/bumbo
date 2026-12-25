@@ -2,7 +2,10 @@
 // release's source and the time.
 import type { Clock } from "../engine/clock.ts";
 
-/** `bumbo.service`, as the user's systemd runs it. Each call rejects when it could not be made. */
+/**
+ * `bumbo.service` and the supervisor units of its updates, as the user's systemd runs them. Each
+ * call rejects when it could not be made.
+ */
 export interface ServiceController {
   active(signal: AbortSignal): Promise<boolean>;
   start(signal: AbortSignal): Promise<void>;
@@ -10,6 +13,16 @@ export interface ServiceController {
   restart(signal: AbortSignal): Promise<void>;
   /** Kills the service's processes at once, for when a stop did not end them. */
   kill(signal: AbortSignal): Promise<void>;
+  /**
+   * Whether the supervisor unit of the update to `tag` is loaded: it runs, or waits to be started
+   * again. One that has ended for good is unloaded, and so is not.
+   */
+  unitLoaded(tag: string, signal: AbortSignal): Promise<boolean>;
+  /**
+   * Starts the supervisor unit of the update to `tag`, run by the release `from`, which is the one
+   * the update began on. It rejects when the unit exists already.
+   */
+  startUnit(tag: string, from: string, signal: AbortSignal): Promise<void>;
 }
 
 /** Where a release comes from, and what makes its directory ready to run. */

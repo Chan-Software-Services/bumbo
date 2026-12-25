@@ -87,8 +87,14 @@ export function programs(): Programs {
   };
 }
 
-/** `bumbo.service` in the user's systemd. */
-export function systemdService(programs: Programs): ServiceController {
+/** The supervisor unit of the update to `tag`, which systemd names with `.service` at its end. */
+const unitOf = (tag: string) => `bumbo-update-${tag}`;
+
+/**
+ * `bumbo.service` in the user's systemd, and the supervisor units of its updates, each run by a
+ * release in `releases`.
+ */
+export function systemdService(programs: Programs, releases: string): ServiceController {
   const systemctl = (signal: AbortSignal, ...args: string[]) =>
     programs.run("systemctl", ["--user", ...args], { signal });
   return {
@@ -110,6 +116,20 @@ export function systemdService(programs: Programs): ServiceController {
     },
     async kill(signal) {
       await systemctl(signal, "kill", "--signal=SIGKILL", UNIT);
+    },
+    async unitLoaded(tag, signal) {
+      const unit = unitOf(tag);
+      const state = (await systemctl(signal, "show", "-p", "LoadState", "--value", unit)).trim();
+      if (state === "") throw new Error(`systemd did not say whether ${unit} is loaded`);
+      // True of a unit waiting out its `RestartSec` too; `--collect` unloads one that has ended.
+      return state === "loaded";
+    },
+    async startUnit(tag, from, signal) {
+      // The release the update began on runs it, by its own directory: `current` moves under it.
+      const supervise = [join(releases, from, "bin/bumbo"), "supervise", tag];
+      const restarted = ["-p", "Restart=on-failure", "-p", "RestartSec=10"];
+      const unit = ["--user", `--unit=${unitOf(tag)}`, "--collect"];
+      await programs.run("systemd-run", [...unit, ...restarted, ...supervise], { signal });
     },
   };
 }
@@ -280,7 +300,7 @@ export function systemHost(paths: Paths, log: (line: string) => void) {
     return `https://github.com/${settings.releaseRepo}.git`;
   };
   const host: Host = {
-    service: systemdService(started),
+    service: systemdService(started, paths.releases),
     source: gitSource(url, paths.runtime, started),
     disk: systemDisk(),
     clock: systemClock(),

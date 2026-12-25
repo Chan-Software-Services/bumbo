@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -9,6 +9,8 @@ import { type FakeDoor, fakeDoor } from "../../src/door/fake.ts";
 import { fakeHarness } from "../../src/harness/fake.ts";
 import { HarnessError } from "../../src/harness/port.ts";
 import { createHome } from "../../src/home/home.ts";
+import { openStore } from "../../src/store/store.ts";
+import { freshUpdate, writeUpdate } from "../../src/updater/update.ts";
 import { fakeDiscord } from "../discord/fake-discord.ts";
 import { answeringChecks, start, texts } from "../support/bumbo.ts";
 import { fakeClock } from "../support/clock.ts";
@@ -22,6 +24,7 @@ const USAGE = `Usage:
   bumbo todo import <file>  fills an empty list from the one kept by hand
   bumbo invite-url          prints the link that invites the bot to a server
   bumbo doctor              checks that the host is as the install leaves it
+  bumbo update <tag>        updates Bumbo to the release <tag>, and says each step of it
   bumbo supervise <tag>     makes the update to <tag> that is under way, as its unit does`;
 
 const HAND_KEPT = fileURLToPath(new URL("../fixtures/hand-kept-today.md", import.meta.url));
@@ -51,7 +54,16 @@ function installed(): string {
 /** Leaves the record of an update to `v0.2.0` in `root`, in `state`. */
 function updateIs(root: string, state: "running" | "checked"): void {
   mkdirSync(join(root, "app/state"), { recursive: true });
-  write(root, "app/state/update.json", JSON.stringify({ tag: "v0.2.0", state }));
+  const update = freshUpdate({
+    tag: "v0.2.0",
+    commit: "b2".repeat(20),
+    from: "v0.1.0",
+    skipModelCheck: false,
+    updateId: "update-1",
+    attemptId: "attempt-0",
+    at: new Date(EIGHT),
+  });
+  writeUpdate(join(root, "app/state"), { ...update, step: "4", state });
 }
 
 /** Runs `bumbo <args>` in `root`, on a fake door and a harness that passes the self-check. */
@@ -267,15 +279,22 @@ describe("bumbo todo import", () => {
     expect(code).toBe(1);
   });
 
-  it("refuses while an update runs", async () => {
+  it("refuses while an update runs, though the service is stopped, and leaves the store as it is", async () => {
     const root = installed();
+    // The store as the service left it when the update stopped it.
+    openStore(join(root, "home")).close();
+    const store = join(root, "home/store");
+    const before = { files: readdirSync(store), database: readFileSync(join(store, "bumbo.db")) };
     updateIs(root, "running");
 
-    const { code, err } = await bumbo(root, ["todo", "import", HAND_KEPT]);
+    const { code, out, err } = await bumbo(root, ["todo", "import", HAND_KEPT]);
 
     expect(err).toEqual(["An update to v0.2.0 is running; try again when it ends."]);
+    expect(out).toEqual([]);
     expect(code).toBe(1);
     expect(existsSync(join(root, "home/todo/2026-12-18.md"))).toBe(false);
+    expect(readdirSync(store)).toEqual(before.files);
+    expect(readFileSync(join(store, "bumbo.db")).equals(before.database)).toBe(true);
   });
 
   it("imports once an update is over", async () => {

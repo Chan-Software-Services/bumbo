@@ -12,10 +12,16 @@ import { claudeCodeHarness } from "../harness/claude-code/claude-code.ts";
 import { opencodeHarness } from "../harness/opencode/opencode.ts";
 import type { HarnessFactory } from "../harness/port.ts";
 import { assertHome, type Home, openHome } from "../home/home.ts";
+import { parseSettings, SETTINGS_PATH } from "../home/settings.ts";
 import { openStore, type Store, StoreHeld } from "../store/store.ts";
 import { openTodo } from "../todo/todo.ts";
+import { beginUpdate } from "../updater/begin.ts";
+import { followUpdate } from "../updater/follow.ts";
+import { gitHubApi } from "../updater/github.ts";
+import type { ServiceController } from "../updater/port.ts";
 import { supervise } from "../updater/supervisor.ts";
-import { systemHost } from "../updater/system.ts";
+import { programs, systemdService, systemHost } from "../updater/system.ts";
+import { readUpdate, type Update } from "../updater/update.ts";
 import { doctor } from "./doctor.ts";
 import { type Paths, pathsOf } from "./paths.ts";
 
@@ -34,6 +40,12 @@ export interface Surroundings {
   stop(): Promise<void>;
   /** Discord's REST address, for a test's stand-in. */
   rest?: string;
+  /** The address of GitHub's API, for a test's stand-in. */
+  github?: string;
+  /** The service controller `update` starts the supervisor unit through, for a test's stand-in. */
+  service?: ServiceController;
+  /** How long `update` waits on the update lock, which a test shortens. */
+  lockWaitMs?: number;
 }
 
 const USAGE = `Usage:
@@ -41,6 +53,7 @@ const USAGE = `Usage:
   bumbo todo import <file>  fills an empty list from the one kept by hand
   bumbo invite-url          prints the link that invites the bot to a server
   bumbo doctor              checks that the host is as the install leaves it
+  bumbo update <tag>        updates Bumbo to the release <tag>, and says each step of it
   bumbo supervise <tag>     makes the update to <tag> that is under way, as its unit does`;
 
 /** A line of `KEY=value`, whose value may be in quotes. */
@@ -130,22 +143,12 @@ async function run(at: Surroundings): Promise<number> {
 /** Thrown with words for the one who ran the command, which exits 1 saying them. */
 class Refused extends Error {}
 
-/** The tag an update is being made to, when one is under way: it owns the store until it ends. */
-function updating(state: string): string | undefined {
-  let update: { tag: string; state: string };
-  try {
-    update = JSON.parse(readFileSync(join(state, "update.json"), "utf8"));
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-    throw error;
-  }
-  return update.state === "running" ? update.tag : undefined;
-}
-
 /** Runs `work` on the store, which no update and no running service may hold. */
 function withStore<T>(paths: Paths, work: (home: Home) => T): T {
-  const tag = updating(paths.state);
-  if (tag) throw new Refused(`An update to ${tag} is running; try again when it ends.`);
+  const update = readUpdate(paths.state);
+  if (update?.state === "running") {
+    throw new Refused(`An update to ${update.tag} is running; try again when it ends.`);
+  }
   assertHome(paths.home);
   let store: Store;
   try {
@@ -187,6 +190,54 @@ async function invite(at: Surroundings): Promise<number> {
   return 0;
 }
 
+/** How long `update` waits on the update lock: a holder only reads and writes `update.json`. */
+const LOCK_WAIT_MS = 30_000;
+
+/**
+ * The running update that an update to `tag` is to follow, or undefined when none runs; one to
+ * another tag is refused, since a host makes one update at a time.
+ */
+function underWay(update: Update | undefined, tag: string): Update | undefined {
+  if (update?.state !== "running") return undefined;
+  if (update.tag === tag) return update;
+  const other = update.tag;
+  throw new Refused(
+    `An update to ${other} is running; wait for it or run bumbo update ${other} to follow it.`,
+  );
+}
+
+/** Begins the update to `tag`, unless it is under way already, and follows it to its end. */
+async function update(at: Surroundings, tag: string): Promise<number> {
+  const paths = pathsOf(at.root);
+  if (!underWay(readUpdate(paths.state), tag)) {
+    // GitHub is asked before the lock is taken: the lock is held for no network call.
+    const settings = parseSettings(readFileSync(join(paths.home, SETTINGS_PATH), "utf8"));
+    const commit = await gitHubApi(settings.releaseRepo, { api: at.github }).commitOf(tag);
+    if (commit === undefined) throw new Refused(`No release ${tag} on GitHub.`);
+    const begun = beginUpdate(
+      paths,
+      { tag, commit, skipModelCheck: false },
+      { waitMs: at.lockWaitMs ?? LOCK_WAIT_MS, now: at.clock.now() },
+    );
+    if (begun.outcome === "held") {
+      throw new Refused(`Another update is starting; run bumbo update ${tag} again.`);
+    }
+    if (begun.outcome === "current") {
+      throw new Refused(`${tag} is already the current release; run bumbo doctor.`);
+    }
+    // One that began while GitHub was asked is followed or refused, as one found at the start.
+    if (begun.outcome === "running") underWay(begun.update, tag);
+  }
+  const service = at.service ?? systemdService(programs(), paths.releases);
+  const ended = await followUpdate(paths, tag, { service, clock: at.clock, say: at.out });
+  if (ended.state === "checked") {
+    at.out(`the update to ${tag} is made`);
+    return 0;
+  }
+  at.err(`the update to ${tag} failed: ${ended.reason}`);
+  return 1;
+}
+
 /** The exit status that has systemd start the supervisor again: it was told to stop, not done. */
 const STOPPED = 75;
 
@@ -225,6 +276,7 @@ export async function main(args: string[], given: Partial<Surroundings> = {}): P
     }
     if (command === "invite-url" && rest.length === 0) return await invite(at);
     if (command === "doctor" && rest.length === 0) return doctor(pathsOf(at.root), at.out);
+    if (command === "update" && rest.length === 1) return await update(at, rest[0] as string);
     if (command === "supervise" && rest.length === 1) {
       return await superviseUpdate(at, rest[0] as string);
     }

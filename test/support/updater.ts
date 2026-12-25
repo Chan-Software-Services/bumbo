@@ -1,8 +1,11 @@
 // A made-up host for the supervisor: a bare repository of releases, an installed root in the
 // temporary directory, and a host whose service and time the test holds.
+import { type ChildProcess, spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdirSync, readlinkSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { afterEach } from "vitest";
 import { type Paths, pathsOf } from "../../src/cli/paths.ts";
 import type { Host } from "../../src/updater/port.ts";
 import { supervise } from "../../src/updater/supervisor.ts";
@@ -122,6 +125,13 @@ export interface FakeHost {
   clock: FakeClock;
   /** Whether the fake controller has the service running. */
   serviceActive: boolean;
+  /**
+   * The tags whose supervisor unit the fake controller has loaded: it runs, or waits to be started
+   * again. Starting a unit loads it, and a test unloads it as systemd does one that has ended.
+   */
+  unitsLoaded: Set<string>;
+  /** The supervisor units started, in order. */
+  unitsStarted: { tag: string; from: string }[];
   /** The controller's calls, of `stop` and `kill`, that the service outlives: it runs on after them. */
   outlives: string[];
   /** Every call of a port, in order, with `attempts` and the fake clock's time when it was made. */
@@ -159,7 +169,9 @@ export function fakeHost(paths: Paths, repo: ReleaseRepo): FakeHost {
     signal: AbortSignal | undefined,
     work: () => T | Promise<T>,
   ): Promise<T> => {
-    fake.calls.push({ name, attempts: updateOf(paths).attempts, at: clock.monotonic() });
+    // A root with no update has had no tries either.
+    const attempts = readUpdate(paths.state)?.attempts ?? 0;
+    fake.calls.push({ name, attempts, at: clock.monotonic() });
     fake.when[name]?.();
     const fault = fake.faults[name]?.shift();
     if (fault === "hang") {
@@ -196,6 +208,8 @@ export function fakeHost(paths: Paths, repo: ReleaseRepo): FakeHost {
   const fake: FakeHost = {
     clock,
     serviceActive: true,
+    unitsLoaded: new Set(),
+    unitsStarted: [],
     outlives: [],
     calls: [],
     stopped: [],
@@ -231,6 +245,18 @@ export function fakeHost(paths: Paths, repo: ReleaseRepo): FakeHost {
           call("restart", signal, () => {
             fake.serviceActive = true;
             fake.engine();
+          }),
+        unitLoaded: (tag, signal) => call("unitLoaded", signal, () => fake.unitsLoaded.has(tag)),
+        startUnit: (tag, from, signal) =>
+          call("startUnit", signal, () => {
+            // As `systemd-run` refuses a unit that exists.
+            if (fake.unitsLoaded.has(tag)) {
+              throw new Error(
+                `systemd-run --user exited 1: Unit bumbo-update-${tag}.service exists`,
+              );
+            }
+            fake.unitsLoaded.add(tag);
+            fake.unitsStarted.push({ tag, from });
           }),
       },
       source: {
@@ -283,3 +309,80 @@ export async function supervised(fake: FakeHost, paths: Paths, tag: string = TAG
   }
   return run;
 }
+
+const HOLDER = `
+import { writeFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+const [lockFile, forMs, updateFile, update] = process.argv.slice(1);
+const lock = new DatabaseSync(lockFile);
+lock.exec("BEGIN EXCLUSIVE");
+console.log("held");
+if (forMs === "") setInterval(() => {}, 1000);
+else {
+  setTimeout(() => {
+    if (update) writeFileSync(updateFile, update);
+    lock.exec("COMMIT");
+    lock.close();
+  }, Number(forMs));
+}
+`;
+
+/**
+ * A second process that takes the update lock as the spec words it, and is returned once it holds
+ * it. It lets go after `forMs`, having first written `thenWrites` as `update.json`; with no
+ * `forMs` it holds the lock until it is killed.
+ */
+export async function lockHolder(
+  paths: Paths,
+  { forMs, thenWrites }: { forMs?: number; thenWrites?: Update } = {},
+): Promise<{ kill(): Promise<void>; ended: Promise<unknown> }> {
+  const child = spawn(
+    process.execPath,
+    [
+      "--input-type=module",
+      "--eval",
+      HOLDER,
+      join(paths.state, "update-lock.db"),
+      forMs === undefined ? "" : String(forMs),
+      join(paths.state, "update.json"),
+      thenWrites ? `${JSON.stringify(thenWrites, null, 2)}\n` : "",
+    ],
+    { stdio: ["ignore", "pipe", "inherit"] },
+  );
+  holders.push(child);
+  const ended = once(child, "close");
+  await Promise.race([
+    once(child.stdout, "data"),
+    ended.then(() => {
+      throw new Error("the lock's holder ended before it held the lock");
+    }),
+  ]);
+  return {
+    ended,
+    kill: async () => {
+      child.kill("SIGKILL");
+      await ended;
+    },
+  };
+}
+
+const holders: ChildProcess[] = [];
+
+/** Whether the update lock is free right now: one who does not wait takes it, and lets it go. */
+export function lockFree(paths: Paths): boolean {
+  const lock = new DatabaseSync(join(paths.state, "update-lock.db"), { timeout: 0 });
+  try {
+    lock.exec("BEGIN EXCLUSIVE");
+    return true;
+  } catch (error) {
+    // SQLite's busy, whose low byte is 5: another connection holds it.
+    if (((error as { errcode?: number }).errcode ?? 0) % 256 !== 5) throw error;
+    return false;
+  } finally {
+    lock.close();
+  }
+}
+
+afterEach(() => {
+  for (const holder of holders.splice(0)) holder.kill("SIGKILL");
+});

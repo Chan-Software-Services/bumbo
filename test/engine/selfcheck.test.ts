@@ -3,8 +3,10 @@ import { once } from "node:events";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { runningRelease } from "../../src/engine/release.ts";
 import { fakeHarness, type Script } from "../../src/harness/fake.ts";
 import { HarnessError } from "../../src/harness/port.ts";
+import { freshUpdate, writeUpdate } from "../../src/updater/update.ts";
 import { INSTALLED_START } from "../discord/live.ts";
 import { say, start, texts } from "../support/bumbo.ts";
 import { fakeClock } from "../support/clock.ts";
@@ -134,6 +136,47 @@ describe("the self-check at a start", () => {
     expect(texts(installed.door.posts("activity"))[0]).toMatch(INSTALLED_START);
     expect(texts(checkout.door.posts("activity"))[0]).toMatch(/^Bumbo dev \(/);
     expect(texts(checkout.door.posts("activity"))[0]).not.toMatch(INSTALLED_START);
+  });
+});
+
+describe("the self-check's attempt id", () => {
+  /** A state directory whose `update.json` is of an update to `tag`, at the attempt `attempt-1`. */
+  function updatingTo(tag: string): string {
+    const state = join(emptyDir(), "state");
+    mkdirSync(state);
+    writeUpdate(
+      state,
+      freshUpdate({
+        tag,
+        commit: "b2".repeat(20),
+        from: "v0.0.9",
+        skipModelCheck: false,
+        updateId: "update-1",
+        attemptId: "attempt-1",
+        at: new Date(EIGHT),
+      }),
+    );
+    return state;
+  }
+
+  it("is the update's, when the update is to the engine's own release", async () => {
+    const { state } = await startedOn(() => "NONE", updatingTo("v0.1.0"));
+
+    expect(written(state)).toMatchObject({ tag: "v0.1.0", attemptId: "attempt-1" });
+  });
+
+  it("is empty when the update is to another release", async () => {
+    const { state } = await startedOn(() => "NONE", updatingTo("v0.2.0"));
+
+    expect(written(state)).toMatchObject({ tag: "v0.1.0", attemptId: "" });
+  });
+
+  it("is empty for an engine run from a checkout, whose release is dev", async () => {
+    const state = updatingTo("v0.2.0");
+
+    await start(home(), fakeClock(EIGHT), { state, release: runningRelease() });
+
+    expect(written(state, "dev")).toMatchObject({ tag: "dev", attemptId: "" });
   });
 });
 

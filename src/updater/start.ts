@@ -2,6 +2,7 @@
 import { readlinkSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { Paths } from "../cli/paths.ts";
+import type { Clock } from "../engine/clock.ts";
 import type { Host, ServiceController } from "./port.ts";
 import { type Step, type Update, writeUpdate } from "./update.ts";
 
@@ -35,21 +36,29 @@ export function startOf(paths: Paths, host: Host, update: Update): Start {
       start.update = { ...start.update, ...change, at: host.clock.now().toISOString() };
       writeUpdate(paths.state, start.update);
     },
-    async limited(ms, what, work) {
-      const limit = new AbortController();
-      const cancel = host.clock.after(ms, async () => limit.abort());
-      try {
-        // The work ends once it is stopped, so nothing of it runs on beside the next try.
-        return await work(limit.signal);
-      } catch (error) {
-        if (!limit.signal.aborted) throw error;
-        throw new Error(`${what} took longer than ${ms / MINUTE} minutes`);
-      } finally {
-        cancel();
-      }
-    },
+    limited: (ms, what, work) => limited(host.clock, ms, what, work),
   };
   return start;
+}
+
+/** Runs `work`, which is `what`, for no longer than `ms` by the clock: past it, it is stopped and has failed. */
+export async function limited<T>(
+  clock: Clock,
+  ms: number,
+  what: string,
+  work: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  const limit = new AbortController();
+  const cancel = clock.after(ms, async () => limit.abort());
+  try {
+    // The work ends once it is stopped, so nothing of it runs on beside the next try.
+    return await work(limit.signal);
+  } catch (error) {
+    if (!limit.signal.aborted) throw error;
+    throw new Error(`${what} took longer than ${ms / MINUTE} minutes`);
+  } finally {
+    cancel();
+  }
 }
 
 /** A failure that no further try of its step would mend. */
@@ -57,11 +66,14 @@ export class Final extends Error {}
 
 export const said = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-export function sleep(start: Start, ms: number): Promise<void> {
+/** Ends once `ms` have passed by the clock. */
+export function pause(clock: Clock, ms: number): Promise<void> {
   return new Promise((resolve) => {
-    start.host.clock.after(ms, async () => resolve());
+    clock.after(ms, async () => resolve());
   });
 }
+
+export const sleep = (start: Start, ms: number) => pause(start.host.clock, ms);
 
 export const releaseOf = (start: Start, name: string) => join(start.paths.releases, name);
 

@@ -1,0 +1,79 @@
+// GitHub's API as the releases are read from it: with no token, so only what anyone may read.
+import { z } from "zod";
+import { said } from "./start.ts";
+
+const GITHUB = "https://api.github.com";
+const TIMEOUT_MS = 30_000;
+
+const Latest = z.object({ tag_name: z.string().min(1), html_url: z.string().min(1) });
+const Commit = z.object({ sha: z.string().regex(/^[0-9a-f]{40}$/) });
+
+/** A release as GitHub has it published. */
+export interface Published {
+  tag: string;
+  /** The address of the release's page. */
+  page: string;
+}
+
+export interface GitHubApi {
+  /** The latest published release, or undefined when none is published. */
+  latest(): Promise<Published | undefined>;
+  /**
+   * The commit `tag` is at, an annotated tag followed to its commit, or undefined when GitHub has
+   * no such tag. Never the release's `target_commitish`, which is usually a branch's name.
+   */
+  commitOf(tag: string): Promise<string | undefined>;
+}
+
+/** The API of the repository `repo`, such as `Chan-Software-Services/bumbo`. */
+export function gitHubApi(
+  repo: string,
+  { api = GITHUB, timeoutMs = TIMEOUT_MS }: { api?: string; timeoutMs?: number } = {},
+): GitHubApi {
+  /** What GitHub answers to `path`, or undefined when its status is one of `none`. */
+  async function get<T>(path: string, shape: z.ZodType<T>, none: number[]): Promise<T | undefined> {
+    const limit = AbortSignal.timeout(timeoutMs);
+    let response: Response;
+    let body: unknown;
+    try {
+      response = await fetch(`${api}${path}`, {
+        signal: limit,
+        headers: {
+          accept: "application/vnd.github+json",
+          "x-github-api-version": "2022-11-28",
+          "user-agent": "bumbo",
+        },
+      });
+      if (none.includes(response.status)) {
+        await response.body?.cancel();
+        return undefined;
+      }
+      if (!response.ok) {
+        await response.body?.cancel();
+        throw new Error(`GitHub answered ${response.status} to ${path}`);
+      }
+      body = await response.json();
+    } catch (error) {
+      if (limit.aborted) throw new Error(`GitHub did not answer in ${timeoutMs / 1000} seconds`);
+      if (error instanceof TypeError) {
+        throw new Error(`GitHub could not be reached: ${said(error.cause ?? error)}`);
+      }
+      throw error;
+    }
+    const read = shape.safeParse(body);
+    if (!read.success) throw new Error(`GitHub's answer to ${path} is not as expected`);
+    return read.data;
+  }
+
+  return {
+    async latest() {
+      const latest = await get(`/repos/${repo}/releases/latest`, Latest, [404]);
+      return latest && { tag: latest.tag_name, page: latest.html_url };
+    },
+    async commitOf(tag) {
+      // GitHub answers 422 to a name it has no commit for, and 404 to one it cannot read as a name.
+      const path = `/repos/${repo}/commits/${encodeURIComponent(tag)}`;
+      return (await get(path, Commit, [404, 422]))?.sha;
+    },
+  };
+}
