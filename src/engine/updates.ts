@@ -276,7 +276,7 @@ export function updates(deps: UpdatesDeps) {
   /**
    * Rewrites a card without buttons, and says whether Discord took the rewrite. Its row is closed
    * either way: a message that is gone must not be asked about for good, and the buttons a refused
-   * rewrite left come off at the next press on them.
+   * rewrite left come off at a later press on them that is refused as out of date.
    */
   async function retire(
     card: Card,

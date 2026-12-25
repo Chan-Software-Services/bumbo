@@ -72,10 +72,11 @@ export interface Bumbo {
 }
 
 /**
- * Starts the engine on a home: the seam it is built and mostly tested through. It resolves once the
- * door is connected and, when the clock is already confirmed, the first sweep has run. The start's
- * self-check is by then asked for and not waited on: a model's turn does not hold the sweeps, and a
- * stop waits only for a turn that already runs.
+ * Starts the engine on a home: the seam it is built and mostly tested through. Unless it waits out
+ * an update that has the service down, it resolves once the door is connected and, when the clock is
+ * already confirmed, the first sweep has run. The self-check of such a start is by then asked for and
+ * not waited on: a model's turn does not hold the sweeps, and a stop waits only for a turn that
+ * already runs.
  */
 export async function startBumbo(options: BumboOptions): Promise<Bumbo> {
   // First of all: an update that has the service down must find no engine on the database.

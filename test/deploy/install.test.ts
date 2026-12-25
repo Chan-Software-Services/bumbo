@@ -296,7 +296,8 @@ describe("deploy/install.sh on a self-check's file", () => {
   });
 });
 
-// Each of these ends before the script asks who runs it; as root it would go on to install.
+// None of these gets past the script's check of who runs it; as root the one with a tagged HEAD
+// would.
 describe.skipIf(process.getuid?.() === 0)("deploy/install.sh", () => {
   it("says what git says of a checkout that is none, and not that a tag is missing", () => {
     const dir = emptyDir();

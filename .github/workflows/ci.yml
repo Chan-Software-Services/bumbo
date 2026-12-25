@@ -83,7 +83,7 @@ jobs:
             exit 1
           fi
           test "$(grep -c ': already done$' "$RUNNER_TEMP/second-run.txt")" = 5
-      # The runner is the only place the install runs, so a failure shows what it left there.
+      # The runner is the only place a test runs the whole install, so a failure shows what it left there.
       - name: What the install left
         if: failure()
         run: |

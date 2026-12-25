@@ -160,7 +160,10 @@ export interface FakeHost {
   unitsStarted: { tag: string; from: string }[];
   /** The controller's calls, of `stop` and `kill`, that the service outlives: it runs on after them. */
   outlives: string[];
-  /** Every call of a port, in order, with `attempts` and the fake clock's time when it was made. */
+  /**
+   * Every call of the service, and each clone, install, OpenCode fetch and copy, in order, with
+   * `attempts` and the fake clock's time when it was made.
+   */
   calls: { name: string; attempts: number; at: number }[];
   /** The calls a time limit stopped, with the fake clock's time then. */
   stopped: { name: string; at: number }[];
@@ -312,7 +315,7 @@ export function fakeHost(paths: Paths, repo: ReleaseRepo): FakeHost {
   return fake;
 }
 
-/** The names of the calls made of the ports, in order. */
+/** The names of the calls recorded in `calls`, in order. */
 export const made = (fake: FakeHost) => fake.calls.map((call) => call.name);
 
 /**
