@@ -287,7 +287,7 @@ describe("the self-check the supervisor waits for", () => {
     expect(updateOf(paths).state).toBe("checked");
   });
 
-  it("is waited for 5 minutes from step 4's own start, however long the steps before took", async () => {
+  it("is waited for 8 minutes from step 4's own start, however long the steps before took", async () => {
     const paths = installed(freshTo(repo));
     const fake = fakeHost(paths, repo);
     // Two failed tries, each 30 seconds before the next, in four of the steps: 4 minutes.
@@ -296,7 +296,8 @@ describe("the self-check the supervisor waits for", () => {
     let started = 0;
     fake.engine = () => {
       started = fake.clock.monotonic();
-      fake.clock.after(2 * MINUTE, async () => writeSelfCheck(paths));
+      // The check's two turns may take 3 minutes each, and the engine starts before them.
+      fake.clock.after(7 * MINUTE, async () => writeSelfCheck(paths));
     };
 
     expect(await supervised(fake, paths)).toBe(0);
