@@ -370,7 +370,6 @@ export function discordDoor(options: DiscordDoorOptions): DiscordDoor {
         return false;
       }
     },
-
     async startThread({ channelId, messageId }, name) {
       const thread = (await now().client.rest.post(Routes.threads(channelId, messageId), {
         body: { name, auto_archive_duration: ThreadAutoArchiveDuration.OneDay },
