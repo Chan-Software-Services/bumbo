@@ -2,6 +2,7 @@
 // and `update.json` followed into `releases` and reported. `releases` follows `update.json`, never
 // the other way.
 import { closed as withoutButtons } from "../brief/card.ts";
+import { type ButtonId, type ReleaseAction, writeId } from "../brief/ids.ts";
 import type { Button, Door, DoorEvent, MessageRef, Respond } from "../door/port.ts";
 import type { Home } from "../home/home.ts";
 import type { Store } from "../store/store.ts";
@@ -29,13 +30,16 @@ const ALREADY = "Already updating.";
 const OUT_OF_DATE = "This card is out of date.";
 
 type Press = Extract<DoorEvent, { kind: "button" }>;
-type Action = "update" | "skip" | "retry" | "anyway";
+type ReleasePress = Extract<ButtonId, { of: "release" }>;
 
-const PRESS = /^release:(update|skip|retry|anyway):(.+)$/;
-
-const button = (action: Action, tag: string, label: string, style: Button["style"]): Button => ({
+const button = (
+  action: ReleaseAction,
+  tag: string,
+  label: string,
+  style: Button["style"],
+): Button => ({
   kind: "button",
-  customId: `release:${action}:${tag}`,
+  customId: writeId({ of: "release", action, tag }),
   label,
   style,
 });
@@ -502,7 +506,7 @@ export function updates(deps: UpdatesDeps) {
     await refreshBoard();
   }
 
-  async function answer(action: Action, tag: string, respond: Respond): Promise<void> {
+  async function answer(action: ReleaseAction, tag: string, respond: Respond): Promise<void> {
     const update = readUpdate(state);
     // An update that ended since the last look is reported before a press may begin one over it.
     if (update && update.state !== "running") await record(update);
@@ -560,14 +564,12 @@ export function updates(deps: UpdatesDeps) {
       void keepUnit(await followSafely());
       cancelCheck = clock.after(0, checkOn);
     },
-    /** A press on a release's card, whose id is `release:<action>:<tag>`. */
-    press: async ({ customId, respond }: Press): Promise<void> => {
-      const [, action, tag] = PRESS.exec(customId) ?? [];
-      if (!action || !tag) return respond.ack(OUT_OF_DATE, { ephemeral: true });
+    /** A press on a release's card. */
+    press: async ({ respond }: Press, { action, tag }: ReleasePress): Promise<void> => {
       // Before its turn, which may be behind a card being posted: Discord waits 3 seconds.
       await respond.defer({ ephemeral: true });
       return inTurn(() =>
-        answer(action as Action, tag, respond).catch(async (error) => {
+        answer(action, tag, respond).catch(async (error) => {
           console.error(`A press on a release's card failed: ${said(error)}`);
           await tell(respond, `That failed: ${said(error)}`);
         }),

@@ -1,14 +1,7 @@
 // The board: the brief and the cards as they stand on Discord.
 import { briefMessage, isBriefOf } from "../brief/brief.ts";
-import {
-  type CardSubject,
-  closed,
-  NO_ANSWER,
-  parseSubject,
-  question,
-  receipt,
-  subjectText,
-} from "../brief/card.ts";
+import { closed, NO_ANSWER, question, receipt } from "../brief/card.ts";
+import { type CardSubject, parseSubject, subjectText } from "../brief/ids.ts";
 import { guardMessage } from "../door/guard.ts";
 import { type Door, type Message, MessageGone, type MessageRef } from "../door/port.ts";
 import type { Home } from "../home/home.ts";
