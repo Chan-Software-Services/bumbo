@@ -5,8 +5,14 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Settings } from "../../home/settings.ts";
-import type { Answer, HarnessFactory, JobRequest, ToolAccess } from "../port.ts";
-import { executeTurn, QUIET, withoutSecrets, withTurnDirectory } from "../process.ts";
+import type { Answer, Harness, HarnessFactory, JobRequest, ToolAccess } from "../port.ts";
+import {
+  executeTurn,
+  QUIET,
+  removeTurnDirectories,
+  withoutSecrets,
+  withTurnDirectory,
+} from "../process.ts";
 import { answerOf } from "./answer.ts";
 
 export interface ClaudeCodePaths {
@@ -29,7 +35,7 @@ function mcp(tools: ToolAccess) {
 }
 
 export function claudeCodeHarness(paths: ClaudeCodePaths): HarnessFactory {
-  return (settings: Settings) => {
+  const harness = (settings: Settings): Harness => {
     async function turn(request: JobRequest, resume?: string, name?: string): Promise<Answer> {
       const inDirectory = async (directory: string) => {
         const write = (file: string, text: string) =>
@@ -78,4 +84,5 @@ export function claudeCodeHarness(paths: ClaudeCodePaths): HarnessFactory {
         turn(request, request.resume, `conversation-${request.conversationId}`),
     };
   };
+  return Object.assign(harness, { removeLeftovers: () => removeTurnDirectories(paths.turns) });
 }

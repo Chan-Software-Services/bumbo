@@ -49,4 +49,8 @@ export interface Harness {
 }
 
 /** Makes the harness the settings name. */
-export type HarnessFactory = (settings: Settings) => Harness;
+export interface HarnessFactory {
+  (settings: Settings): Harness;
+  /** Removes what an earlier start's turns left, where its harness leaves anything. */
+  removeLeftovers?(): Promise<void>;
+}

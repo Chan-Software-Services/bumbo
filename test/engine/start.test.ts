@@ -4,6 +4,8 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fakeDoor } from "../../src/door/fake.ts";
 import { ntpSynchronized, systemClock } from "../../src/engine/clock.ts";
+import { claudeCodeHarness } from "../../src/harness/claude-code/claude-code.ts";
+import { opencodeHarness } from "../../src/harness/opencode/opencode.ts";
 import { activity, addAt, start, texts } from "../support/bumbo.ts";
 import { fakeClock } from "../support/clock.ts";
 import { command, home, receipt, said } from "../support/daniel.ts";
@@ -65,14 +67,22 @@ describe("a start", () => {
     await start(home, fakeClock(EIGHT), { door });
   });
 
-  it("leaves no turn directory that an earlier start left", async () => {
+  // Neither is run: the self-check's turns are answered for them.
+  it.each([
+    ["Claude Code", (turns: string) => claudeCodeHarness({ binary: "no-claude", turns })],
+    [
+      "OpenCode",
+      (turns: string) =>
+        opencodeHarness({ binary: "no-opencode", claude: "no-claude", turns, databases: turns }),
+    ],
+  ])("leaves no turn directory that an earlier start of %s left", async (_, harnessOn) => {
     const turns = emptyDir();
     for (const left of ["turn-a1B2c3", "conversation-1"]) {
       mkdirSync(join(turns, left));
       write(turns, join(left, "instructions.md"), "Made-up instructions.\n");
     }
 
-    await start(freshHome(), fakeClock(EIGHT), { turns });
+    await start(freshHome(), fakeClock(EIGHT), { harnessFactory: harnessOn(turns) });
 
     expect(readdirSync(turns)).toEqual([]);
   });

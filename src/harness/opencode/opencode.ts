@@ -10,12 +10,19 @@ import type { Settings } from "../../home/settings.ts";
 import { type Day, dayIn } from "../../todo/dates.ts";
 import {
   type Answer,
+  type Harness,
   HarnessError,
   type HarnessFactory,
   type JobRequest,
   type ToolAccess,
 } from "../port.ts";
-import { executeTurn, QUIET, withoutSecrets, withTurnDirectory } from "../process.ts";
+import {
+  executeTurn,
+  QUIET,
+  removeTurnDirectories,
+  withoutSecrets,
+  withTurnDirectory,
+} from "../process.ts";
 import { answerOf } from "./answer.ts";
 import { weekDatabase } from "./databases.ts";
 
@@ -108,7 +115,7 @@ export function opencodeHarness(
   paths: OpencodePaths,
   now: () => Date = () => new Date(),
 ): HarnessFactory {
-  return (settings: Settings) => {
+  const harness = (settings: Settings): Harness => {
     async function turn(request: JobRequest, resume?: string): Promise<Answer> {
       const week = isoWeek(dayIn(settings.zone, now()));
       const database = join(paths.databases, weekDatabase(week));
@@ -157,4 +164,5 @@ export function opencodeHarness(
       continueConversation: (request) => turn(request, request.resume),
     };
   };
+  return Object.assign(harness, { removeLeftovers: () => removeTurnDirectories(paths.turns) });
 }

@@ -48,7 +48,6 @@ async function startOn(dir: string, clock: FakeClock) {
       claudeCode: join(dir, "sessions", "claude-code"),
       opencode: join(dir, "sessions", "opencode"),
     },
-    turns: join(dir, "turns"),
     state: `${dir}-state`,
     release: { tag: "dev", commit: "0000000" },
     current: `${dir}-current`,

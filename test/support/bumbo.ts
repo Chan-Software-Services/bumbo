@@ -27,7 +27,7 @@ afterEach(async () => {
  * turns the test is about.
  */
 export function answeringChecks(factory: HarnessFactory): HarnessFactory {
-  return (settings) => {
+  const answering: HarnessFactory = (settings) => {
     const harness = factory(settings);
     return {
       continueConversation: (request) => harness.continueConversation(request),
@@ -40,6 +40,7 @@ export function answeringChecks(factory: HarnessFactory): HarnessFactory {
       },
     };
   };
+  return Object.assign(answering, { removeLeftovers: factory.removeLeftovers });
 }
 
 /**
@@ -59,8 +60,6 @@ export async function start(
       claudeCode: join(homeDir, "sessions", "claude-code"),
       opencode: join(homeDir, "sessions", "opencode"),
     },
-    // One that is not there either: the start finds no turn directory to remove.
-    turns = join(homeDir, "turns"),
     // Made by the self-check, beside the home and not in it.
     state = `${homeDir}-state`,
     release = { tag: "dev", commit: "0000000" },
@@ -76,7 +75,6 @@ export async function start(
     harness?: ReturnType<typeof fakeHarness>;
     harnessFactory?: BumboOptions["harnessFactory"];
     sessions?: BumboOptions["sessions"];
-    turns?: BumboOptions["turns"];
     state?: BumboOptions["state"];
     release?: BumboOptions["release"];
     current?: BumboOptions["current"];
@@ -93,7 +91,6 @@ export async function start(
     clock,
     settings,
     sessions,
-    turns,
     state,
     release,
     current,

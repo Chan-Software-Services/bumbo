@@ -12,6 +12,7 @@ import { claudeCodeHarness } from "../harness/claude-code/claude-code.ts";
 import { opencodeHarness } from "../harness/opencode/opencode.ts";
 import type { HarnessFactory } from "../harness/port.ts";
 import { assertHome, type Home, openHome } from "../home/home.ts";
+import type { Settings } from "../home/settings.ts";
 import { openStore, type Store, StoreHeld } from "../store/store.ts";
 import { openTodo } from "../todo/todo.ts";
 import { beginUpdate } from "../updater/begin.ts";
@@ -77,7 +78,7 @@ function secret(file: string, key: string): string {
 }
 
 /** The harnesses a release pins: its own `claude`, and the OpenCode fetched beside it. */
-function pinnedHarness({ turns, sessions }: Paths, clock: Clock): HarnessFactory {
+export function pinnedHarness({ turns, sessions }: Paths, clock: Clock): HarnessFactory {
   const release = releaseRoot();
   const claude = join(release, "node_modules/.bin/claude");
   const claudeCode = claudeCodeHarness({ binary: claude, turns });
@@ -90,7 +91,16 @@ function pinnedHarness({ turns, sessions }: Paths, clock: Clock): HarnessFactory
     },
     () => clock.now(),
   );
-  return (settings) => (settings.harness === "opencode" ? opencode : claudeCode)(settings);
+  return Object.assign(
+    (settings: Settings) => (settings.harness === "opencode" ? opencode : claudeCode)(settings),
+    {
+      // Both, as the settings may have named the other at the last start.
+      removeLeftovers: async () => {
+        await claudeCode.removeLeftovers?.();
+        await opencode.removeLeftovers?.();
+      },
+    },
+  );
 }
 
 /** A door whose failure to connect is said as systemd's journal is read for it. */
@@ -130,7 +140,6 @@ async function run(at: Surroundings): Promise<number> {
       ),
     harnessFactory: at.harnessFactory ?? pinnedHarness(paths, at.clock),
     sessions: paths.sessions,
-    turns: paths.turns,
     state: paths.state,
     current: paths.current,
     service: at.service ?? systemdService(programs(), paths.releases),

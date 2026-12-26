@@ -258,7 +258,6 @@ export async function devRun(server: Server, bench: Bench): Promise<void> {
     harnessFactory: opencodeHarness(opencode.paths),
     // All of it this run's own, as the daily prune deletes from the sessions for good.
     sessions: { claudeCode: join(bench.root, "sessions"), opencode: opencode.paths.databases },
-    turns: opencode.paths.turns,
     state: join(bench.root, "state"),
     // No release to update from, nothing published to update to, and no systemd to do it.
     current: join(bench.root, "current"),

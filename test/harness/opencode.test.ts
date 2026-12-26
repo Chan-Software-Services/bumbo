@@ -207,7 +207,6 @@ describe("the OpenCode adapter", () => {
       door: () => door,
       harnessFactory: answeringChecks(opencodeHarness(opencode.paths)),
       sessions: { claudeCode: emptyDir(), opencode: opencode.paths.databases },
-      turns: opencode.paths.turns,
       state: emptyDir(),
       // A checkout, which no update is begun on, and a GitHub that has published nothing.
       current: join(emptyDir(), "current"),
