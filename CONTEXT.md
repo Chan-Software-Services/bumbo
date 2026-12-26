@@ -117,7 +117,7 @@ Code, tests, documents and messages use these words, and a new concept is added 
 - **Brief**: the daily post; **weekly review**: the Sunday playbook's post.
 - **Board**: the brief and the cards as they stand in the door, which the engine edits to match the records.
 - **Receipt**: the words that say what a change did: the answer to a command, press, pick or box, what an answered card is rewritten as, and what is added under a reply whose turn changed the list.
-- **Owed edit**: the rewrite that a closed three-day card's message has still to get, kept in the card's row until Discord takes it or says the message is gone.
+- **Owed edit**: the rewrite that a closed card's message has still to get, kept in the card's row until Discord takes it or says the message is gone.
 - **Your zone**: the one time-zone setting, switched on Daniel's word.
 - **Refusal**: Bumbo saying no to a request, in words for Daniel, with nothing of the request done.
 

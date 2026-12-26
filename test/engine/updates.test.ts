@@ -751,15 +751,19 @@ describe("a release's card whose message is gone", () => {
 });
 
 describe("a card Discord would not rewrite", () => {
-  /** Discord refuses the next rewrite of a message, and Bumbo's log says so. */
-  function refusesRewrite(door: FakeDoor) {
-    vi.spyOn(door, "edit").mockRejectedValueOnce(new Error("Unknown Message"));
+  const NOT_INSTALLED = `${OFFER} Not installed.`;
+
+  /** Discord refuses the next rewrites of a message, and Bumbo's log says so. */
+  function refusesRewrite(door: FakeDoor, times = 1) {
+    const edit = vi.spyOn(door, "edit");
+    for (let n = 0; n < times; n++) edit.mockRejectedValueOnce(new Error("Unknown Message"));
     return vi.spyOn(console, "error").mockImplementation(() => {});
   }
 
-  it("is not asked about any more, and loses its buttons at the next press on it", async () => {
+  it("is not asked about any more, and gets the words it is owed at the next press", async () => {
     const { door, paths, bumbo } = await running();
-    const logged = refusesRewrite(door);
+    // The press's own edit, and the try the board makes straight after it.
+    const logged = refusesRewrite(door, 2);
 
     expect(said(await press(door, NOT_NOW))).toEqual(receipt(`Not installing ${TAG}.`));
 
@@ -768,7 +772,7 @@ describe("a card Discord would not rewrite", () => {
 
     expect(said(await press(door, UPDATE))).toEqual(receipt("This card is out of date."));
 
-    expect(shown(door)).toEqual([[OFFER]]);
+    expect(shown(door)).toEqual([[NOT_INSTALLED]]);
     expect(readUpdate(paths.state)).toBeUndefined();
     await bumbo.close();
     expect(recorded(paths.home)).toMatchObject({
@@ -777,7 +781,7 @@ describe("a card Discord would not rewrite", () => {
     });
   });
 
-  it("has its update's end in a new message instead, once, with its line in #activity", async () => {
+  it("has its update's end in a new message at once, and on itself at a later try", async () => {
     const { door, paths, units, clock, bumbo } = await running();
     await press(door, UPDATE);
     await begun(paths);
@@ -787,7 +791,7 @@ describe("a card Discord would not rewrite", () => {
     await passes(clock, MINUTE);
     await passes(clock, MINUTE);
 
-    expect(shown(door)).toEqual([[UPDATING], [UPDATED]]);
+    expect(shown(door)).toEqual([[UPDATED], [UPDATED]]);
     expect(texts(door.posts("activity")).filter((line) => line === UPDATED)).toHaveLength(1);
     await bumbo.close();
     expect(recorded(paths.home)).toMatchObject({

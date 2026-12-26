@@ -1,16 +1,8 @@
 // The engine's side of updates: the release check and its card, the presses on a release's card,
 // and `update.json` followed into `releases` and reported. `releases` follows `update.json`, never
 // the other way.
-import { closed as withoutButtons } from "../brief/card.ts";
 import { type ButtonId, type ReleaseAction, writeId } from "../brief/ids.ts";
-import {
-  type Button,
-  type Door,
-  type DoorEvent,
-  MessageGone,
-  type MessageRef,
-  type Respond,
-} from "../door/port.ts";
+import type { Button, Door, DoorEvent, MessageRef, Respond } from "../door/port.ts";
 import type { Home } from "../home/home.ts";
 import type { Store } from "../store/store.ts";
 import { cardKind, cardState } from "../store/values.ts";
@@ -273,51 +265,6 @@ export function updates(deps: UpdatesDeps) {
     db.prepare("UPDATE releases SET card_id = ? WHERE tag = ?").run(added.lastInsertRowid, tag);
   }
 
-  // No release keeps it as its card, so that no later step edits the message again.
-  async function giveUp({ channelId, messageId }: MessageRef): Promise<void> {
-    const card = db
-      .prepare("SELECT id, subject FROM cards WHERE channel_id = ? AND message_id = ?")
-      .get(channelId, messageId);
-    if (!card) return;
-    db.prepare("UPDATE releases SET card_id = NULL WHERE card_id = ?").run(Number(card.id));
-    const release = String(card.subject);
-    const line = `Gave up on the card about release ${release}: its message is gone.`;
-    await log("gone", line, { release });
-  }
-
-  /** Rewrites a message without buttons, and says whether Discord took the rewrite. */
-  async function rewrite(ref: MessageRef, words: string): Promise<boolean> {
-    try {
-      await door.edit(ref, withoutButtons(words));
-      return true;
-    } catch (error) {
-      if (error instanceof MessageGone) await giveUp(ref);
-      else console.error(`Could not rewrite a release's card: ${said(error)}`);
-      return false;
-    }
-  }
-
-  /**
-   * Closes a card's row, then rewrites the card without buttons, and says whether Discord took the
-   * rewrite. The board's sweep does not try the edit again, and the buttons a refused rewrite left
-   * come off when the release's update ends and rewrites the card, or at a later press on them that
-   * is refused as out of date.
-   */
-  async function retire(
-    card: Card,
-    words: string,
-    becomes: "answered" | "void",
-    answer: string,
-  ): Promise<boolean> {
-    db.prepare("UPDATE cards SET state = ?, answer = ?, answered_at = ? WHERE id = ?").run(
-      becomes,
-      answer,
-      stamp(),
-      card.id,
-    );
-    return rewrite(card.ref, words);
-  }
-
   // The brief counts the open cards.
   async function refreshBoard(): Promise<void> {
     try {
@@ -377,7 +324,7 @@ export function updates(deps: UpdatesDeps) {
     const recent = superseded.length > 0 ? await recentPosts() : [];
     for (const { older, card } of superseded) {
       const words = `${lastWords(card, older, recent)} Superseded by ${tag}.`;
-      await retire(card, words, "void", "superseded");
+      await board.closeCard(card.id, "void", words, "superseded");
     }
     await refreshBoard();
   }
@@ -413,7 +360,7 @@ export function updates(deps: UpdatesDeps) {
    */
   async function show(row: ReleaseRow, words: string, answer: string): Promise<void> {
     const card = cardOf(row);
-    if (card && (await retire(card, words, "answered", answer))) return;
+    if (card && (await board.closeCard(card.id, "answered", words, answer))) return;
     addCard("update", row.tag, await door.post("needsYou", { text: words }), "answered");
   }
 
@@ -432,7 +379,7 @@ export function updates(deps: UpdatesDeps) {
     const before = cardOf(row);
     const ref = await pings.card({ text: words, components: buttons }, `Update to ${tag} failed.`);
     addCard("update-failed", tag, ref, buttons.length > 0 ? "open" : "answered");
-    if (before) await retire(before, words, "answered", "failed");
+    if (before) await board.closeCard(before.id, "answered", words, "failed");
   }
 
   /** Copies `update.json` into its row, and reports an update that ended and was not yet reported. */
@@ -505,7 +452,7 @@ export function updates(deps: UpdatesDeps) {
    * out of date: the open one of `row`, when the whole release is, and then every recent message
    * that reads as a card of the tag and is not its open card, since a press says nothing of which
    * message it was on. Those are the cards a restore of the database left without a row, and the
-   * ones Discord would not rewrite. A press that is only not the open card's own leaves that card be.
+   * ones still owed their edit. A press that is only not the open card's own leaves that card be.
    */
   async function refuse(respond: Respond, words: string, row: ReleaseRow | undefined, tag: string) {
     await tell(respond, words);
@@ -514,14 +461,17 @@ export function updates(deps: UpdatesDeps) {
     const kept = new Set<string>();
     const card = cardOf(row);
     if (row && card?.state === "open") {
-      const rewritten = await retire(card, lastWords(card, row, recent), "void", "out-of-date");
+      const words = lastWords(card, row, recent);
+      const rewritten = await board.closeCard(card.id, "void", words, "out-of-date");
       if (rewritten) kept.add(card.ref.messageId);
     }
     const asking = cardOf(rowOf(tag));
     if (asking?.state === "open") kept.add(asking.ref.messageId);
     // One message that cannot be rewritten must not leave the others their buttons.
     for (const { ref, text } of recent) {
-      if (!kept.has(ref.messageId) && isCardOf(tag, text)) await rewrite(ref, unpinged(text));
+      if (!kept.has(ref.messageId) && isCardOf(tag, text)) {
+        await board.takeButtons(ref, unpinged(text));
+      }
     }
     await refreshBoard();
   }
@@ -541,7 +491,7 @@ export function updates(deps: UpdatesDeps) {
       db.prepare("UPDATE releases SET state = 'declined', at = ? WHERE tag = ?").run(stamp(), tag);
       await tell(respond, `Not installing ${tag}.`);
       const words = `${offerWords(tag, asking.row.commit)} Not installed.`;
-      await retire(asking.card, words, "answered", "skip");
+      await board.closeCard(asking.card.id, "answered", words, "skip");
       return refreshBoard();
     }
     // First of all for the other buttons, so that a press of one during any update never reads as out of date.
@@ -570,7 +520,7 @@ export function updates(deps: UpdatesDeps) {
     // Not waited on: the timer starts it within the minute when this does not.
     void startUnit(begun.update);
     await tell(respond, updating(tag));
-    await retire(asking.card, updating(tag), "answered", action);
+    await board.closeCard(asking.card.id, "answered", updating(tag), action);
     await refreshBoard();
   }
 

@@ -10,6 +10,7 @@ import { type Day, shortDay, weekdayDay } from "../todo/dates.ts";
 import type { DayFile, Item } from "../todo/format.ts";
 import { Refusal } from "../todo/refusal.ts";
 import type { Todo } from "../todo/todo.ts";
+import { said } from "../updater/start.ts";
 import type { Log } from "./activity.ts";
 import type { Clock } from "./clock.ts";
 import { queue } from "./queue.ts";
@@ -32,8 +33,6 @@ interface Card {
   id: number;
   subject: CardSubject;
   ref: MessageRef;
-  /** The words its message is still to be rewritten as. */
-  owed: string | null;
 }
 
 export function board({ store, home, door, clock, log, todo }: BoardDeps) {
@@ -45,18 +44,17 @@ export function board({ store, home, door, clock, log, todo }: BoardDeps) {
 
   const danielUserId = () => home.settings.danielUserId ?? "";
 
-  const threeDayCards = (where: "state = 'open'" | "owed IS NOT NULL"): Card[] =>
+  const openThreeDayCards = (): Card[] =>
     db
       .prepare(
-        "SELECT id, subject, channel_id, message_id, owed FROM cards " +
-          `WHERE kind = 'three-day' AND ${where} ORDER BY id`,
+        "SELECT id, subject, channel_id, message_id FROM cards " +
+          "WHERE kind = 'three-day' AND state = 'open' ORDER BY id",
       )
       .all()
       .map((row) => ({
         id: Number(row.id),
         subject: parseSubject(String(row.subject)),
         ref: refOf(row),
-        owed: row.owed === null ? null : String(row.owed),
       }));
 
   const refOf = (row: Record<string, unknown>): MessageRef => ({
@@ -166,31 +164,81 @@ export function board({ store, home, door, clock, log, todo }: BoardDeps) {
   }
 
   // A card whose message is gone waits for no answer, and is owed nothing.
-  async function giveUp({ id, subject }: Card): Promise<void> {
+  async function giveUp(id: number): Promise<void> {
     db.prepare(
       "UPDATE cards SET state = CASE state WHEN 'open' THEN 'void' ELSE state END, " +
         "answered_at = COALESCE(answered_at, ?), owed = NULL WHERE id = ?",
     ).run(clock.now().toISOString(), id);
-    const line = `Gave up on the card about item ${subject.number}: its message is gone.`;
-    await log("gone", line, { ...subject });
+    const row = db.prepare("SELECT kind, subject FROM cards WHERE id = ?").get(id);
+    const subject = String(row?.subject);
+    if (row?.kind === "three-day") {
+      const item = parseSubject(subject);
+      const line = `Gave up on the card about item ${item.number}: its message is gone.`;
+      return log("gone", line, { ...item });
+    }
+    // No release keeps it as its card, so that no later step edits the message again.
+    db.prepare("UPDATE releases SET card_id = NULL WHERE card_id = ?").run(id);
+    const line = `Gave up on the card about release ${subject}: its message is gone.`;
+    await log("gone", line, { release: subject });
   }
 
-  async function rewrite(card: Card, words: string): Promise<void> {
-    if (!(await edited(card.ref, closed(words)))) return giveUp(card);
-    db.prepare("UPDATE cards SET owed = NULL WHERE id = ?").run(card.id);
+  /** Makes the edit a card is owed, and says false when its message is gone. */
+  async function settle(id: number): Promise<boolean> {
+    const row = db.prepare("SELECT channel_id, message_id, owed FROM cards WHERE id = ?").get(id);
+    if (!row || row.owed === null) return true;
+    if (!(await edited(refOf(row), closed(String(row.owed))))) {
+      await giveUp(id);
+      return false;
+    }
+    db.prepare("UPDATE cards SET owed = NULL WHERE id = ?").run(id);
+    return true;
   }
 
   // The row first: how the card ended is so whether or not the door takes the edit.
+  function closeRow(
+    id: number,
+    state: "answered" | "void",
+    words: string,
+    answer: string | null,
+  ): void {
+    db.prepare(
+      "UPDATE cards SET state = ?, answer = ?, answered_at = ?, owed = ? WHERE id = ?",
+    ).run(state, answer, clock.now().toISOString(), words, id);
+  }
+
   async function close(
-    card: Card,
+    id: number,
     state: "answered" | "void",
     words: string,
     answer: string | null,
   ): Promise<void> {
-    db.prepare(
-      "UPDATE cards SET state = ?, answer = ?, answered_at = ?, owed = ? WHERE id = ?",
-    ).run(state, answer, clock.now().toISOString(), words, card.id);
-    await rewrite(card, words);
+    closeRow(id, state, words, answer);
+    await settle(id);
+  }
+
+  /**
+   * Makes an edit asked for from outside the board. A refusal is logged, and what a card is still
+   * owed waits for a later refresh.
+   */
+  async function tried<T>(edit: () => Promise<T>): Promise<T | undefined> {
+    try {
+      return await edit();
+    } catch (error) {
+      stale = true;
+      console.error(`Could not rewrite a release's card: ${said(error)}`);
+      return undefined;
+    }
+  }
+
+  /** Takes the buttons off a message, whose card may be owed other words or nothing. */
+  async function takeButtons(ref: MessageRef, words: string): Promise<void> {
+    const card = db
+      .prepare("SELECT id, state, owed FROM cards WHERE channel_id = ? AND message_id = ?")
+      .get(ref.channelId, ref.messageId);
+    if (card && card.owed !== null) await settle(Number(card.id));
+    // A card closed with its edit kept, and owed nothing now, has its last words up, and no buttons.
+    else if (card && card.state !== "open") return;
+    else if (!(await edited(ref, closed(words))) && card) await giveUp(Number(card.id));
   }
 
   async function showCard(file: DayFile, card: Card): Promise<void> {
@@ -200,10 +248,10 @@ export function board({ store, home, door, clock, log, todo }: BoardDeps) {
     const record = over ? todo.readDay(day) : file;
     const item = record && itemOf(record, number);
     const words = item && receipt(item, day);
-    if (words) await close(card, "answered", words, words);
-    else if (over) await close(card, "void", NO_ANSWER, null);
-    else if (!item) await close(card, "answered", "No longer on your list.", null);
-    else if (!(await edited(card.ref, question(item, file.day)))) await giveUp(card);
+    if (words) await close(card.id, "answered", words, words);
+    else if (over) await close(card.id, "void", NO_ANSWER, null);
+    else if (!item) await close(card.id, "answered", "No longer on your list.", null);
+    else if (!(await edited(card.ref, question(item, file.day)))) await giveUp(card.id);
   }
 
   // A card's row may be behind the to-do, so both say whether a press can still answer it.
@@ -238,7 +286,7 @@ export function board({ store, home, door, clock, log, todo }: BoardDeps) {
   }
 
   // One message that cannot be edited must not leave the others as they were.
-  async function each<T>(things: T[], work: (thing: T) => Promise<void>): Promise<void> {
+  async function each<T>(things: T[], work: (thing: T) => Promise<unknown>): Promise<void> {
     const failures: unknown[] = [];
     for (const thing of things) {
       await work(thing).catch((error: unknown) => failures.push(error));
@@ -250,27 +298,22 @@ export function board({ store, home, door, clock, log, todo }: BoardDeps) {
   async function showToDo(): Promise<void> {
     const file = todo.read();
     await each(
-      [
-        ...threeDayCards("state = 'open'").map((card) => () => showCard(file, card)),
-        () => editBrief(file.day),
-      ],
+      [...openThreeDayCards().map((card) => () => showCard(file, card)), () => editBrief(file.day)],
       (edit) => edit(),
     );
   }
 
   /**
-   * Makes the edits closed three-day cards are still owed, then edits every open three-day card and
-   * the day's brief to the to-do as it is now. A card of a day that is over, and has no answer
-   * there, turns void.
+   * Makes the edits closed cards are still owed, then edits every open three-day card and the day's
+   * brief to the to-do as it is now. A card of a day that is over, and has no answer there, turns
+   * void.
    */
   async function refresh(): Promise<void> {
     stale = true;
     // Listed before any card is closed, so that no edit is tried twice in one refresh.
-    const owing = threeDayCards("owed IS NOT NULL");
+    const owing = db.prepare("SELECT id FROM cards WHERE owed IS NOT NULL ORDER BY id").all();
     // The owed edits need no to-do, so one that cannot be read does not hold them.
-    await each([...owing.map((card) => () => rewrite(card, String(card.owed))), showToDo], (edit) =>
-      edit(),
-    );
+    await each([...owing.map((card) => () => settle(Number(card.id))), showToDo], (edit) => edit());
     stale = false;
   }
 
@@ -285,6 +328,19 @@ export function board({ store, home, door, clock, log, todo }: BoardDeps) {
     mend: () =>
       inTurn(async () => {
         if (stale) await refresh();
+      }),
+    /**
+     * Closes a card and rewrites its message without buttons, and says whether Discord took the
+     * rewrite.
+     */
+    closeCard: (id: number, state: "answered" | "void", words: string, answer: string) =>
+      inTurn(async () => {
+        closeRow(id, state, words, answer);
+        return (await tried(() => settle(id))) === true;
+      }),
+    takeButtons: (ref: MessageRef, words: string) =>
+      inTurn(async () => {
+        await tried(() => takeButtons(ref, words));
       }),
     isAsking,
     /** How many cards wait for Daniel. */
