@@ -1,0 +1,171 @@
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { discordDoor } from "../../src/door/discord/discord.ts";
+import { type Bumbo, startBumbo } from "../../src/engine/bumbo.ts";
+import { fakeHarness } from "../../src/harness/fake.ts";
+import { addAt, answeringChecks } from "../support/bumbo.ts";
+import { type FakeClock, fakeClock } from "../support/clock.ts";
+import { DANIEL, home } from "../support/daniel.ts";
+import { fakeUnits } from "../support/updates.ts";
+import { type FakeDiscord, type FakeServer, fakeDiscord } from "./fake-discord.ts";
+
+// A whole Bumbo on the Discord door, against a stand-in for Discord on this machine, and a message
+// of its own deleted as someone in the server would delete it.
+let discord: FakeDiscord;
+let server: FakeServer;
+let bumbo: Bumbo | undefined;
+
+beforeEach(async () => {
+  discord = await fakeDiscord();
+  server = discord.server();
+  vi.spyOn(console, "error").mockImplementation(() => {});
+});
+
+afterEach(async () => {
+  await bumbo?.close();
+  bumbo = undefined;
+  await discord.close();
+  vi.restoreAllMocks();
+});
+
+// Every time is Taipei's, the home's zone.
+const at = (day: number, time: string) => `2026-12-${day}T${time}+08:00`;
+
+/** Starts a Bumbo on `dir`, on a Discord door of its own. */
+async function startOn(dir: string, clock: FakeClock) {
+  const door = discordDoor({
+    token: discord.token,
+    rest: discord.api,
+    settings: { channels: {} },
+    save() {},
+  });
+  bumbo = await startBumbo({
+    homeDir: dir,
+    door: () => door,
+    harnessFactory: answeringChecks(() => fakeHarness()),
+    clock,
+    sessions: {
+      claudeCode: join(dir, "sessions", "claude-code"),
+      opencode: join(dir, "sessions", "opencode"),
+    },
+    turns: join(dir, "turns"),
+    state: `${dir}-state`,
+    release: { tag: "dev", commit: "0000000" },
+    current: `${dir}-current`,
+    service: fakeUnits().service,
+    github: () => ({ latest: async () => undefined, commitOf: async () => undefined }),
+  });
+  await bumbo.checked;
+  return door;
+}
+
+/** A Bumbo started on the 18th at 08:00, its brief posted and one three-day card asked. */
+async function started() {
+  const dir = home();
+  addAt(dir, at(16, "12:00"), ["Oil the gate"]);
+  addAt(dir, at(17, "12:00"), ["Stamps"]);
+  const clock = fakeClock(at(18, "08:00"));
+  const door = await startOn(dir, clock);
+  const only = (channelId: string) => {
+    const [message, ...more] = discord.messages(channelId);
+    if (!message || more.length > 0) throw new Error("Expected one message");
+    return message;
+  };
+  const card = only(server.channels.needsYou);
+  const brief = only(server.channels.brief);
+  return { dir, clock, door, card, brief };
+}
+
+/** Makes Discord refuse the next edit of a message, for a reason that may pass. */
+const refuseOnce = ({ channel_id, id }: { channel_id: string; id: string }) =>
+  discord.fail("PATCH", new RegExp(`^/channels/${channel_id}/messages/${id}$`), 403, 1);
+
+/** The card's message as Discord holds it. */
+const cardNow = ({ id }: { id: string }) =>
+  discord.messages(server.channels.needsYou).find((message) => message.id === id);
+
+/** How many edits of a message Discord was asked for. */
+const edits = ({ channel_id, id }: { channel_id: string; id: string }) =>
+  discord.requests.filter(
+    ({ method, path }) => method === "PATCH" && path === `/channels/${channel_id}/messages/${id}`,
+  ).length;
+
+/** What `#activity` holds. */
+const texts = () => discord.messages(server.channels.activity).map(({ content }) => content);
+
+const briefText = () => discord.messages(server.channels.brief).at(-1)?.content ?? "";
+
+const todo = (
+  door: ReturnType<typeof discordDoor>,
+  subcommand: string,
+  options: Record<string, string>,
+) => door.raise({ kind: "command", userId: DANIEL, name: "todo", subcommand, options });
+
+const add = (door: ReturnType<typeof discordDoor>, text: string) => todo(door, "add", { text });
+
+describe("a message of Bumbo's that was deleted", () => {
+  it("is a card edited once more at most, over three sweeps, with the brief's count right", async () => {
+    const { clock, door, card } = await started();
+    expect(briefText()).toContain("**Needs you**: 1 card in #needs-you");
+    discord.remove(card.channel_id, card.id);
+    const before = edits(card);
+
+    // A change to the list edits every open card.
+    await add(door, "Glue");
+    expect(briefText()).not.toContain("Needs you");
+    for (let sweep = 0; sweep < 3; sweep += 1) await clock.advance(60_000);
+
+    expect(edits(card) - before).toBeLessThanOrEqual(1);
+    expect(briefText()).not.toContain("Needs you");
+
+    await clock.advanceTo(at(19, "08:00"));
+    expect(edits(card) - before).toBe(1);
+    // The two asked about on the 19th, and not the one that is gone.
+    expect(briefText()).toContain("**Needs you**: 2 cards in #needs-you");
+    const gaveUp = "Gave up on the card about item 1: its message is gone.";
+    expect(texts().filter((text) => text === gaveUp)).toHaveLength(1);
+  });
+
+  it("is a brief that is never edited again", async () => {
+    const { clock, door, brief } = await started();
+    discord.remove(brief.channel_id, brief.id);
+    const before = edits(brief);
+
+    await add(door, "Glue");
+    for (let sweep = 0; sweep < 3; sweep += 1) await clock.advance(60_000);
+    await add(door, "Twine");
+
+    expect(edits(brief) - before).toBe(1);
+    expect(texts()).toContain("Gave up on the brief for Fri 2026-12-18: its message is gone.");
+  });
+});
+
+describe("a card whose edit failed for another reason", () => {
+  it("closes a card at a later sweep when its edit failed for another reason", async () => {
+    const { clock, door, card } = await started();
+    refuseOnce(card);
+    const before = edits(card);
+
+    await todo(door, "done", { numbers: "1" });
+    // The row already says how the card ended, so the brief does not count it.
+    expect(briefText()).not.toContain("Needs you");
+    expect(cardNow(card)?.components).not.toEqual([]);
+
+    await clock.advance(60_000);
+
+    expect(cardNow(card)).toMatchObject({ content: "Done on Fri 18 Dec.", components: [] });
+    expect(edits(card) - before).toBe(2);
+    expect(briefText()).not.toContain("Needs you");
+  });
+
+  it("makes an owed edit after a restart", async () => {
+    const { dir, clock, door, card } = await started();
+    refuseOnce(card);
+    await todo(door, "done", { numbers: "1" });
+    await bumbo?.close();
+
+    await startOn(dir, clock);
+
+    expect(cardNow(card)).toMatchObject({ content: "Done on Fri 18 Dec.", components: [] });
+  });
+});

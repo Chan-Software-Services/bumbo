@@ -117,7 +117,7 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
     () => clock.now(),
     () => trusted,
   );
-  const shown = board({ store, home, door, clock, todo });
+  const shown = board({ store, home, door, clock, log, todo });
   const release = options.release ?? runningRelease();
   // An update waits only so long for its new release's self-check, so then no job starts before the
   // check is in the queue, ahead of every message.

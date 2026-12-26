@@ -6,6 +6,7 @@ import {
   ChannelType,
   Client,
   ComponentType,
+  DiscordAPIError,
   Events,
   GatewayIntentBits,
   type Guild,
@@ -13,19 +14,21 @@ import {
   InteractionResponseType,
   MessageFlags,
   MessageType,
+  RESTJSONErrorCodes,
   Routes,
   ThreadAutoArchiveDuration,
   type Message as Written,
 } from "discord.js";
 import type { Settings } from "../../home/settings.ts";
-import type {
-  ChannelName,
-  Door,
-  DoorEvent,
-  Message,
-  MessageRef,
-  ModalRespond,
-  OwnPost,
+import {
+  type ChannelName,
+  type Door,
+  type DoorEvent,
+  type Message,
+  MessageGone,
+  type MessageRef,
+  type ModalRespond,
+  type OwnPost,
 } from "../port.ts";
 import { commandBody, messageBody, modalBody, pings } from "./wire.ts";
 
@@ -231,6 +234,9 @@ function written(message: Written, channels: Record<ChannelName, string>): DoorE
 const isOneOf = (channels: Record<ChannelName, string>, id: string | null) =>
   id !== null && Object.values(channels).includes(id);
 
+/** Discord's codes for a message that is not there, and for the channel it was in. */
+const GONE: unknown[] = [RESTJSONErrorCodes.UnknownMessage, RESTJSONErrorCodes.UnknownChannel];
+
 /** How many messages Discord lists at once, at most. */
 const PAGE = 100;
 
@@ -343,9 +349,14 @@ export function discordDoor(options: DiscordDoorOptions): DiscordDoor {
       return send(now().channels[channel], message);
     },
     async edit({ channelId, messageId }, message) {
-      await now().client.rest.patch(Routes.channelMessage(channelId, messageId), {
-        body: messageBody(message),
-      });
+      try {
+        await now().client.rest.patch(Routes.channelMessage(channelId, messageId), {
+          body: messageBody(message),
+        });
+      } catch (error) {
+        if (!(error instanceof DiscordAPIError) || !GONE.includes(error.code)) throw error;
+        throw new MessageGone(error.message, { cause: error });
+      }
     },
     async startThread({ channelId, messageId }, name) {
       const thread = (await now().client.rest.post(Routes.threads(channelId, messageId), {

@@ -3,14 +3,15 @@
 // real Discord (docs/adr/0008).
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { COMMANDS } from "../../src/door/commands.ts";
-import type {
-  Button,
-  CommandSpec,
-  Component,
-  Door,
-  DoorEvent,
-  MessageRef,
-  SelectMenu,
+import {
+  type Button,
+  type CommandSpec,
+  type Component,
+  type Door,
+  type DoorEvent,
+  MessageGone,
+  type MessageRef,
+  type SelectMenu,
 } from "../../src/door/port.ts";
 
 /** A message as the door's server holds it. */
@@ -37,6 +38,8 @@ export interface Subject {
   /** The id of a user the server knows, which a text can name without anyone being disturbed. */
   someone: string;
   seen(ref: MessageRef): Promise<Seen>;
+  /** Deletes a message of Bumbo's, as someone in the server would. */
+  remove(ref: MessageRef): Promise<void> | void;
   /** The commands as the server holds them. */
   commands(): Promise<CommandSpec[]>;
   /** Runs after the door is closed. */
@@ -124,6 +127,16 @@ export function doorContract(name: string, make: () => Subject | Promise<Subject
         mentions: [],
         components: [],
       });
+    });
+
+    it("says that a message is gone to an edit of one that was deleted", async () => {
+      const ref = await post("[test] A made-up card to delete.", buttons);
+
+      await subject().remove(ref);
+
+      await expect(subject().door.edit(ref, { text: "[test] Late.", ...QUIET })).rejects.toThrow(
+        MessageGone,
+      );
     });
 
     it("starts a thread on a post, and types and replies there", async () => {
