@@ -299,7 +299,7 @@ export function updates(deps: UpdatesDeps) {
 
   /**
    * Closes a card's row, then rewrites the card without buttons, and says whether Discord took the
-   * rewrite. An edit with these words is not tried again, and the buttons a refused rewrite left
+   * rewrite. The board's sweep does not try the edit again, and the buttons a refused rewrite left
    * come off when the release's update ends and rewrites the card, or at a later press on them that
    * is refused as out of date.
    */
