@@ -49,11 +49,11 @@ describe("an id Bumbo does not know", () => {
     await bumbo.close();
   });
 
-  it("answers a form and logs one line", async () => {
+  it("answers a box and logs one line", async () => {
     const { bumbo, door, shown, logged } = await started();
     const before = shown();
 
-    expect(said(await submit(door, "card-date:1", { day: "tomorrow" }))).toEqual(unknown("form"));
+    expect(said(await submit(door, "card-date:1", { day: "tomorrow" }))).toEqual(unknown("box"));
 
     expect(shown()).toEqual(before);
     expect(logged()).toEqual(["Did not know the box card-date:1."]);

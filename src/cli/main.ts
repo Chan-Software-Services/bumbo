@@ -93,13 +93,8 @@ export function pinnedHarness({ turns, sessions }: Paths, clock: Clock): Harness
   );
   return Object.assign(
     (settings: Settings) => (settings.harness === "opencode" ? opencode : claudeCode)(settings),
-    {
-      // Both, as the settings may have named the other at the last start.
-      removeLeftovers: async () => {
-        await claudeCode.removeLeftovers?.();
-        await opencode.removeLeftovers?.();
-      },
-    },
+    // Both make them in the one directory, so either removes them all.
+    { removeTurnDirectories: claudeCode.removeTurnDirectories },
   );
 }
 

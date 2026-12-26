@@ -84,5 +84,7 @@ export function claudeCodeHarness(paths: ClaudeCodePaths): HarnessFactory {
         turn(request, request.resume, `conversation-${request.conversationId}`),
     };
   };
-  return Object.assign(harness, { removeLeftovers: () => removeTurnDirectories(paths.turns) });
+  return Object.assign(harness, {
+    removeTurnDirectories: () => removeTurnDirectories(paths.turns),
+  });
 }

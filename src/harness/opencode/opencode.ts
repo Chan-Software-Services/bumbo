@@ -164,5 +164,7 @@ export function opencodeHarness(
       continueConversation: (request) => turn(request, request.resume),
     };
   };
-  return Object.assign(harness, { removeLeftovers: () => removeTurnDirectories(paths.turns) });
+  return Object.assign(harness, {
+    removeTurnDirectories: () => removeTurnDirectories(paths.turns),
+  });
 }

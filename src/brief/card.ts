@@ -2,11 +2,11 @@
 import type { Message } from "../door/port.ts";
 import { type Day, daysBetween, shortDay } from "../todo/dates.ts";
 import type { Item } from "../todo/format.ts";
-import { writeId } from "./ids.ts";
+import { type CardAction, writeId } from "./ids.ts";
 
 export function question(item: Item, day: Day): Message {
   const subject = { number: item.number, day };
-  const id = (action: "keep" | "drop" | "date") => writeId({ of: "card", action, subject });
+  const id = (action: CardAction) => writeId({ of: "card", action, subject });
   const open = daysBetween(item.since, day) + 1;
   return {
     text:

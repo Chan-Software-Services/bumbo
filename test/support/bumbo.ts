@@ -40,7 +40,7 @@ export function answeringChecks(factory: HarnessFactory): HarnessFactory {
       },
     };
   };
-  return Object.assign(answering, { removeLeftovers: factory.removeLeftovers });
+  return Object.assign(answering, { removeTurnDirectories: factory.removeTurnDirectories });
 }
 
 /**

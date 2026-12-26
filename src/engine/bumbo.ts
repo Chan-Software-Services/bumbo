@@ -102,7 +102,7 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
   // Under the store's lock, as `openHome` asks.
   const home = openHome(homeDir, settings);
   // Under the lock too: of two Bumbos started on one home, only the one that runs removes any.
-  await options.harnessFactory.removeLeftovers?.();
+  await options.harnessFactory.removeTurnDirectories?.();
   const door = guardDoor(options.door(home), { danielUserId: home.settings.danielUserId ?? "" });
   const log = activityLog(store, door, clock);
   // A day that a wrong clock ended would never come back, so no change ends one before the sweeps run.

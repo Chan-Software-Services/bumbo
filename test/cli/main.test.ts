@@ -107,7 +107,7 @@ describe("bumbo run", () => {
     const paths = pathsOf(emptyDir());
     mkdirSync(join(paths.turns, "turn-a1B2c3"), { recursive: true });
 
-    await pinnedHarness(paths, fakeClock(EIGHT)).removeLeftovers?.();
+    await pinnedHarness(paths, fakeClock(EIGHT)).removeTurnDirectories?.();
 
     expect(readdirSync(paths.turns)).toEqual([]);
   });

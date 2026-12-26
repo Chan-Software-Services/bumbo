@@ -4,8 +4,8 @@ import { listText } from "../brief/brief.ts";
 import {
   type ButtonId,
   type CardSubject,
+  readBox,
   readButton,
-  readForm,
   readMenu,
   writeId,
 } from "../brief/ids.ts";
@@ -241,7 +241,7 @@ export function handlers({
     await board.refresh();
   }
 
-  /** A press on a three-day card, whose id is `card:<button>:<number>:<date>`. */
+  /** Makes the change that answers a card, while the card still asks. */
   async function answerCard(
     respond: Respond,
     subject: CardSubject,
@@ -254,6 +254,7 @@ export function handlers({
     });
   }
 
+  /** A press on a three-day card. */
   async function onCard(
     { respond }: Press,
     { action, subject }: Extract<ButtonId, { of: "card" }>,
@@ -280,7 +281,7 @@ export function handlers({
   // Answered first: Discord waits 3 seconds, and the log posts to it.
   async function unknown(
     event: Exclude<DoorEvent, { kind: "message" | "command" }>,
-    what: "button" | "menu" | "form",
+    what: "button" | "menu" | "box",
   ): Promise<void> {
     await event.respond.ack(`I don't know that ${what}.`, { ephemeral: true });
     const { customId } = event;
@@ -311,8 +312,8 @@ export function handlers({
         return write(event.respond, () => change(event.values.map(Number)));
       }
       case "modal": {
-        const id = readForm(event.customId);
-        if (!id) return unknown(event, "form");
+        const id = readBox(event.customId);
+        if (!id) return unknown(event, "box");
         const { items = "", number = "", day = "" } = event.fields;
         if (id.of === "card-date") return onCardDate(event.respond, id.subject, day);
         return write(event.respond, () => (id.action === "add" ? add(items) : date(number, day)));
