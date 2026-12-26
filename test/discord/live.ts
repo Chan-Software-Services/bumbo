@@ -53,6 +53,8 @@ export interface LiveDoor {
   botId: string;
   /** A message as Discord holds it now. */
   seen(ref: MessageRef): Promise<Seen>;
+  /** Deletes a message of the bot's, as someone in the server would. */
+  remove(ref: MessageRef): Promise<void>;
   /** The server's slash commands as Discord holds them now. */
   commands(): Promise<CommandSpec[]>;
   /**
@@ -396,6 +398,9 @@ export async function openLiveDoor(options: LiveOptions = {}): Promise<LiveDoor>
         mentions: message.mentions.map(({ id }) => id),
         components: (message.components ?? []).flatMap((row) => row.components.map(component)),
       };
+    },
+    async remove({ channelId, messageId }) {
+      await ask("deleting a message", discord.delete(Routes.channelMessage(channelId, messageId)));
     },
     async commands() {
       const held = await ask<Registered[]>(

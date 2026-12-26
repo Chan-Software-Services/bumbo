@@ -71,7 +71,7 @@ export function bumboTools({ home, todo, board, changed, lastSelfCheck }: ToolDe
       code(`Day: ${day}`),
       code(`Open items: ${open.length}`),
       ...(oldest ? [code("The oldest open item:"), listed(oldest)] : []),
-      code(`Open cards: ${board.waitingCards(day)}`),
+      code(`Open cards: ${board.waitingCards()}`),
       code(lastSelfCheck()),
     ];
   }

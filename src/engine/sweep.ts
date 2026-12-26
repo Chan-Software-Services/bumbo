@@ -1,4 +1,4 @@
-import { type CardSubject, parseSubject, subjectText } from "../brief/card.ts";
+import { type CardSubject, parseSubject, subjectText } from "../brief/ids.ts";
 import type { Door } from "../door/port.ts";
 import type { Home } from "../home/home.ts";
 import type { Store } from "../store/store.ts";

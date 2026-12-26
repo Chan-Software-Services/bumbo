@@ -126,6 +126,9 @@ export interface OwnPost {
   threadId?: string;
 }
 
+/** What `edit` throws when the door no longer has the message: it, or its channel, was deleted. */
+export class MessageGone extends Error {}
+
 export interface Door {
   /** Logs in and hands every event from then on to `onEvent`. */
   connect(onEvent: (event: DoorEvent) => Promise<void>): Promise<void>;

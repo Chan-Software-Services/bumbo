@@ -1,7 +1,14 @@
 // What a command, a press, a pick or a box does: the change, its receipt and the brief's edit.
 import { IANAZone } from "luxon";
 import { listText } from "../brief/brief.ts";
-import { type CardSubject, parseSubject, subjectText } from "../brief/card.ts";
+import {
+  type ButtonId,
+  type CardSubject,
+  readBox,
+  readButton,
+  readMenu,
+  writeId,
+} from "../brief/ids.ts";
 import { receiptOf } from "../brief/receipt.ts";
 import type { DoorEvent, Modal, Respond } from "../door/port.ts";
 import type { Home } from "../home/home.ts";
@@ -21,7 +28,7 @@ const AT_MOST = 20;
 const OUT_OF_DATE = "This card is out of date.";
 
 const ADD_BOX: Modal = {
-  customId: "brief:add",
+  customId: writeId({ of: "brief", action: "add" }),
   title: "Add to the to-do",
   fields: [
     {
@@ -35,7 +42,7 @@ const ADD_BOX: Modal = {
 };
 
 const DATE_BOX: Modal = {
-  customId: "brief:date",
+  customId: writeId({ of: "brief", action: "date" }),
   title: "Put an item away until a day",
   fields: [
     { id: "number", label: "Number", style: "short", required: true, maxLength: 10 },
@@ -44,7 +51,7 @@ const DATE_BOX: Modal = {
 };
 
 const cardDateBox = (subject: CardSubject): Modal => ({
-  customId: `card-date:${subjectText(subject)}`,
+  customId: writeId({ of: "card-date", subject }),
   title: "Put it away until a day",
   fields: [{ id: "day", label: "Day", style: "short", required: true, maxLength: 20 }],
 });
@@ -66,7 +73,7 @@ export interface HandlerDeps {
   /** Walks the home with the harness the settings name; nothing when the engine stops first. */
   walk: () => Promise<Walk | undefined>;
   /** Answers a press on a release's card. */
-  releasePress: (press: Press) => Promise<void>;
+  releasePress: (press: Press, id: Extract<ButtonId, { of: "release" }>) => Promise<void>;
 }
 
 /** What the activity log calls an event someone tried. */
@@ -234,7 +241,7 @@ export function handlers({
     await board.refresh();
   }
 
-  /** A press on a three-day card, whose id is `card:<button>:<number>:<date>`. */
+  /** Makes the change that answers a card, while the card still asks. */
   async function answerCard(
     respond: Respond,
     subject: CardSubject,
@@ -247,18 +254,19 @@ export function handlers({
     });
   }
 
-  async function onCard({ customId, respond }: Press): Promise<void> {
-    const [, button, ...rest] = customId.split(":");
-    const subject = parseSubject(rest.join(":"));
+  /** A press on a three-day card. */
+  async function onCard(
+    { respond }: Press,
+    { action, subject }: Extract<ButtonId, { of: "card" }>,
+  ): Promise<void> {
     if (!board.isAsking(subject)) return outOfDate(respond);
-    if (button === "keep") return answerCard(respond, subject, () => keep([subject.number]));
-    if (button === "drop") return answerCard(respond, subject, () => drop([subject.number]));
-    if (button === "date") return respond.openModal(cardDateBox(subject));
+    if (action === "keep") return answerCard(respond, subject, () => keep([subject.number]));
+    if (action === "drop") return answerCard(respond, subject, () => drop([subject.number]));
+    return respond.openModal(cardDateBox(subject));
   }
 
-  /** The box of a card's Date button, whose id is `card-date:<number>:<date>`. */
-  async function onCardDate(respond: Respond, written: string, day: string): Promise<void> {
-    const subject = parseSubject(written);
+  /** The box of a card's Date button. */
+  async function onCardDate(respond: Respond, subject: CardSubject, day: string): Promise<void> {
     if (!board.isAsking(subject)) return outOfDate(respond);
     return answerCard(respond, subject, () => receiptOf("Dated", todo.date(subject.number, day)));
   }
@@ -268,6 +276,16 @@ export function handlers({
     // The id is left to the record: the guard could take one in the line for a card's number.
     const line = `Refused ${attempted(event)} from someone who is not Daniel.`;
     await log("refused", line, { userId: event.userId });
+  }
+
+  // Answered first: Discord waits 3 seconds, and the log posts to it.
+  async function unknown(
+    event: Exclude<DoorEvent, { kind: "message" | "command" }>,
+    what: "button" | "menu" | "box",
+  ): Promise<void> {
+    await event.respond.ack(`I don't know that ${what}.`, { ephemeral: true });
+    const { customId } = event;
+    await log("unknown-id", `Did not know ${attempted(event)}.`, { customId });
   }
 
   async function handle(event: DoorEvent): Promise<void> {
@@ -280,30 +298,25 @@ export function handlers({
         return talk(event);
       case "command":
         return command(event);
-      case "button":
-        if (event.customId === "brief:add") return event.respond.openModal(ADD_BOX);
-        if (event.customId === "brief:date") return event.respond.openModal(DATE_BOX);
-        if (event.customId.startsWith("card:")) return onCard(event);
-        if (event.customId.startsWith("release:")) return releasePress(event);
-        return;
+      case "button": {
+        const id = readButton(event.customId);
+        if (!id) return unknown(event, "button");
+        if (id.of === "card") return onCard(event, id);
+        if (id.of === "release") return releasePress(event, id);
+        return event.respond.openModal(id.action === "add" ? ADD_BOX : DATE_BOX);
+      }
       case "select": {
-        const numbers = event.values.map(Number);
-        if (event.customId === "brief:done") {
-          return write(event.respond, () => done(numbers));
-        }
-        if (event.customId === "brief:drop") {
-          return write(event.respond, () => drop(numbers));
-        }
-        return;
+        const id = readMenu(event.customId);
+        if (!id) return unknown(event, "menu");
+        const change = id.action === "done" ? done : drop;
+        return write(event.respond, () => change(event.values.map(Number)));
       }
       case "modal": {
+        const id = readBox(event.customId);
+        if (!id) return unknown(event, "box");
         const { items = "", number = "", day = "" } = event.fields;
-        if (event.customId === "brief:add") return write(event.respond, () => add(items));
-        if (event.customId === "brief:date") return write(event.respond, () => date(number, day));
-        if (event.customId.startsWith("card-date:")) {
-          return onCardDate(event.respond, event.customId.slice("card-date:".length), day);
-        }
-        return;
+        if (id.of === "card-date") return onCardDate(event.respond, id.subject, day);
+        return write(event.respond, () => (id.action === "add" ? add(items) : date(number, day)));
       }
     }
   }

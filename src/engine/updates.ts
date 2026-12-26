@@ -2,7 +2,15 @@
 // and `update.json` followed into `releases` and reported. `releases` follows `update.json`, never
 // the other way.
 import { closed as withoutButtons } from "../brief/card.ts";
-import type { Button, Door, DoorEvent, MessageRef, Respond } from "../door/port.ts";
+import { type ButtonId, type ReleaseAction, writeId } from "../brief/ids.ts";
+import {
+  type Button,
+  type Door,
+  type DoorEvent,
+  MessageGone,
+  type MessageRef,
+  type Respond,
+} from "../door/port.ts";
 import type { Home } from "../home/home.ts";
 import type { Store } from "../store/store.ts";
 import { cardKind, cardState } from "../store/values.ts";
@@ -29,13 +37,16 @@ const ALREADY = "Already updating.";
 const OUT_OF_DATE = "This card is out of date.";
 
 type Press = Extract<DoorEvent, { kind: "button" }>;
-type Action = "update" | "skip" | "retry" | "anyway";
+type ReleasePress = Extract<ButtonId, { of: "release" }>;
 
-const PRESS = /^release:(update|skip|retry|anyway):(.+)$/;
-
-const button = (action: Action, tag: string, label: string, style: Button["style"]): Button => ({
+const button = (
+  action: ReleaseAction,
+  tag: string,
+  label: string,
+  style: Button["style"],
+): Button => ({
   kind: "button",
-  customId: `release:${action}:${tag}`,
+  customId: writeId({ of: "release", action, tag }),
   label,
   style,
 });
@@ -262,21 +273,35 @@ export function updates(deps: UpdatesDeps) {
     db.prepare("UPDATE releases SET card_id = ? WHERE tag = ?").run(added.lastInsertRowid, tag);
   }
 
+  // No release keeps it as its card, so that no later step edits the message again.
+  async function giveUp({ channelId, messageId }: MessageRef): Promise<void> {
+    const card = db
+      .prepare("SELECT id, subject FROM cards WHERE channel_id = ? AND message_id = ?")
+      .get(channelId, messageId);
+    if (!card) return;
+    db.prepare("UPDATE releases SET card_id = NULL WHERE card_id = ?").run(Number(card.id));
+    const release = String(card.subject);
+    const line = `Gave up on the card about release ${release}: its message is gone.`;
+    await log("gone", line, { release });
+  }
+
   /** Rewrites a message without buttons, and says whether Discord took the rewrite. */
   async function rewrite(ref: MessageRef, words: string): Promise<boolean> {
     try {
       await door.edit(ref, withoutButtons(words));
       return true;
     } catch (error) {
-      console.error(`Could not rewrite a release's card: ${said(error)}`);
+      if (error instanceof MessageGone) await giveUp(ref);
+      else console.error(`Could not rewrite a release's card: ${said(error)}`);
       return false;
     }
   }
 
   /**
-   * Rewrites a card without buttons, and says whether Discord took the rewrite. Its row is closed
-   * either way: a message that is gone must not be asked about for good, and the buttons a refused
-   * rewrite left come off at a later press on them that is refused as out of date.
+   * Closes a card's row, then rewrites the card without buttons, and says whether Discord took the
+   * rewrite. The board's sweep does not try the edit again, and the buttons a refused rewrite left
+   * come off when the release's update ends and rewrites the card, or at a later press on them that
+   * is refused as out of date.
    */
   async function retire(
     card: Card,
@@ -284,14 +309,13 @@ export function updates(deps: UpdatesDeps) {
     becomes: "answered" | "void",
     answer: string,
   ): Promise<boolean> {
-    const rewritten = await rewrite(card.ref, words);
     db.prepare("UPDATE cards SET state = ?, answer = ?, answered_at = ? WHERE id = ?").run(
       becomes,
       answer,
       stamp(),
       card.id,
     );
-    return rewritten;
+    return rewrite(card.ref, words);
   }
 
   // The brief counts the open cards.
@@ -502,7 +526,7 @@ export function updates(deps: UpdatesDeps) {
     await refreshBoard();
   }
 
-  async function answer(action: Action, tag: string, respond: Respond): Promise<void> {
+  async function answer(action: ReleaseAction, tag: string, respond: Respond): Promise<void> {
     const update = readUpdate(state);
     // An update that ended since the last look is reported before a press may begin one over it.
     if (update && update.state !== "running") await record(update);
@@ -560,14 +584,12 @@ export function updates(deps: UpdatesDeps) {
       void keepUnit(await followSafely());
       cancelCheck = clock.after(0, checkOn);
     },
-    /** A press on a release's card, whose id is `release:<action>:<tag>`. */
-    press: async ({ customId, respond }: Press): Promise<void> => {
-      const [, action, tag] = PRESS.exec(customId) ?? [];
-      if (!action || !tag) return respond.ack(OUT_OF_DATE, { ephemeral: true });
+    /** A press on a release's card. */
+    press: async ({ respond }: Press, { action, tag }: ReleasePress): Promise<void> => {
       // Before its turn, which may be behind a card being posted: Discord waits 3 seconds.
       await respond.defer({ ephemeral: true });
       return inTurn(() =>
-        answer(action as Action, tag, respond).catch(async (error) => {
+        answer(action, tag, respond).catch(async (error) => {
           console.error(`A press on a release's card failed: ${said(error)}`);
           await tell(respond, `That failed: ${said(error)}`);
         }),

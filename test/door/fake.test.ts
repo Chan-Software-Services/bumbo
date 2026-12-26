@@ -45,6 +45,7 @@ doorContract("the fake door", () => {
         components: message.components ?? [],
       };
     },
+    remove: (ref) => fake.remove(ref),
     commands: async () =>
       fake.calls.findLast(({ name }) => name === "registerCommands")?.args[0] as CommandSpec[],
     close: async () => fake.check(),

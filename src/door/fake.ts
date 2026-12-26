@@ -1,12 +1,13 @@
-import type {
-  ChannelName,
-  Door,
-  DoorEvent,
-  Message,
-  MessageRef,
-  Modal,
-  ModalRespond,
-  Visibility,
+import {
+  type ChannelName,
+  type Door,
+  type DoorEvent,
+  type Message,
+  MessageGone,
+  type MessageRef,
+  type Modal,
+  type ModalRespond,
+  type Visibility,
 } from "./port.ts";
 
 /** One call to the door, or one use of a `respond`. */
@@ -35,6 +36,8 @@ export interface FakeDoor extends Door {
   readonly calls: FakeCall[];
   /** Makes the next `count` calls fail. */
   failNext(count: number): void;
+  /** Deletes a message, as someone in the server would. */
+  remove(ref: MessageRef): void;
   raise(event: FakeEvent): Promise<Raised>;
   /** Bumbo's posts in a channel as they are now, oldest first. */
   posts(channel: ChannelName): Message[];
@@ -97,7 +100,7 @@ export function fakeDoor(): FakeDoor {
     const found = messages.find(
       (stored) => stored.ref.messageId === ref.messageId && stored.ref.channelId === ref.channelId,
     );
-    if (!found) throw new Error(`The fake door has no message ${ref.messageId}`);
+    if (!found) throw new MessageGone(`The fake door has no message ${ref.messageId}`);
     return found;
   }
 
@@ -203,6 +206,7 @@ export function fakeDoor(): FakeDoor {
     failNext: (count) => {
       failures = count;
     },
+    remove: (ref) => void messages.splice(messages.indexOf(find(ref)), 1),
     raise: async (event) => {
       if (!onEvent) throw new Error("Nothing is connected to the fake door");
       if (event.kind === "message") {

@@ -3,6 +3,7 @@ import { LIMIT, outboundScan } from "../door/guard.ts";
 import type { Message, SelectMenu } from "../door/port.ts";
 import { shortDay } from "../todo/dates.ts";
 import { type DayFile, type Item, openOldestFirst } from "../todo/format.ts";
+import { writeId } from "./ids.ts";
 
 // A select of Discord's holds 25 options, each with a label of 100 characters.
 const OPTIONS = 25;
@@ -95,20 +96,28 @@ function components(open: Item[], clean: (text: string) => string): Message["com
     value: String(item.number),
     label: cut(clean(`${item.number}. ${item.text}`), LABEL),
   }));
-  const select = (customId: string, placeholder: string): SelectMenu => ({
+  const select = (action: "done" | "drop", placeholder: string): SelectMenu => ({
     kind: "select",
-    customId,
+    customId: writeId({ of: "brief", action }),
     placeholder,
     multiple: true,
     options,
   });
   return [
     // Discord takes no select without an option.
-    ...(options.length > 0
-      ? [select("brief:done", "Mark done…"), select("brief:drop", "Drop…")]
-      : []),
-    { kind: "button", customId: "brief:add", label: "Add", style: "primary" },
-    { kind: "button", customId: "brief:date", label: "Date…", style: "secondary" },
+    ...(options.length > 0 ? [select("done", "Mark done…"), select("drop", "Drop…")] : []),
+    {
+      kind: "button",
+      customId: writeId({ of: "brief", action: "add" }),
+      label: "Add",
+      style: "primary",
+    },
+    {
+      kind: "button",
+      customId: writeId({ of: "brief", action: "date" }),
+      label: "Date…",
+      style: "secondary",
+    },
   ];
 }
 

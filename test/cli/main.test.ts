@@ -3,7 +3,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { main, type Surroundings } from "../../src/cli/main.ts";
+import { main, pinnedHarness, type Surroundings } from "../../src/cli/main.ts";
+import { pathsOf } from "../../src/cli/paths.ts";
 import type { DiscordDoorOptions } from "../../src/door/discord/discord.ts";
 import { type FakeDoor, fakeDoor } from "../../src/door/fake.ts";
 import { fakeHarness } from "../../src/harness/fake.ts";
@@ -101,6 +102,16 @@ async function bumbo(root: string, args: string[], given: Partial<Surroundings> 
 }
 
 describe("bumbo run", () => {
+  // The harness that `run` starts Bumbo with, when a test gives it no other.
+  it("has its release's harness remove what an earlier start left in the turns directory", async () => {
+    const paths = pathsOf(emptyDir());
+    mkdirSync(join(paths.turns, "turn-a1B2c3"), { recursive: true });
+
+    await pinnedHarness(paths, fakeClock(EIGHT)).removeTurnDirectories?.();
+
+    expect(readdirSync(paths.turns)).toEqual([]);
+  });
+
   it("starts Bumbo on the home, with the token in secrets.env, until it is told to stop", async () => {
     const root = installed();
 

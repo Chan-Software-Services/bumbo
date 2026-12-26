@@ -3,7 +3,6 @@ import { COMMANDS } from "../door/commands.ts";
 import type { Door } from "../door/port.ts";
 import { guardDoor } from "../door/wrap.ts";
 import type { HarnessFactory } from "../harness/port.ts";
-import { removeTurnDirectories } from "../harness/process.ts";
 import { assertHome, type Home, openHome } from "../home/home.ts";
 import type { SettingsInput } from "../home/settings.ts";
 import { openStore, type Store } from "../store/store.ts";
@@ -18,6 +17,7 @@ import { handlers } from "./handlers.ts";
 import { jobQueue } from "./jobs.ts";
 import { pinger } from "./ping.ts";
 import type { SessionPaths } from "./prune.ts";
+import { refusedCalls } from "./refused-calls.ts";
 import { type Release, runningRelease } from "./release.ts";
 import { isAwaited, type SelfCheck, selfChecker } from "./selfcheck.ts";
 import { sweeper } from "./sweep.ts";
@@ -38,11 +38,6 @@ export interface BumboOptions {
   harnessFactory: HarnessFactory;
   /** Where the harnesses keep their sessions, which the daily prune deletes from. */
   sessions: SessionPaths;
-  /**
-   * Where the harnesses make their turn directories, and nothing else is kept. A start empties it:
-   * what is there, an earlier one left when it was killed.
-   */
-  turns: string;
   /** Where the self-check's file and its canary are written, and an update's file is read: outside the home. */
   state: string;
   /** The link that names the current release, which an update moves. */
@@ -107,7 +102,7 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
   // Under the store's lock, as `openHome` asks.
   const home = openHome(homeDir, settings);
   // Under the lock too: of two Bumbos started on one home, only the one that runs removes any.
-  await removeTurnDirectories(options.turns);
+  await options.harnessFactory.removeTurnDirectories?.();
   const door = guardDoor(options.door(home), { danielUserId: home.settings.danielUserId ?? "" });
   const log = activityLog(store, door, clock);
   // A day that a wrong clock ended would never come back, so no change ends one before the sweeps run.
@@ -117,16 +112,15 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
     () => clock.now(),
     () => trusted,
   );
-  const shown = board({ store, home, door, clock, todo });
+  const shown = board({ store, home, door, clock, log, todo });
   const release = options.release ?? runningRelease();
   // An update waits only so long for its new release's self-check, so then no job starts before the
   // check is in the queue, ahead of every message.
   const awaited = isAwaited(options.state, release.tag);
   let held = awaited;
   const jobs = jobQueue(store, clock, () => (held ? 0 : home.settings.maxModelSessions));
-  const tools = await toolServer(() =>
-    log("tool-refused", "Refused a tool call with no valid token."),
-  );
+  const calls = refusedCalls(log, clock);
+  const tools = await toolServer(calls.refused);
   const talk = conversation({
     store,
     home,
@@ -201,6 +195,7 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
   } catch (error) {
     // A tool server left listening would keep a process that has no door from ending.
     await tools.close();
+    await calls.close();
     throw error;
   }
   // At once, so that what was left is picked up or queued before any message that now arrives.
@@ -292,6 +287,7 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
     await Promise.allSettled(answering);
     await releases.close();
     await tools.close();
+    await calls.close();
     await door.close().catch((failure: Error) => {
       console.error(`Could not close the door: ${failure.message}`);
     });
@@ -311,6 +307,7 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
       await Promise.all(answering);
       await releases.close();
       await tools.close();
+      await calls.close();
       try {
         await door.close();
       } finally {

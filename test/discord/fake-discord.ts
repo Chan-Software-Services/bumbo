@@ -94,6 +94,8 @@ export interface FakeDiscord {
     messageId: string,
     more?: { by?: FakeUser; archived?: boolean; name?: string },
   ): string;
+  /** Deletes a message, as someone in the server would. */
+  remove(channelId: string, messageId: string): void;
   /** A channel's or thread's messages as they are now, oldest first. */
   messages(channelId: string): FakeMessage[];
   /** Every thread there is now. */
@@ -113,6 +115,8 @@ export interface FakeDiscord {
   ): { readonly hits: number };
   /** Makes matching requests take `ms` from now on: each is done, and answered, only then. */
   slow(method: string, path: RegExp, ms: number): void;
+  /** Keeps requests like this unanswered until what it returns is called. */
+  hold(method: string, path: RegExp): () => void;
   /** How many threads one page of archived threads holds. */
   archivedPage: number;
   /** Whether the gateway says hello to who connects: a client that gets none waits for it. */
@@ -169,6 +173,7 @@ export async function fakeDiscord(): Promise<FakeDiscord> {
   const requests: FakeRequest[] = [];
   const failures: Failure[] = [];
   const slowed: { method: string; path: RegExp; ms: number }[] = [];
+  const holds: { method: string; path: RegExp; released: Promise<void> }[] = [];
   const sockets = new Set<Duplex>();
   let connections = 0;
   let sequence = 0;
@@ -186,9 +191,10 @@ export async function fakeDiscord(): Promise<FakeDiscord> {
     return new Date(clock).toISOString();
   }
 
-  const missing = (what: string): Answer => ({
+  const missing = (what: "Channel" | "Message"): Answer => ({
     status: 404,
-    json: { message: `Unknown ${what}`, code: 10003 },
+    // Discord's own codes, which tell what it is that is not there.
+    json: { message: `Unknown ${what}`, code: what === "Channel" ? 10003 : 10008 },
   });
 
   function mentioned(content: string, allowed: unknown): FakeUser[] {
@@ -519,6 +525,7 @@ export async function fakeDiscord(): Promise<FakeDiscord> {
 
     const slow = slowed.find((each) => each.method === method && each.path.test(path));
     if (slow) await new Promise((resolve) => setTimeout(resolve, slow.ms));
+    await holds.find((each) => each.method === method && each.path.test(path))?.released;
 
     const failure = failures.find(
       (each) => each.left > 0 && each.method === method && each.path.test(path),
@@ -726,6 +733,12 @@ export async function fakeDiscord(): Promise<FakeDiscord> {
       const name = more.name ?? "A made-up thread";
       return startThread(channelId, messageId, name, more.by ?? bot, more.archived ?? false).id;
     },
+    remove(channelId, messageId) {
+      const list = messages.get(channelId) ?? [];
+      const found = list.findIndex((each) => each.id === messageId);
+      if (found < 0) throw new Error(`The fake Discord has no message ${messageId}`);
+      list.splice(found, 1);
+    },
     messages: (channelId) => [...(messages.get(channelId) ?? [])],
     threads: () => threadsOf(() => true),
     commands: (guildId) => [...(commands.get(guildId) ?? [])],
@@ -735,6 +748,14 @@ export async function fakeDiscord(): Promise<FakeDiscord> {
     },
     slow(method, path, ms) {
       slowed.push({ method, path, ms });
+    },
+    hold(method, path) {
+      let release = () => {};
+      const released = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      holds.push({ method, path, released });
+      return release;
     },
     fail(method, path, how, times = Number.POSITIVE_INFINITY) {
       const failure = { method, path, how, left: times, hits: 0 };
