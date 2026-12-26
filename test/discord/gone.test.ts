@@ -114,7 +114,7 @@ const reads = ({ channel_id, id }: { channel_id: string; id: string }) =>
 /** What `#activity` holds. */
 const texts = () => discord.messages(server.channels.activity).map(({ content }) => content);
 
-/** The lines `#activity` has about cards given up on. */
+/** The lines `#activity` has about messages given up on. */
 const gaveUps = () => texts().filter((text) => text.startsWith("Gave up on"));
 
 const briefText = () => discord.messages(server.channels.brief).at(-1)?.content ?? "";

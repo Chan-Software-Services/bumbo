@@ -325,8 +325,8 @@ export function board({ store, home, door, clock, log, todo }: BoardDeps) {
   /**
    * Makes the edits closed cards are still owed, looks for every open release card's message, then
    * edits every open three-day card and the day's brief to the to-do as it is now. A card of a day
-   * that is over, and has no answer there, turns void, and so does an open card whose message is
-   * gone.
+   * that is over, and has no answer there, turns void, and so does a card still waiting for an
+   * answer whose message is gone.
    */
   async function refresh(): Promise<void> {
     stale = true;
