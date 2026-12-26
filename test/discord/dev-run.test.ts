@@ -93,9 +93,10 @@ it("runs every step on the fake door, where nobody but the made-up Daniel change
       ["ack", "Only Daniel can use Bumbo.", { ephemeral: true }],
     ]);
     expect(held()).toEqual(before);
-    // The one thing a refused press leaves: its line in the log, which names nobody.
-    expect(written()).toBe(writes + 1);
-    expect(texts(door.posts("activity")).at(-1)).toBe(
+    // The one thing a refused press leaves is in the log, which names nobody: a line for the first
+    // of an hour, and nothing yet for the next.
+    expect(written()).toBe(writes + (visits.length === 1 ? 1 : 0));
+    expect(texts(door.posts("activity"))).toContain(
       "Refused a pick on brief:done from someone who is not Daniel.",
     );
   }

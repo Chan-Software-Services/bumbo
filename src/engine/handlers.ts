@@ -18,6 +18,7 @@ import { Refusal } from "../todo/refusal.ts";
 import type { Todo } from "../todo/todo.ts";
 import type { Log } from "./activity.ts";
 import type { Board } from "./board.ts";
+import type { Refusals } from "./refusals.ts";
 import { releaseTag } from "./release.ts";
 import { lastSelfCheck, type SelfCheck } from "./selfcheck.ts";
 import type { Walk } from "./walk.ts";
@@ -64,6 +65,8 @@ export interface HandlerDeps {
   store: Store;
   home: Home;
   log: Log;
+  /** Records that someone who is not Daniel tried something. */
+  refusedStranger: Refusals["stranger"];
   todo: Todo;
   board: Board;
   /** Takes what Daniel says, and resolves once it is answered or left for the next start. */
@@ -94,6 +97,7 @@ export function handlers({
   store,
   home,
   log,
+  refusedStranger,
   todo,
   board,
   talk,
@@ -274,8 +278,7 @@ export function handlers({
   async function refuse(event: Exclude<DoorEvent, { kind: "message" }>): Promise<void> {
     await event.respond.ack("Only Daniel can use Bumbo.", { ephemeral: true });
     // The id is left to the record: the guard could take one in the line for a card's number.
-    const line = `Refused ${attempted(event)} from someone who is not Daniel.`;
-    await log("refused", line, { userId: event.userId });
+    await refusedStranger(attempted(event), event.userId);
   }
 
   // Answered first: Discord waits 3 seconds, and the log posts to it.

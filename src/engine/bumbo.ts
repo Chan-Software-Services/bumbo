@@ -17,7 +17,7 @@ import { handlers } from "./handlers.ts";
 import { jobQueue } from "./jobs.ts";
 import { pinger } from "./ping.ts";
 import type { SessionPaths } from "./prune.ts";
-import { refusedCalls } from "./refused-calls.ts";
+import { refusals } from "./refusals.ts";
 import { type Release, runningRelease } from "./release.ts";
 import { isAwaited, type SelfCheck, selfChecker } from "./selfcheck.ts";
 import { sweeper } from "./sweep.ts";
@@ -119,8 +119,8 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
   const awaited = isAwaited(options.state, release.tag);
   let held = awaited;
   const jobs = jobQueue(store, clock, () => (held ? 0 : home.settings.maxModelSessions));
-  const calls = refusedCalls(log, clock);
-  const tools = await toolServer(calls.refused);
+  const refused = refusals(log, clock);
+  const tools = await toolServer(refused.toolCall);
   const talk = conversation({
     store,
     home,
@@ -176,6 +176,7 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
     store,
     home,
     log,
+    refusedStranger: refused.stranger,
     todo,
     board: shown,
     talk: talk.message,
@@ -195,7 +196,7 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
   } catch (error) {
     // A tool server left listening would keep a process that has no door from ending.
     await tools.close();
-    await calls.close();
+    await refused.close();
     throw error;
   }
   // At once, so that what was left is picked up or queued before any message that now arrives.
@@ -287,7 +288,7 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
     await Promise.allSettled(answering);
     await releases.close();
     await tools.close();
-    await calls.close();
+    await refused.close();
     await door.close().catch((failure: Error) => {
       console.error(`Could not close the door: ${failure.message}`);
     });
@@ -307,7 +308,7 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
       await Promise.all(answering);
       await releases.close();
       await tools.close();
-      await calls.close();
+      await refused.close();
       try {
         await door.close();
       } finally {
