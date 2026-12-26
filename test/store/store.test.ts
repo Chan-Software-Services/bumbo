@@ -36,33 +36,54 @@ describe("the store's lock", () => {
   });
 });
 
-describe("a database of the first schema", () => {
-  it("opens with its rows as they were", () => {
+describe("a database of an older schema", () => {
+  const rows = (db: DatabaseSync) => ({
+    cards: db.prepare("SELECT * FROM cards ORDER BY id").all(),
+    briefs: db.prepare("SELECT * FROM day_posts").all(),
+  });
+
+  /** A home whose store these migrations alone have made, holding two cards and a brief. */
+  function oldHome(migrations: string[]) {
     const home = emptyDir();
     mkdirSync(`${home}/store`);
     const old = new DatabaseSync(`${home}/store/bumbo.db`);
-    old.exec(readFileSync("src/store/migrations/001-slice-1.sql", "utf8"));
-    old.exec(`INSERT INTO meta (key, value) VALUES ('schema_version', '1');
+    for (const migration of migrations) {
+      old.exec(readFileSync(`src/store/migrations/${migration}.sql`, "utf8"));
+    }
+    old.exec(`INSERT INTO meta (key, value) VALUES ('schema_version', '${migrations.length}');
       INSERT INTO cards (kind, subject, channel_id, message_id, state, answer, created_at, answered_at)
         VALUES ('three-day', '1:2026-12-18', 'c1', 'm1', 'open', NULL, 'then', NULL),
           ('three-day', '2:2026-12-17', 'c1', 'm2', 'void', NULL, 'then', 'later');
       INSERT INTO day_posts (day, channel_id, message_id, thread_id)
         VALUES ('2026-12-18', 'c2', 'm3', 't1')`);
-    const rows = (db: DatabaseSync) => ({
-      cards: db.prepare("SELECT * FROM cards ORDER BY id").all(),
-      briefs: db.prepare("SELECT * FROM day_posts").all(),
-    });
     const before = rows(old);
     old.close();
+    return { home, before };
+  }
+
+  it("of the first opens with its rows as they were", () => {
+    const { home, before } = oldHome(["001-slice-1"]);
 
     const store = openStore(home);
 
-    const after = rows(store.db);
-    expect(after).toEqual({
-      cards: before.cards.map((card) => ({ ...card, owed: null })),
+    expect(rows(store.db)).toEqual({
+      cards: before.cards.map((card) => ({ ...card, owed: null, gone_at: null })),
       briefs: before.briefs.map((brief) => ({ ...brief, gone_at: null })),
     });
-    expect(store.meta.get("schema_version")).toBe("2");
+    expect(store.meta.get("schema_version")).toBe("3");
+    store.close();
+  });
+
+  it("of the second opens with its rows as they were", () => {
+    const { home, before } = oldHome(["001-slice-1", "002-owed-edits"]);
+
+    const store = openStore(home);
+
+    expect(rows(store.db)).toEqual({
+      cards: before.cards.map((card) => ({ ...card, gone_at: null })),
+      briefs: before.briefs,
+    });
+    expect(store.meta.get("schema_version")).toBe("3");
     store.close();
   });
 });
@@ -79,7 +100,7 @@ describe("a release on a newer release's database", () => {
     const store = openStore(home);
 
     expect(log.mock.calls).toEqual([
-      ["Database schema 99 is newer than this release's 2; running without migrating."],
+      ["Database schema 99 is newer than this release's 3; running without migrating."],
     ]);
     const version = store.db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get();
     expect(version?.value).toBe("99");

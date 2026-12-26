@@ -72,10 +72,8 @@ export function board({ store, home, door, clock, log, todo }: BoardDeps) {
     messageId: String(row.message_id),
   });
 
-  // A release's card is void with no answer only when it was given up on while open.
   const givenUp = (id: number): boolean =>
-    db.prepare("SELECT 1 FROM cards WHERE id = ? AND state = 'void' AND answer IS NULL").get(id) !==
-    undefined;
+    db.prepare("SELECT 1 FROM cards WHERE id = ? AND gone_at IS NOT NULL").get(id) !== undefined;
 
   function waitingCards(): number {
     const open = db.prepare("SELECT COUNT(*) AS n FROM cards WHERE state = 'open'").get();
@@ -180,10 +178,11 @@ export function board({ store, home, door, clock, log, todo }: BoardDeps) {
 
   // A card whose message is gone waits for no answer, and is owed nothing.
   async function giveUp(id: number): Promise<void> {
+    const now = clock.now().toISOString();
     db.prepare(
       "UPDATE cards SET state = CASE state WHEN 'open' THEN 'void' ELSE state END, " +
-        "answered_at = COALESCE(answered_at, ?), owed = NULL WHERE id = ?",
-    ).run(clock.now().toISOString(), id);
+        "answered_at = COALESCE(answered_at, ?), owed = NULL, gone_at = ? WHERE id = ?",
+    ).run(now, now, id);
     const row = db.prepare("SELECT kind, subject FROM cards WHERE id = ?").get(id);
     const subject = String(row?.subject);
     if (row?.kind === "three-day") {

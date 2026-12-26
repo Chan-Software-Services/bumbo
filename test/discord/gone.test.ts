@@ -295,6 +295,38 @@ describe("a message of Bumbo's that was deleted", () => {
     expect(edits(card)).toBe(0);
   });
 
+  it("is a closed release's card given up on once, when its outcome waits behind the edit", async () => {
+    const { dir, clock, door, card } = await offered();
+    point(`${dir}-current`, "v0.1.0");
+    // The press's own rewrite, and the one the refresh after it tries: the card is left owed one.
+    refuseOnce(card);
+    refuseOnce(card);
+    await press(door, "update");
+    discord.remove(card.channel_id, card.id);
+    const owedEdit = discord.hold(
+      "PATCH",
+      new RegExp(`^/channels/${card.channel_id}/messages/${card.id}$`),
+    );
+    const adding = add(door, "Glue");
+    await vi.waitFor(() => expect(edits(card)).toBe(3));
+    const update = readUpdate(`${dir}-state`);
+    if (!update) throw new Error("Expected an update");
+    writeUpdate(`${dir}-state`, { ...update, state: "checked" });
+    point(`${dir}-current`, "v0.2.0");
+    // The press reports the outcome, whose rewrite of the card waits for the refresh to end.
+    const pressing = press(door, "update");
+    await new Promise((resolve) => setImmediate(resolve));
+
+    owedEdit();
+    await Promise.all([adding, pressing]);
+    await clock.advance(60_000);
+
+    expect(gaveUps()).toEqual(["Gave up on the card about release v0.2.0: its message is gone."]);
+    expect(edits(card)).toBe(3);
+    const posted = discord.messages(server.channels.needsYou).map(({ content }) => content);
+    expect(posted.filter((content) => content === "Updated to v0.2.0.")).toHaveLength(1);
+  });
+
   it("is a brief that is never edited again", async () => {
     const { clock, door, brief } = await started();
     discord.remove(brief.channel_id, brief.id);
