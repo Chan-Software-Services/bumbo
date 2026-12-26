@@ -110,7 +110,7 @@ describe("a message of Bumbo's that was deleted", () => {
     discord.remove(card.channel_id, card.id);
     const before = edits(card);
 
-    // A change to the list edits every open card.
+    // A change to the list edits every open three-day card.
     await add(door, "Glue");
     expect(briefText()).not.toContain("Needs you");
     for (let sweep = 0; sweep < 3; sweep += 1) await clock.advance(60_000);

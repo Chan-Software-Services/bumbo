@@ -259,8 +259,9 @@ export function board({ store, home, door, clock, log, todo }: BoardDeps) {
   }
 
   /**
-   * Makes the edits closed cards are still owed, then edits every open card and the day's brief to
-   * the to-do as it is now. A card of a day that is over, and has no answer there, turns void.
+   * Makes the edits closed three-day cards are still owed, then edits every open three-day card and
+   * the day's brief to the to-do as it is now. A card of a day that is over, and has no answer
+   * there, turns void.
    */
   async function refresh(): Promise<void> {
     stale = true;
