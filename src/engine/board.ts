@@ -218,7 +218,7 @@ export function board({ store, home, door, clock, log, todo }: BoardDeps) {
 
   /**
    * Makes an edit asked for from outside the board. A refusal is logged, and what a card is still
-   * owed waits for the next sweep.
+   * owed waits for a later refresh.
    */
   async function tried<T>(edit: () => Promise<T>): Promise<T | undefined> {
     try {
@@ -236,7 +236,7 @@ export function board({ store, home, door, clock, log, todo }: BoardDeps) {
       .prepare("SELECT id, state, owed FROM cards WHERE channel_id = ? AND message_id = ?")
       .get(ref.channelId, ref.messageId);
     if (card && card.owed !== null) await settle(Number(card.id));
-    // A closed card that is owed nothing has its last words up, and no buttons.
+    // A card closed with its edit kept, and owed nothing now, has its last words up, and no buttons.
     else if (card && card.state !== "open") return;
     else if (!(await edited(ref, closed(words))) && card) await giveUp(Number(card.id));
   }
