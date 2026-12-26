@@ -52,7 +52,7 @@ function script(mode: "ends" | "throws" | "waits" | "sends") {
   });
   // A test that does not wait for the post is not failed by its absence.
   posted.catch(() => {});
-  return { child, posted, ended };
+  return { child, posted, ended, said: () => output };
 }
 
 /** Everything of the bot's that the server still holds. */
@@ -125,22 +125,34 @@ describe("a plain script on the live door", () => {
     expect(left()).toEqual(NOTHING);
   });
 
+  // The stand-in holds the gateway's address and the clean-up's last step, and lets each go only
+  // when the script has got as far as the case needs, so no two delays decide what happens first.
   it("leaves nothing when the signal comes while it connects", async () => {
     const gatewayAsked = /^\/gateway\/bot$/;
-    discord.slow("GET", gatewayAsked, 300);
-    // Holds the clean-up open for longer than the script takes to post, were it to go on.
-    discord.slow("PUT", /\/commands$/, 1000);
-    const { child, ended } = script("waits");
-    await expect
-      .poll(() => discord.requests.some(({ path }) => gatewayAsked.test(path)), { timeout: 10_000 })
-      .toBe(true);
+    const commandsPut = /\/commands$/;
+    const askedSince = (start: number, path: RegExp) => () =>
+      discord.requests.slice(start).some((each) => path.test(each.path));
+    const answerGateway = discord.hold("GET", gatewayAsked);
+    const { child, ended, said } = script("waits");
+    await expect.poll(askedSince(0, gatewayAsked), { timeout: 10_000 }).toBe(true);
+    // Held only from here: the door's opening clean-up puts the commands too.
+    const answerCleanUp = discord.hold("PUT", commandsPut);
+    const sent = discord.requests.length;
 
     child.kill("SIGTERM");
+    // The clean-up is under way, so the door is marked closed.
+    await expect.poll(askedSince(sent, commandsPut), { timeout: 10_000 }).toBe(true);
+    answerGateway();
+    // With the clean-up held, the script cannot end before it has said why it did not connect,
+    // and would have the time to post, were it to go on.
+    const closed = "The Discord door was closed while it connected.\n";
+    await expect.poll(said, { timeout: 10_000 }).toBe(closed);
+    answerCleanUp();
     const { code, output } = await ended;
 
     expect(left()).toEqual(NOTHING);
     expect(discord.open).toBe(0);
-    expect(output).toBe("The Discord door was closed while it connected.\n");
+    expect(output).toBe(closed);
     expect(code).toBe(1);
   });
 
