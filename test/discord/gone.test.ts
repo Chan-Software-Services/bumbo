@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { discordDoor } from "../../src/door/discord/discord.ts";
 import { type Bumbo, startBumbo } from "../../src/engine/bumbo.ts";
 import { fakeHarness } from "../../src/harness/fake.ts";
+import type { GitHubApi } from "../../src/updater/github.ts";
 import { addAt, answeringChecks } from "../support/bumbo.ts";
 import { type FakeClock, fakeClock } from "../support/clock.ts";
 import { DANIEL, home } from "../support/daniel.ts";
@@ -32,8 +33,20 @@ afterEach(async () => {
 // Every time is Taipei's, the home's zone.
 const at = (day: number, time: string) => `2026-12-${day}T${time}+08:00`;
 
+/** A GitHub that publishes nothing. */
+const unpublished: GitHubApi = {
+  latest: async () => undefined,
+  commitOf: async () => undefined,
+};
+
+/** A GitHub whose latest release is v0.2.0. */
+const published: GitHubApi = {
+  latest: async () => ({ tag: "v0.2.0" }),
+  commitOf: async () => "a1".repeat(20),
+};
+
 /** Starts a Bumbo on `dir`, on a Discord door of its own. */
-async function startOn(dir: string, clock: FakeClock) {
+async function startOn(dir: string, clock: FakeClock, github = unpublished) {
   const door = discordDoor({
     token: discord.token,
     rest: discord.api,
@@ -53,7 +66,7 @@ async function startOn(dir: string, clock: FakeClock) {
     release: { tag: "dev", commit: "0000000" },
     current: `${dir}-current`,
     service: fakeUnits().service,
-    github: () => ({ latest: async () => undefined, commitOf: async () => undefined }),
+    github: () => github,
   });
   await bumbo.checked;
   return door;
@@ -103,6 +116,20 @@ const todo = (
 
 const add = (door: ReturnType<typeof discordDoor>, text: string) => todo(door, "add", { text });
 
+/** A Bumbo that has offered release v0.2.0, on a card of its own. */
+async function offered() {
+  const dir = home();
+  const clock = fakeClock(at(18, "08:00"));
+  const door = await startOn(dir, clock, published);
+  await clock.advance(0);
+  const card = discord.messages(server.channels.needsYou).at(-1);
+  if (!card?.content.startsWith("Release v0.2.0 is ready")) throw new Error("Expected the offer");
+  return { dir, clock, door, card };
+}
+
+const notNow = (door: ReturnType<typeof discordDoor>) =>
+  door.raise({ kind: "button", userId: DANIEL, customId: "release:skip:v0.2.0" });
+
 describe("a message of Bumbo's that was deleted", () => {
   it("is a card edited once more at most, over three sweeps, with the brief's count right", async () => {
     const { clock, door, card } = await started();
@@ -123,6 +150,34 @@ describe("a message of Bumbo's that was deleted", () => {
     // The two asked about on the 19th, and not the one that is gone.
     expect(briefText()).toContain("**Needs you**: 2 cards in #needs-you");
     const gaveUp = "Gave up on the card about item 1: its message is gone.";
+    expect(texts().filter((text) => text === gaveUp)).toHaveLength(1);
+  });
+
+  it("is a release's card edited once at most, over three sweeps, with one line", async () => {
+    const { clock, door, card } = await offered();
+    discord.remove(card.channel_id, card.id);
+    const before = edits(card);
+
+    await notNow(door);
+    for (let sweep = 0; sweep < 3; sweep += 1) await clock.advance(60_000);
+
+    expect(edits(card) - before).toBe(1);
+    const gaveUp = "Gave up on the card about release v0.2.0: its message is gone.";
+    expect(texts().filter((text) => text === gaveUp)).toHaveLength(1);
+  });
+
+  it("is a release's card given up on by the sweep that finds it gone", async () => {
+    const { clock, door, card } = await offered();
+    refuseOnce(card);
+    refuseOnce(card);
+    await notNow(door);
+    discord.remove(card.channel_id, card.id);
+    const before = edits(card);
+
+    for (let sweep = 0; sweep < 3; sweep += 1) await clock.advance(60_000);
+
+    expect(edits(card) - before).toBe(1);
+    const gaveUp = "Gave up on the card about release v0.2.0: its message is gone.";
     expect(texts().filter((text) => text === gaveUp)).toHaveLength(1);
   });
 
@@ -178,5 +233,39 @@ describe("a card whose edit failed for another reason", () => {
     await startOn(dir, clock);
 
     expect(cardNow(card)).toMatchObject({ content: "Done on Fri 18 Dec.", components: [] });
+  });
+});
+
+describe("a release's card whose edit failed for another reason", () => {
+  it("loses its buttons at a later sweep", async () => {
+    const { clock, door, card } = await offered();
+    // Twice: the press's own edit, and the one the brief's refresh may try after it.
+    refuseOnce(card);
+    refuseOnce(card);
+
+    await notNow(door);
+    expect(cardNow(card)?.components).not.toEqual([]);
+    await clock.advance(60_000);
+
+    expect(cardNow(card)).toMatchObject({
+      content: expect.stringContaining("Not installed."),
+      components: [],
+    });
+  });
+
+  it("makes an owed edit at the next start's first sweep, when stopped before the edit", async () => {
+    const { dir, clock, door, card } = await offered();
+    // Every edit fails as one that never left: what is kept is what the rows hold.
+    vi.spyOn(door, "edit").mockRejectedValue(new Error("Made-up stop"));
+    await notNow(door);
+    await bumbo?.close();
+    expect(cardNow(card)?.components).not.toEqual([]);
+
+    await startOn(dir, clock, published);
+
+    expect(cardNow(card)).toMatchObject({
+      content: expect.stringContaining("Not installed."),
+      components: [],
+    });
   });
 });
