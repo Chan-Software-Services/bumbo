@@ -211,8 +211,8 @@ describe("a message of Bumbo's that was deleted", () => {
   });
 
   it.each([
-    ["an offer's card", offered],
-    ["a failure's card", failed],
+    ["an update card", offered],
+    ["a failure card", failed],
   ])("is %s given up on by the next refresh, and counted no more", async (_, asked) => {
     const { door, card } = await asked();
     await add(door, "Glue");
@@ -232,8 +232,8 @@ describe("a message of Bumbo's that was deleted", () => {
   });
 
   it.each([
-    { kind: "an offer's card", asked: offered, action: "skip", receipt: "Not installed." },
-    { kind: "a failure's card", asked: failed, action: "retry", receipt: "Updating to v0.2.0" },
+    { kind: "an update card", asked: offered, action: "skip", receipt: "Not installed." },
+    { kind: "a failure card", asked: failed, action: "retry", receipt: "Updating to v0.2.0" },
   ] as const)("leaves $kind that is still there as it was, to be pressed", async (release) => {
     const { asked, action, receipt } = release;
     const { door, card } = await asked();
@@ -272,6 +272,27 @@ describe("a message of Bumbo's that was deleted", () => {
 
     expect(briefText()).not.toContain("Needs you");
     expect(gaveUps()).toEqual(["Gave up on the card about release v0.2.0: its message is gone."]);
+  });
+
+  it("is a release's card given up on once, when pressed while a refresh looks for it", async () => {
+    const { door, card } = await offered();
+    discord.remove(card.channel_id, card.id);
+    const look = discord.hold(
+      "GET",
+      new RegExp(`^/channels/${card.channel_id}/messages/${card.id}$`),
+    );
+    const adding = add(door, "Glue");
+    await vi.waitFor(() => expect(reads(card)).toBe(1));
+    // The press reads the card as open, and its rewrite waits for the refresh to end.
+    const pressing = press(door, "skip");
+    await new Promise((resolve) => setImmediate(resolve));
+
+    look();
+    const [, { uses }] = await Promise.all([adding, pressing]);
+
+    expect(uses.map(({ args }) => args[0])).toContain("Not installing v0.2.0.");
+    expect(gaveUps()).toEqual(["Gave up on the card about release v0.2.0: its message is gone."]);
+    expect(edits(card)).toBe(0);
   });
 
   it("is a brief that is never edited again", async () => {

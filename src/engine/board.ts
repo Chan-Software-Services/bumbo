@@ -58,7 +58,7 @@ export function board({ store, home, door, clock, log, todo }: BoardDeps) {
       }));
 
   // A release's card shows nothing of the to-do, so a refresh only asks whether it is there.
-  const openReleaseCards = (): { id: number; ref: MessageRef }[] =>
+  const openReleaseCards = (): Pick<Card, "id" | "ref">[] =>
     db
       .prepare(
         "SELECT id, channel_id, message_id FROM cards " +
@@ -71,6 +71,11 @@ export function board({ store, home, door, clock, log, todo }: BoardDeps) {
     channelId: String(row.channel_id),
     messageId: String(row.message_id),
   });
+
+  // A release's card is void with no answer only when it was given up on while open.
+  const givenUp = (id: number): boolean =>
+    db.prepare("SELECT 1 FROM cards WHERE id = ? AND state = 'void' AND answer IS NULL").get(id) !==
+    undefined;
 
   function waitingCards(): number {
     const open = db.prepare("SELECT COUNT(*) AS n FROM cards WHERE state = 'open'").get();
@@ -295,7 +300,7 @@ export function board({ store, home, door, clock, log, todo }: BoardDeps) {
     await log("gone", line, { day });
   }
 
-  async function lookFor({ id, ref }: { id: number; ref: MessageRef }): Promise<void> {
+  async function giveUpIfGone({ id, ref }: Pick<Card, "id" | "ref">): Promise<void> {
     if (!(await door.has(ref))) await giveUp(id);
   }
 
@@ -318,10 +323,10 @@ export function board({ store, home, door, clock, log, todo }: BoardDeps) {
   }
 
   /**
-   * Makes the edits closed cards are still owed, gives up on every open release card whose message is
-   * gone, then edits every open three-day card and the day's brief to the to-do as it is now. A card
-   * of a day that is over, and has no answer there, turns void, and so does an open card whose
-   * message is gone.
+   * Makes the edits closed cards are still owed, looks for every open release card's message, then
+   * edits every open three-day card and the day's brief to the to-do as it is now. A card of a day
+   * that is over, and has no answer there, turns void, and so does an open card whose message is
+   * gone.
    */
   async function refresh(): Promise<void> {
     stale = true;
@@ -329,7 +334,7 @@ export function board({ store, home, door, clock, log, todo }: BoardDeps) {
     const owing = db.prepare("SELECT id FROM cards WHERE owed IS NOT NULL ORDER BY id").all();
     // The owed edits and the looks need no to-do, so one that cannot be read does not hold them.
     const owed = owing.map((card) => () => settle(Number(card.id)));
-    const looks = openReleaseCards().map((card) => () => lookFor(card));
+    const looks = openReleaseCards().map((card) => () => giveUpIfGone(card));
     await each([...owed, ...looks, showToDo], (step) => step());
     stale = false;
   }
@@ -352,6 +357,8 @@ export function board({ store, home, door, clock, log, todo }: BoardDeps) {
      */
     closeCard: (id: number, state: "answered" | "void", words: string, answer: string) =>
       inTurn(async () => {
+        // A refresh this waited behind may have given up on the card since it was read.
+        if (givenUp(id)) return false;
         closeRow(id, state, words, answer);
         return (await tried(() => settle(id))) === true;
       }),
