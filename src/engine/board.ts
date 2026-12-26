@@ -246,23 +246,29 @@ export function board({ store, home, door, clock, log, todo }: BoardDeps) {
     if (failures.length > 0) throw failures[0];
   }
 
+  // The cards first: the brief counts those still open.
+  async function showToDo(): Promise<void> {
+    const file = todo.read();
+    await each(
+      [
+        ...threeDayCards("state = 'open'").map((card) => () => showCard(file, card)),
+        () => editBrief(file.day),
+      ],
+      (edit) => edit(),
+    );
+  }
+
   /**
    * Makes the edits closed cards are still owed, then edits every open card and the day's brief to
    * the to-do as it is now. A card of a day that is over, and has no answer there, turns void.
    */
   async function refresh(): Promise<void> {
     stale = true;
-    const file = todo.read();
     // Listed before any card is closed, so that no edit is tried twice in one refresh.
     const owing = threeDayCards("owed IS NOT NULL");
-    // The cards first: the brief counts those still open.
-    await each(
-      [
-        ...owing.map((card) => () => rewrite(card, String(card.owed))),
-        ...threeDayCards("state = 'open'").map((card) => () => showCard(file, card)),
-        () => editBrief(file.day),
-      ],
-      (edit) => edit(),
+    // The owed edits need no to-do, so one that cannot be read does not hold them.
+    await each([...owing.map((card) => () => rewrite(card, String(card.owed))), showToDo], (edit) =>
+      edit(),
     );
     stale = false;
   }

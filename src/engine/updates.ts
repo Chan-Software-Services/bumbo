@@ -3,7 +3,14 @@
 // the other way.
 import { closed as withoutButtons } from "../brief/card.ts";
 import { type ButtonId, type ReleaseAction, writeId } from "../brief/ids.ts";
-import type { Button, Door, DoorEvent, MessageRef, Respond } from "../door/port.ts";
+import {
+  type Button,
+  type Door,
+  type DoorEvent,
+  MessageGone,
+  type MessageRef,
+  type Respond,
+} from "../door/port.ts";
 import type { Home } from "../home/home.ts";
 import type { Store } from "../store/store.ts";
 import { cardKind, cardState } from "../store/values.ts";
@@ -266,21 +273,34 @@ export function updates(deps: UpdatesDeps) {
     db.prepare("UPDATE releases SET card_id = ? WHERE tag = ?").run(added.lastInsertRowid, tag);
   }
 
+  // Its release is left without a card, so that no later step edits the message again.
+  async function giveUp({ channelId, messageId }: MessageRef): Promise<void> {
+    const card = db
+      .prepare("SELECT id, subject FROM cards WHERE channel_id = ? AND message_id = ?")
+      .get(channelId, messageId);
+    if (!card) return;
+    db.prepare("UPDATE releases SET card_id = NULL WHERE card_id = ?").run(Number(card.id));
+    const release = String(card.subject);
+    const line = `Gave up on the card about release ${release}: its message is gone.`;
+    await log("gone", line, { release });
+  }
+
   /** Rewrites a message without buttons, and says whether Discord took the rewrite. */
   async function rewrite(ref: MessageRef, words: string): Promise<boolean> {
     try {
       await door.edit(ref, withoutButtons(words));
       return true;
     } catch (error) {
-      console.error(`Could not rewrite a release's card: ${said(error)}`);
+      if (error instanceof MessageGone) await giveUp(ref);
+      else console.error(`Could not rewrite a release's card: ${said(error)}`);
       return false;
     }
   }
 
   /**
    * Rewrites a card without buttons, and says whether Discord took the rewrite. Its row is closed
-   * either way: a message that is gone must not be asked about for good, and the buttons a refused
-   * rewrite left come off at a later press on them that is refused as out of date.
+   * either way: the edit is not tried again, and the buttons a refused rewrite left come off at a
+   * later press on them that is refused as out of date.
    */
   async function retire(
     card: Card,

@@ -694,6 +694,30 @@ describe("an update that ended", () => {
   });
 });
 
+describe("a release's card whose message is gone", () => {
+  it("is given up on with one line, and is not edited again", async () => {
+    const { door, paths, units, clock, bumbo } = await running();
+    const [post] = await door.recentOwnPosts("needsYou", 5);
+    if (!post) throw new Error("No card was posted");
+    const edits = vi.spyOn(door, "edit");
+    // Deleted as the press was on its way.
+    door.remove(post.ref);
+
+    await press(door, UPDATE);
+    await begun(paths);
+    succeeds(paths, units);
+    await passes(clock, MINUTE);
+
+    expect(shown(door)).toEqual([[UPDATED]]);
+    const gone = edits.mock.calls.filter(([ref]) => ref.messageId === post.ref.messageId);
+    expect(gone).toHaveLength(1);
+    expect(texts(door.posts("activity")).filter((line) => line.startsWith("Gave up"))).toEqual([
+      `Gave up on the card about release ${TAG}: its message is gone.`,
+    ]);
+    await bumbo.close();
+  });
+});
+
 describe("a card Discord would not rewrite", () => {
   /** Discord refuses the next rewrite of a message, and Bumbo's log says so. */
   function refusesRewrite(door: FakeDoor) {

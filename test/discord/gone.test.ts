@@ -6,6 +6,7 @@ import { fakeHarness } from "../../src/harness/fake.ts";
 import { addAt, answeringChecks } from "../support/bumbo.ts";
 import { type FakeClock, fakeClock } from "../support/clock.ts";
 import { DANIEL, home } from "../support/daniel.ts";
+import { write } from "../support/home.ts";
 import { fakeUnits } from "../support/updates.ts";
 import { type FakeDiscord, type FakeServer, fakeDiscord } from "./fake-discord.ts";
 
@@ -140,7 +141,7 @@ describe("a message of Bumbo's that was deleted", () => {
 });
 
 describe("a card whose edit failed for another reason", () => {
-  it("closes a card at a later sweep when its edit failed for another reason", async () => {
+  it("is closed by a later sweep", async () => {
     const { clock, door, card } = await started();
     refuseOnce(card);
     const before = edits(card);
@@ -155,6 +156,17 @@ describe("a card whose edit failed for another reason", () => {
     expect(cardNow(card)).toMatchObject({ content: "Done on Fri 18 Dec.", components: [] });
     expect(edits(card) - before).toBe(2);
     expect(briefText()).not.toContain("Needs you");
+  });
+
+  it("is closed by a later sweep although the to-do cannot be read", async () => {
+    const { dir, clock, door, card } = await started();
+    refuseOnce(card);
+    await todo(door, "done", { numbers: "1" });
+    write(dir, "todo/2026-12-18.md", "Made-up words that are no day file.\n");
+
+    await clock.advance(60_000);
+
+    expect(cardNow(card)).toMatchObject({ content: "Done on Fri 18 Dec.", components: [] });
   });
 
   it("makes an owed edit after a restart", async () => {
