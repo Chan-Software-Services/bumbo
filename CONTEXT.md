@@ -116,6 +116,7 @@ Code, tests, documents and messages use these words, and a new concept is added 
 - **Door**: the port through which Daniel and Bumbo talk; Discord is its first real adapter.
 - **Brief**: the daily post; **weekly review**: the Sunday playbook's post.
 - **Board**: the brief and the cards as they stand in the door, which the engine edits to match the records.
+  A refresh gives up on an open card whose message is gone, so that the brief no longer counts it.
 - **Receipt**: the words that say what a change did: the answer to a command, press, pick or box, what an answered card is rewritten as, and what is added under a reply whose turn changed the list.
 - **Owed edit**: the rewrite that a closed card's message has still to get, kept in the card's row until Discord takes it or says the message is gone.
 - **Your zone**: the one time-zone setting, switched on Daniel's word.

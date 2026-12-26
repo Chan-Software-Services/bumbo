@@ -96,10 +96,11 @@ export function fakeDoor(): FakeDoor {
     return { ...ref };
   }
 
+  const lookUp = ({ channelId, messageId }: MessageRef): Stored | undefined =>
+    messages.find(({ ref }) => ref.messageId === messageId && ref.channelId === channelId);
+
   function find(ref: MessageRef): Stored {
-    const found = messages.find(
-      (stored) => stored.ref.messageId === ref.messageId && stored.ref.channelId === ref.channelId,
-    );
+    const found = lookUp(ref);
     if (!found) throw new MessageGone(`The fake door has no message ${ref.messageId}`);
     return found;
   }
@@ -170,6 +171,10 @@ export function fakeDoor(): FakeDoor {
       const stored = find(ref);
       if (!stored.own) throw new Error("The fake door edits only Bumbo's own messages");
       stored.message = structuredClone(message);
+    },
+    has: async (ref) => {
+      called("has", ref);
+      return lookUp(ref) !== undefined;
     },
     startThread: async (ref, name) => {
       called("startThread", ref, name);

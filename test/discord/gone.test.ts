@@ -4,6 +4,8 @@ import { discordDoor } from "../../src/door/discord/discord.ts";
 import { type Bumbo, startBumbo } from "../../src/engine/bumbo.ts";
 import { fakeHarness } from "../../src/harness/fake.ts";
 import type { GitHubApi } from "../../src/updater/github.ts";
+import { point } from "../../src/updater/start.ts";
+import { readUpdate, writeUpdate } from "../../src/updater/update.ts";
 import { addAt, answeringChecks } from "../support/bumbo.ts";
 import { type FakeClock, fakeClock } from "../support/clock.ts";
 import { DANIEL, home } from "../support/daniel.ts";
@@ -103,8 +105,17 @@ const edits = ({ channel_id, id }: { channel_id: string; id: string }) =>
     ({ method, path }) => method === "PATCH" && path === `/channels/${channel_id}/messages/${id}`,
   ).length;
 
+/** How many times Discord was asked for a message. */
+const reads = ({ channel_id, id }: { channel_id: string; id: string }) =>
+  discord.requests.filter(
+    ({ method, path }) => method === "GET" && path === `/channels/${channel_id}/messages/${id}`,
+  ).length;
+
 /** What `#activity` holds. */
 const texts = () => discord.messages(server.channels.activity).map(({ content }) => content);
+
+/** The lines `#activity` has about cards given up on. */
+const gaveUps = () => texts().filter((text) => text.startsWith("Gave up on"));
 
 const briefText = () => discord.messages(server.channels.brief).at(-1)?.content ?? "";
 
@@ -127,8 +138,26 @@ async function offered() {
   return { dir, clock, door, card };
 }
 
-const notNow = (door: ReturnType<typeof discordDoor>) =>
-  door.raise({ kind: "button", userId: DANIEL, customId: "release:skip:v0.2.0" });
+const press = (door: ReturnType<typeof discordDoor>, action: "update" | "skip" | "retry") =>
+  door.raise({ kind: "button", userId: DANIEL, customId: `release:${action}:v0.2.0` });
+
+const notNow = (door: ReturnType<typeof discordDoor>) => press(door, "skip");
+
+/** A Bumbo whose update to v0.2.0 failed, which has asked on a card of its own to try again. */
+async function failed() {
+  const { dir, clock, door } = await offered();
+  // The link the installer leaves, which an update begins from.
+  point(`${dir}-current`, "v0.1.0");
+  await press(door, "update");
+  // The end the supervisor writes of an update that failed.
+  const update = readUpdate(`${dir}-state`);
+  if (!update) throw new Error("Expected an update");
+  writeUpdate(`${dir}-state`, { ...update, state: "failed", reason: "the probe failed" });
+  await clock.advance(60_000);
+  const card = discord.messages(server.channels.needsYou).at(-1);
+  if (!card?.content.includes("Update to v0.2.0 failed")) throw new Error("Expected the failure");
+  return { dir, clock, door, card };
+}
 
 describe("a message of Bumbo's that was deleted", () => {
   it("is a card edited once more at most, over three sweeps, with the brief's count right", async () => {
@@ -179,6 +208,70 @@ describe("a message of Bumbo's that was deleted", () => {
     expect(edits(card) - before).toBe(1);
     const gaveUp = "Gave up on the card about release v0.2.0: its message is gone.";
     expect(texts().filter((text) => text === gaveUp)).toHaveLength(1);
+  });
+
+  it.each([
+    ["an offer's card", offered],
+    ["a failure's card", failed],
+  ])("is %s given up on by the next refresh, and counted no more", async (_, asked) => {
+    const { door, card } = await asked();
+    await add(door, "Glue");
+    expect(briefText()).toContain("**Needs you**: 1 card in #needs-you");
+    discord.remove(card.channel_id, card.id);
+
+    await add(door, "Twine");
+
+    expect(briefText()).not.toContain("Needs you");
+    const gaveUp = "Gave up on the card about release v0.2.0: its message is gone.";
+    expect(gaveUps()).toEqual([gaveUp]);
+
+    for (const text of ["Nails", "Paint", "Rope"]) await add(door, text);
+
+    expect(briefText()).not.toContain("Needs you");
+    expect(gaveUps()).toEqual([gaveUp]);
+  });
+
+  it.each([
+    { kind: "an offer's card", asked: offered, action: "skip", receipt: "Not installed." },
+    { kind: "a failure's card", asked: failed, action: "retry", receipt: "Updating to v0.2.0" },
+  ] as const)("leaves $kind that is still there as it was, to be pressed", async (release) => {
+    const { asked, action, receipt } = release;
+    const { door, card } = await asked();
+    const before = { edits: edits(card), reads: reads(card), card: structuredClone(cardNow(card)) };
+
+    await add(door, "Glue");
+
+    expect(reads(card) - before.reads).toBe(1);
+    expect(edits(card)).toBe(before.edits);
+    expect(cardNow(card)).toEqual(before.card);
+    expect(cardNow(card)?.components).not.toEqual([]);
+    expect(briefText()).toContain("**Needs you**: 1 card in #needs-you");
+
+    await press(door, action);
+
+    expect(cardNow(card)).toMatchObject({
+      content: expect.stringContaining(receipt),
+      components: [],
+    });
+  });
+
+  it("leaves a release's card open when the door cannot be asked", async () => {
+    const { clock, door, card } = await offered();
+    await add(door, "Glue");
+    discord.remove(card.channel_id, card.id);
+    discord.fail("GET", new RegExp(`^/channels/${card.channel_id}/messages/${card.id}$`), 403, 1);
+
+    await add(door, "Twine");
+
+    // The rest of the refresh is made, and the card is still counted.
+    expect(briefText()).toContain("Twine");
+    expect(briefText()).toContain("**Needs you**: 1 card in #needs-you");
+    expect(gaveUps()).toEqual([]);
+
+    await clock.advance(60_000);
+
+    expect(briefText()).not.toContain("Needs you");
+    expect(gaveUps()).toEqual(["Gave up on the card about release v0.2.0: its message is gone."]);
   });
 
   it("is a brief that is never edited again", async () => {

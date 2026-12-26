@@ -135,6 +135,8 @@ export interface Door {
   close(): Promise<void>;
   post(channel: ChannelName, message: Message): Promise<MessageRef>;
   edit(ref: MessageRef, message: Message): Promise<void>;
+  /** Whether a message is still there. Rejects when the door cannot be asked. */
+  has(ref: MessageRef): Promise<boolean>;
   /** Opens a thread on a message and returns the thread's id. */
   startThread(ref: MessageRef, name: string): Promise<string>;
   reply(threadId: string, message: Message): Promise<MessageRef>;

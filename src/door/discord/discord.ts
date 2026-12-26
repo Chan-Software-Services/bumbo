@@ -358,6 +358,16 @@ export function discordDoor(options: DiscordDoorOptions): DiscordDoor {
         throw new MessageGone(error.message, { cause: error });
       }
     },
+
+    async has({ channelId, messageId }) {
+      try {
+        await now().client.rest.get(Routes.channelMessage(channelId, messageId));
+        return true;
+      } catch (error) {
+        if (!(error instanceof DiscordAPIError) || !GONE.includes(error.code)) throw error;
+        return false;
+      }
+    },
     async startThread({ channelId, messageId }, name) {
       const thread = (await now().client.rest.post(Routes.threads(channelId, messageId), {
         body: { name, auto_archive_duration: ThreadAutoArchiveDuration.OneDay },

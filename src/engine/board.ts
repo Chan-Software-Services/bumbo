@@ -57,6 +57,16 @@ export function board({ store, home, door, clock, log, todo }: BoardDeps) {
         ref: refOf(row),
       }));
 
+  // A release's card shows nothing of the to-do, so a refresh only asks whether it is there.
+  const openReleaseCards = (): { id: number; ref: MessageRef }[] =>
+    db
+      .prepare(
+        "SELECT id, channel_id, message_id FROM cards " +
+          "WHERE kind IN ('update', 'update-failed') AND state = 'open' ORDER BY id",
+      )
+      .all()
+      .map((row) => ({ id: Number(row.id), ref: refOf(row) }));
+
   const refOf = (row: Record<string, unknown>): MessageRef => ({
     channelId: String(row.channel_id),
     messageId: String(row.message_id),
@@ -285,7 +295,11 @@ export function board({ store, home, door, clock, log, todo }: BoardDeps) {
     await log("gone", line, { day });
   }
 
-  // One message that cannot be edited must not leave the others as they were.
+  async function lookFor({ id, ref }: { id: number; ref: MessageRef }): Promise<void> {
+    if (!(await door.has(ref))) await giveUp(id);
+  }
+
+  // One message the door fails on must not leave the others as they were.
   async function each<T>(things: T[], work: (thing: T) => Promise<unknown>): Promise<void> {
     const failures: unknown[] = [];
     for (const thing of things) {
@@ -304,16 +318,19 @@ export function board({ store, home, door, clock, log, todo }: BoardDeps) {
   }
 
   /**
-   * Makes the edits closed cards are still owed, then edits every open three-day card and the day's
-   * brief to the to-do as it is now. A card of a day that is over, and has no answer there, turns
-   * void.
+   * Makes the edits closed cards are still owed, gives up on every open release card whose message is
+   * gone, then edits every open three-day card and the day's brief to the to-do as it is now. A card
+   * of a day that is over, and has no answer there, turns void, and so does an open card whose
+   * message is gone.
    */
   async function refresh(): Promise<void> {
     stale = true;
     // Listed before any card is closed, so that no edit is tried twice in one refresh.
     const owing = db.prepare("SELECT id FROM cards WHERE owed IS NOT NULL ORDER BY id").all();
-    // The owed edits need no to-do, so one that cannot be read does not hold them.
-    await each([...owing.map((card) => () => settle(Number(card.id))), showToDo], (edit) => edit());
+    // The owed edits and the looks need no to-do, so one that cannot be read does not hold them.
+    const owed = owing.map((card) => () => settle(Number(card.id)));
+    const looks = openReleaseCards().map((card) => () => lookFor(card));
+    await each([...owed, ...looks, showToDo], (step) => step());
     stale = false;
   }
 
