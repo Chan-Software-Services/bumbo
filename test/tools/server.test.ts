@@ -63,8 +63,53 @@ test("a call with no token, a wrong one or a finished turn's gets 401 and a line
     "home_index",
     "status",
   ]);
-  expect(activity(dir).filter(({ kind }) => kind === "tool-refused")).toHaveLength(3);
+  // Three calls were refused: one line says so, and the next hour's would count the others.
+  expect(activity(dir).filter(({ kind }) => kind === "tool-refused")).toHaveLength(1);
   expect(texts(door.posts("activity"))).toContain("Refused a tool call with no valid token.");
+});
+
+test("refused calls give one line an hour, however many there are", async () => {
+  const dir = home();
+  const harness = fakeHarness();
+  let url = "";
+  harness.script(async ({ request }) => {
+    url = request.tools.url;
+    return "Asked.";
+  });
+  const clock = fakeClock(NINE);
+  const { bumbo, door } = await start(dir, clock, { harness });
+  await say(door, "what can you do?");
+  const refused = () => texts(door.posts("activity")).filter((line) => line.startsWith("Refused"));
+  const call = async (count: number) => {
+    for (let made = 0; made < count; made += 1) expect((await ask(url)).status).toBe(401);
+  };
+  const first = "Refused a tool call with no valid token.";
+
+  await call(1);
+  expect(refused()).toEqual([first]);
+  await clock.advance(30 * 60_000);
+  await call(49);
+  expect(refused()).toEqual([first]);
+
+  await clock.advance(30 * 60_000);
+
+  const second = "Refused 49 more tool calls with no valid token in the last hour.";
+  expect(refused()).toEqual([first, second]);
+
+  // That line began an hour of its own.
+  await call(1);
+  expect(refused()).toEqual([first, second]);
+  await clock.advance(60 * 60_000);
+  const third = "Refused 1 more tool call with no valid token in the last hour.";
+  expect(refused()).toEqual([first, second, third]);
+
+  // And after an hour with none, the next is told at once.
+  await clock.advance(2 * 60 * 60_000);
+  await call(2);
+  expect(refused()).toEqual([first, second, third, first]);
+
+  await bumbo.close();
+  expect(activity(dir).filter(({ kind }) => kind === "tool-refused")).toHaveLength(4);
 });
 
 test("a call that arrives as its turn ends is refused and changes nothing", async () => {
