@@ -273,7 +273,7 @@ export function updates(deps: UpdatesDeps) {
     db.prepare("UPDATE releases SET card_id = ? WHERE tag = ?").run(added.lastInsertRowid, tag);
   }
 
-  // Its release is left without a card, so that no later step edits the message again.
+  // No release keeps it as its card, so that no later step edits the message again.
   async function giveUp({ channelId, messageId }: MessageRef): Promise<void> {
     const card = db
       .prepare("SELECT id, subject FROM cards WHERE channel_id = ? AND message_id = ?")
@@ -298,9 +298,10 @@ export function updates(deps: UpdatesDeps) {
   }
 
   /**
-   * Rewrites a card without buttons, and says whether Discord took the rewrite. Its row is closed
-   * either way: the edit is not tried again, and the buttons a refused rewrite left come off at a
-   * later press on them that is refused as out of date.
+   * Closes a card's row, then rewrites the card without buttons, and says whether Discord took the
+   * rewrite. An edit with these words is not tried again, and the buttons a refused rewrite left
+   * come off when the release's update ends and rewrites the card, or at a later press on them that
+   * is refused as out of date.
    */
   async function retire(
     card: Card,
@@ -308,14 +309,13 @@ export function updates(deps: UpdatesDeps) {
     becomes: "answered" | "void",
     answer: string,
   ): Promise<boolean> {
-    const rewritten = await rewrite(card.ref, words);
     db.prepare("UPDATE cards SET state = ?, answer = ?, answered_at = ? WHERE id = ?").run(
       becomes,
       answer,
       stamp(),
       card.id,
     );
-    return rewritten;
+    return rewrite(card.ref, words);
   }
 
   // The brief counts the open cards.

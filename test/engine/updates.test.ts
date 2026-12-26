@@ -4,9 +4,10 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Paths } from "../../src/cli/paths.ts";
 import type { FakeDoor } from "../../src/door/fake.ts";
+import { fakeHarness } from "../../src/harness/fake.ts";
 import { gitHubApi } from "../../src/updater/github.ts";
 import { freshUpdate, readUpdate, type Step, type Update } from "../../src/updater/update.ts";
-import { activity, start, texts } from "../support/bumbo.ts";
+import { activity, say, start, texts } from "../support/bumbo.ts";
 import { type FakeClock, fakeClock } from "../support/clock.ts";
 import { DANIEL, press, receipt, said } from "../support/daniel.ts";
 import { fakeGitHub, REPO } from "../support/github.ts";
@@ -64,6 +65,7 @@ interface Given {
   time?: string;
   synchronized?: () => Promise<boolean>;
   units?: FakeUnits;
+  harness?: ReturnType<typeof fakeHarness>;
 }
 
 /**
@@ -77,12 +79,14 @@ async function running({
   time = NINE,
   synchronized,
   units = fakeUnits(),
+  harness,
 }: Given = {}) {
   const github = await fakeGitHub();
   for (const tag of published) github.publish(tag, SHA);
   const clock = fakeClock(time, synchronized);
   const { door, bumbo } = await start(paths.home, clock, {
     door: behind,
+    harness,
     state: paths.state,
     current: paths.current,
     release: { tag: FROM, commit: "0000000" },
@@ -691,6 +695,34 @@ describe("an update that ended", () => {
       { id: 2, subject: NEWER, state: "open" },
       { id: 3, kind: "update-failed", state: "void" },
     ]);
+  });
+});
+
+describe("a release's card that is being rewritten", () => {
+  it("is not counted as open any more", async () => {
+    const harness = fakeHarness();
+    let status = "";
+    harness.script(async ({ call }) => {
+      status = (await call("status")).text;
+      return "Done.";
+    });
+    const { door, bumbo } = await running({ harness });
+    let take = () => {};
+    vi.spyOn(door, "edit").mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          take = resolve;
+        }),
+    );
+
+    const pressed = press(door, NOT_NOW);
+    await settled();
+    await say(door, "what is open?");
+
+    expect(status).toContain("Open cards: 0");
+    take();
+    await pressed;
+    await bumbo.close();
   });
 });
 
