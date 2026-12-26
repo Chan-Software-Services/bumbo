@@ -2,6 +2,7 @@ import { once } from "node:events";
 import { type IncomingMessage, request } from "node:http";
 import { text } from "node:stream/consumers";
 import { expect, test, vi } from "vitest";
+import { fakeDoor } from "../../src/door/fake.ts";
 import { fakeHarness, type ToolResult } from "../../src/harness/fake.ts";
 import type { ToolAccess } from "../../src/harness/port.ts";
 import type { Origin } from "../../src/store/values.ts";
@@ -110,6 +111,40 @@ test("refused calls give one line an hour, however many there are", async () => 
 
   await bumbo.close();
   expect(activity(dir).filter(({ kind }) => kind === "tool-refused")).toHaveLength(4);
+});
+
+test("a stop waits for the line of a refused call that is being posted", async () => {
+  const harness = fakeHarness();
+  let url = "";
+  harness.script(async ({ request }) => {
+    url = request.tools.url;
+    return "Asked.";
+  });
+  const door = fakeDoor();
+  const post = door.post;
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  door.post = async (channel, message) => {
+    if (message.text.startsWith("Refused")) await held;
+    return post(channel, message);
+  };
+  const { bumbo } = await start(home(), fakeClock(NINE), { harness, door });
+  await say(door, "what can you do?");
+  expect((await ask(url)).status).toBe(401);
+
+  let closed = false;
+  const closing = bumbo.close().then(() => {
+    closed = true;
+  });
+  // Long enough for a stop that does not wait to be over.
+  await new Promise((resolve) => setTimeout(resolve, 200));
+
+  expect(closed).toBe(false);
+  answer();
+  await closing;
+  expect(texts(door.posts("activity"))).toContain("Refused a tool call with no valid token.");
 });
 
 test("a call that arrives as its turn ends is refused and changes nothing", async () => {

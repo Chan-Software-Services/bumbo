@@ -12,6 +12,13 @@ export function refusedCalls(log: Log, clock: Clock) {
   let cancel: (() => void) | undefined;
   let writing = Promise.resolve();
 
+  function write(line: string, detail?: object): Promise<void> {
+    writing = log("tool-refused", line, detail).catch((error) => {
+      console.error(`Could not log the refused tool calls: ${said(error)}`);
+    });
+    return writing;
+  }
+
   function hour(): void {
     cancel = clock.after(HOUR, async () => {
       cancel = undefined;
@@ -21,10 +28,7 @@ export function refusedCalls(log: Log, clock: Clock) {
       hour();
       const calls = count === 1 ? "tool call" : "tool calls";
       const line = `Refused ${count} more ${calls} with no valid token in the last hour.`;
-      writing = log("tool-refused", line, { count }).catch((error) => {
-        console.error(`Could not log the refused tool calls: ${said(error)}`);
-      });
-      await writing;
+      await write(line, { count });
     });
   }
 
@@ -35,7 +39,7 @@ export function refusedCalls(log: Log, clock: Clock) {
         return;
       }
       hour();
-      await log("tool-refused", "Refused a tool call with no valid token.");
+      await write("Refused a tool call with no valid token.");
     },
     /** Ends the hour, dropping its count, and waits for a line being written. */
     async close(): Promise<void> {
