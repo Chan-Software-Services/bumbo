@@ -50,6 +50,7 @@ export function guardDoor(door: Door, options: GuardOptions): Door {
     close: () => door.close(),
     post: (channel, message) => send(message, (piece) => door.post(channel, piece)),
     edit: (ref, message) => door.edit(ref, guardEdit(message, options)),
+    has: (ref) => door.has(ref),
     startThread: (ref, name) => door.startThread(ref, outboundScan(name, options)),
     reply: (threadId, message) => send(message, (piece) => door.reply(threadId, piece)),
     typing: (threadId) => door.typing(threadId),

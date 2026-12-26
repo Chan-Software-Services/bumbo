@@ -129,11 +129,13 @@ export function doorContract(name: string, make: () => Subject | Promise<Subject
       });
     });
 
-    it("says that a message is gone to an edit of one that was deleted", async () => {
+    it("says that a deleted message is gone, when asked and to an edit", async () => {
       const ref = await post("[test] A made-up card to delete.", buttons);
+      expect(await subject().door.has(ref)).toBe(true);
 
       await subject().remove(ref);
 
+      expect(await subject().door.has(ref)).toBe(false);
       await expect(subject().door.edit(ref, { text: "[test] Late.", ...QUIET })).rejects.toThrow(
         MessageGone,
       );

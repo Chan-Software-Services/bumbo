@@ -461,8 +461,8 @@ export function updates(deps: UpdatesDeps) {
     const kept = new Set<string>();
     const card = cardOf(row);
     if (row && card?.state === "open") {
-      const words = lastWords(card, row, recent);
-      const rewritten = await board.closeCard(card.id, "void", words, "out-of-date");
+      const rewrite = lastWords(card, row, recent);
+      const rewritten = await board.closeCard(card.id, "void", rewrite, "out-of-date");
       if (rewritten) kept.add(card.ref.messageId);
     }
     const asking = cardOf(rowOf(tag));

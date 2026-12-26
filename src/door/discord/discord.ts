@@ -237,6 +237,9 @@ const isOneOf = (channels: Record<ChannelName, string>, id: string | null) =>
 /** Discord's codes for a message that is not there, and for the channel it was in. */
 const GONE: unknown[] = [RESTJSONErrorCodes.UnknownMessage, RESTJSONErrorCodes.UnknownChannel];
 
+const isGone = (error: unknown): error is DiscordAPIError =>
+  error instanceof DiscordAPIError && GONE.includes(error.code);
+
 /** How many messages Discord lists at once, at most. */
 const PAGE = 100;
 
@@ -354,10 +357,20 @@ export function discordDoor(options: DiscordDoorOptions): DiscordDoor {
           body: messageBody(message),
         });
       } catch (error) {
-        if (!(error instanceof DiscordAPIError) || !GONE.includes(error.code)) throw error;
+        if (!isGone(error)) throw error;
         throw new MessageGone(error.message, { cause: error });
       }
     },
+    async has({ channelId, messageId }) {
+      try {
+        await now().client.rest.get(Routes.channelMessage(channelId, messageId));
+        return true;
+      } catch (error) {
+        if (!isGone(error)) throw error;
+        return false;
+      }
+    },
+
     async startThread({ channelId, messageId }, name) {
       const thread = (await now().client.rest.post(Routes.threads(channelId, messageId), {
         body: { name, auto_archive_duration: ThreadAutoArchiveDuration.OneDay },
