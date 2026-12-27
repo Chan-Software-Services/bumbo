@@ -399,15 +399,28 @@ describe("what OpenCode's answer means", () => {
     ["provider.transport", "unavailable"],
     ["unknown", "unavailable"],
   ])("a %s error is %s", async (type, kind) => {
-    await expect(ask(failed(type))).rejects.toMatchObject({ kind });
+    // The run left no word of the wait: its own error still comes first.
+    const message = `OpenCode: ${type}: no`;
+
+    await expect(ask(failed(type))).rejects.toMatchObject({ kind, message });
   });
 
   test.each([
-    ["no words", () => saying([{ type: "step_start", sessionID: "ses_1" }]), "bad-output"],
-    ["a line that is no event", () => saying(["Welcome!"]), "bad-output"],
-    ["a failing exit", () => saying([], 1), "unavailable"],
-  ])("%s is %s", async (_case, paths, kind) => {
-    await expect(ask(paths())).rejects.toMatchObject({ kind });
+    [
+      "no words",
+      "bad-output",
+      "OpenCode gave no reply.",
+      () => saying([{ type: "step_start", sessionID: "ses_1" }]),
+    ],
+    [
+      "a line that is no event",
+      "bad-output",
+      "OpenCode printed a line that is no event.",
+      () => saying(["Welcome!"]),
+    ],
+    ["a failing exit", "unavailable", "OpenCode exited with 1: ", () => saying([], 1)],
+  ])("%s is %s", async (_case, kind, message, paths) => {
+    await expect(ask(paths())).rejects.toMatchObject({ kind, message });
   });
 
   test("a binary that is not there is unavailable", async () => {
