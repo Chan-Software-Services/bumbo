@@ -1,0 +1,11 @@
+#!/bin/sh
+# stat(1), in its BSD form `-f <format> <file>`: `%Lp` is the mode, `%m` the time of the last
+# change, `%Su` the owner's name.
+[ $# = 3 ] && [ "$1" = -f ] || exit 64
+case "$2" in
+  %Lp) format=%a ;;
+  %m) format=%Y ;;
+  %Su) format=%U ;;
+  *) exit 64 ;;
+esac
+exec /opt/stand-in/ubuntu/stat -c "$format" "$3"

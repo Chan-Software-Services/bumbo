@@ -1,0 +1,29 @@
+#!/usr/bin/python3 -IB
+"""launchctl(1): the forms `print system[/<label>]`, `enable system/<label>`,
+`bootstrap system <plist>`, `bootout system/<label>` and `kill SIGKILL system/<label>`.
+It asks the stand-in of launchd, which is the container's first process, and ends as that says.
+"""
+
+import json
+import re
+import socket
+import sys
+
+FORMS = [
+    r"print system(/[A-Za-z0-9.-]+)?",
+    r"enable system/[A-Za-z0-9.-]+",
+    r"bootstrap system /\S+\.plist",
+    r"bootout system/[A-Za-z0-9.-]+",
+    r"kill SIGKILL system/[A-Za-z0-9.-]+",
+]
+
+args = sys.argv[1:]
+if not any(re.fullmatch(form, " ".join(args)) for form in FORMS):
+    sys.exit(64)
+with socket.socket(socket.AF_UNIX) as asked:
+    asked.connect("/run/launchd.sock")
+    asked.sendall(json.dumps(args).encode() + b"\n")
+    answer = json.loads(asked.makefile().readline())
+if answer["says"]:
+    print(answer["says"], file=sys.stderr if answer["code"] else sys.stdout)
+sys.exit(answer["code"])

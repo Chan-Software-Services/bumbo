@@ -7,9 +7,10 @@ import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach } from "vitest";
 import { type Paths, pathsOf } from "../../src/cli/paths.ts";
+import { programs } from "../../src/host/programs.ts";
 import type { Host } from "../../src/updater/port.ts";
 import { supervise } from "../../src/updater/supervisor.ts";
-import { gitSource, programs, systemDisk } from "../../src/updater/system.ts";
+import { gitSource, systemDisk } from "../../src/updater/system.ts";
 import { freshUpdate, readUpdate, type Update, writeUpdate } from "../../src/updater/update.ts";
 import { type FakeClock, fakeClock } from "./clock.ts";
 import { emptyDir, git } from "./home.ts";
@@ -287,6 +288,7 @@ export function fakeHost(paths: Paths, repo: ReleaseRepo): FakeHost {
             fake.unitsLoaded.add(tag);
             fake.unitsStarted.push({ tag, from });
           }),
+        ended: (signal) => call("ended", signal, () => {}),
       },
       source: {
         clone: (tag, into, signal) => call("clone", signal, () => source.clone(tag, into, signal)),

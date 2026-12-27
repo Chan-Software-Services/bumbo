@@ -1,22 +1,34 @@
-import { execFile } from "node:child_process";
+import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { format } from "node:util";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { main, pinnedHarness, type Surroundings } from "../../src/cli/main.ts";
 import { pathsOf } from "../../src/cli/paths.ts";
+import { stampConsole } from "../../src/cli/stamp.ts";
 import type { DiscordDoorOptions } from "../../src/door/discord/discord.ts";
 import { type FakeDoor, fakeDoor } from "../../src/door/fake.ts";
+import { claudeCodeHarness } from "../../src/harness/claude-code/claude-code.ts";
 import { fakeHarness } from "../../src/harness/fake.ts";
 import { HarnessError } from "../../src/harness/port.ts";
 import { createHome } from "../../src/home/home.ts";
+import { macosHost } from "../../src/host/macos/macos.ts";
+import type { HostSystem } from "../../src/host/port.ts";
 import { openStore } from "../../src/store/store.ts";
-import { freshUpdate, type Step, type Update, writeUpdate } from "../../src/updater/update.ts";
-import { fakeDiscord } from "../discord/fake-discord.ts";
+import {
+  freshUpdate,
+  readUpdate,
+  type Step,
+  type Update,
+  writeUpdate,
+} from "../../src/updater/update.ts";
+import { type FakeDiscord, fakeDiscord } from "../discord/fake-discord.ts";
 import { answeringChecks, start, texts } from "../support/bumbo.ts";
 import { fakeClock } from "../support/clock.ts";
 import { DANIEL } from "../support/daniel.ts";
 import { fakeGitHub } from "../support/github.ts";
+import { notedGroups, notedHost } from "../support/groups.ts";
 import { emptyDir, read, write } from "../support/home.ts";
 import { settled } from "../support/updater.ts";
 import { fakeUnits } from "../support/updates.ts";
@@ -24,33 +36,41 @@ import { fakeUnits } from "../support/updates.ts";
 const EIGHT = "2026-12-18T00:00:00Z";
 const TOKEN = "made-up-token";
 const USAGE = `Usage:
-  bumbo run                 runs Bumbo, as its service does
-  bumbo todo import <file>  fills an empty list from the one kept by hand
-  bumbo invite-url          prints the link that invites the bot to a server
-  bumbo doctor              checks that the host is as the install leaves it
-  bumbo update <tag>        updates Bumbo to the release <tag>, saying the steps it sees
-  bumbo supervise <tag>     makes the update to <tag> that is under way, as its unit does`;
+  bumbo run                                  runs Bumbo, as its service does
+  bumbo service <start|stop|restart|status>  starts, stops or restarts Bumbo, or says whether it runs
+  bumbo todo import <file>                   fills an empty list from the one kept by hand
+  bumbo invite-url                           prints the link that invites the bot to a server
+  bumbo doctor                               checks that the host is as the install leaves it
+  bumbo update <tag>                         updates Bumbo to the release <tag>, saying the steps it sees
+  bumbo supervise [<tag>]                    makes the update that is under way, to <tag> if given, as its unit does`;
 
 const HAND_KEPT = fileURLToPath(new URL("../fixtures/hand-kept-today.md", import.meta.url));
 
 const MAIN = new URL("../../src/cli/main.ts", import.meta.url).href;
+const CLOCK = new URL("../../src/engine/clock.ts", import.meta.url).href;
 
 const doors: FakeDoor[] = [];
 
+const environment = new Set(Object.keys(process.env));
+
 afterEach(() => {
   vi.restoreAllMocks();
+  // A run puts what secrets.env sets into the environment.
+  for (const name of Object.keys(process.env)) {
+    if (!environment.has(name)) delete process.env[name];
+  }
   for (const door of doors.splice(0)) door.check();
 });
 
 /** What the `bumbo` user's home directory holds once Bumbo is installed: a home and the secrets. */
-function installed(): string {
+function installed(token = TOKEN): string {
   const root = emptyDir();
   createHome(join(root, "home"), {
     soul: "You are Bumbo, a made-up voice.\n",
     settings: { danielUserId: DANIEL },
   });
   mkdirSync(join(root, ".config/bumbo"), { recursive: true });
-  writeFileSync(join(root, ".config/bumbo/secrets.env"), `DISCORD_TOKEN=${TOKEN}\n`, {
+  writeFileSync(join(root, ".config/bumbo/secrets.env"), `DISCORD_TOKEN=${token}\n`, {
     mode: 0o600,
   });
   return root;
@@ -88,7 +108,7 @@ async function bumbo(root: string, args: string[], given: Partial<Surroundings> 
     },
     harnessFactory: answeringChecks(() => fakeHarness()),
     clock: fakeClock(EIGHT),
-    // No test of these reaches the real GitHub or the real systemd.
+    // No test of these reaches the real GitHub or the real service manager.
     github: (await fakeGitHub()).url,
     service: fakeUnits().service,
     // The service is told to stop once its start is over.
@@ -101,13 +121,41 @@ async function bumbo(root: string, args: string[], given: Partial<Surroundings> 
   return { code, out, err, door, opened };
 }
 
+/**
+ * `bumbo run` as a process of its own, as `bin/bumbo` runs it but for the address of Discord and
+ * what `given` puts in its surroundings, after the lines of `before`.
+ */
+function runProcess(root: string, discord: FakeDiscord, { before = "", given = "" } = {}) {
+  const script =
+    `import { main } from ${JSON.stringify(MAIN)};\n${before}\n` +
+    `process.exitCode = await main(["run"], ` +
+    `{ root: ${JSON.stringify(root)}, rest: ${JSON.stringify(discord.api)}, ${given} });\n`;
+  const child = spawn(process.execPath, ["--input-type=module", "--eval", script], {
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: 60_000,
+    killSignal: "SIGKILL",
+  });
+  let stdout = "";
+  let stderr = "";
+  child.stdout.on("data", (chunk) => {
+    stdout += chunk;
+  });
+  child.stderr.on("data", (chunk) => {
+    stderr += chunk;
+  });
+  const ended = new Promise<{ status: number | string | null; stderr: string }>((resolve) => {
+    child.on("close", (code, signal) => resolve({ status: code ?? signal, stderr }));
+  });
+  return { child, ended, said: () => stdout };
+}
+
 describe("bumbo run", () => {
   // The harness that `run` starts Bumbo with, when a test gives it no other.
   it("has its release's harness remove what an earlier start left in the turns directory", async () => {
     const paths = pathsOf(emptyDir());
     mkdirSync(join(paths.turns, "turn-a1B2c3"), { recursive: true });
 
-    await pinnedHarness(paths, fakeClock(EIGHT)).removeTurnDirectories?.();
+    await pinnedHarness(paths, fakeClock(EIGHT), notedGroups()).removeTurnDirectories?.();
 
     expect(readdirSync(paths.turns)).toEqual([]);
   });
@@ -135,7 +183,7 @@ describe("bumbo run", () => {
     expect(door.calls.at(-1)?.name).toBe("close");
   });
 
-  it("says a login that failed, and exits non-zero for systemd to try again", async () => {
+  it("says a login that failed, and exits non-zero for the service manager to try again", async () => {
     const root = installed();
     const door = fakeDoor();
     door.failNext(1);
@@ -151,26 +199,113 @@ describe("bumbo run", () => {
     const discord = await fakeDiscord();
     try {
       discord.server();
-      // The command as `bin/bumbo` runs it, but for the address of Discord.
-      const script =
-        `import { main } from ${JSON.stringify(MAIN)};\n` +
-        `process.exitCode = await main(["run"], ` +
-        `{ root: ${JSON.stringify(root)}, rest: ${JSON.stringify(discord.api)} });\n`;
-
-      const ran = await new Promise<{ status: unknown; stderr: string }>((resolve) => {
-        execFile(
-          process.execPath,
-          ["--input-type=module", "--eval", script],
-          { timeout: 60_000 },
-          (error, _stdout, stderr) =>
-            resolve({ status: error?.code ?? error?.signal ?? 0, stderr }),
-        );
-      });
+      const ran = await runProcess(root, discord).ended;
 
       expect(ran.stderr.trimEnd().split("\n")).toEqual([
         "Discord login failed: An invalid token was provided.",
       ]);
       expect(ran.status).toBe(1);
+    } finally {
+      await discord.close();
+    }
+  }, 90_000);
+
+  it.each(["SIGTERM", "SIGINT"] as const)(
+    "ends at once with status 0 on a %s that comes while it waits for Discord to let it in",
+    async (signal) => {
+      const discord = await fakeDiscord();
+      try {
+        discord.server();
+        const gateway = /^\/gateway\/bot$/;
+        // Never answered, so the login neither ends nor fails.
+        discord.hold("GET", gateway);
+        const { child, ended } = runProcess(installed(discord.token), discord);
+        await expect
+          .poll(() => discord.requests.some(({ path }) => gateway.test(path)), { timeout: 30_000 })
+          .toBe(true);
+
+        child.kill(signal);
+
+        expect(await ended).toEqual({ status: 0, stderr: "" });
+      } finally {
+        await discord.close();
+      }
+    },
+    90_000,
+  );
+
+  it("lets the turn that is under way end on a SIGTERM that comes after its start", async () => {
+    const discord = await fakeDiscord();
+    try {
+      const { channels } = discord.server();
+      const { child, ended, said } = runProcess(installed(discord.token), discord, {
+        before: `
+          import { systemClock } from ${JSON.stringify(CLOCK)};
+          const clock = systemClock();
+          // The last thing a start does, once the clock is confirmed, is to set the timer for the
+          // second sweep.
+          let confirmed = false;
+          const synchronized = async () => {
+            confirmed = true;
+            return true;
+          };
+          const after = (ms, run) => {
+            if (confirmed && ms === 60_000) console.log("started");
+            return clock.after(ms, run);
+          };
+          // The first turn ends only some time after the process was told to stop.
+          const told = new Promise((resolve) => {
+            process.once("SIGTERM", () => setTimeout(resolve, 200));
+          });
+          const runJob = async ({ message }) => {
+            await told;
+            return { text: message.startsWith("Reply") ? "OK" : "NONE", resume: "" };
+          };`,
+        // No update runs, so the service manager is asked nothing.
+        given: `clock: { ...clock, after, synchronized }, harnessFactory: () => ({ runJob }),
+          github: ${JSON.stringify((await fakeGitHub()).url)}, service: {}`,
+      });
+      await expect.poll(said, { timeout: 30_000 }).toMatch(/^started$/m);
+
+      child.kill("SIGTERM");
+
+      expect(await ended).toEqual({ status: 0, stderr: "" });
+      expect(discord.messages(channels.activity).map(({ content }) => content)).toContainEqual(
+        expect.stringContaining("Self-check passed."),
+      );
+    } finally {
+      await discord.close();
+    }
+  }, 90_000);
+
+  it("ends with status 0 on a SIGTERM that comes just as its start ends", async () => {
+    const discord = await fakeDiscord();
+    try {
+      discord.server();
+      const { ended } = runProcess(installed(discord.token), discord, {
+        before: `
+          import { systemClock } from ${JSON.stringify(CLOCK)};
+          const clock = systemClock();
+          let confirmed = false;
+          const synchronized = async () => {
+            confirmed = true;
+            return true;
+          };
+          // The timer for the second sweep is the last thing a start sets, so that the start has
+          // ended by the time that the process looks for the signal.
+          const after = (ms, run) => {
+            if (confirmed && ms === 60_000) process.kill(process.pid, "SIGTERM");
+            return clock.after(ms, run);
+          };
+          const runJob = async ({ message }) => ({
+            text: message.startsWith("Reply") ? "OK" : "NONE",
+            resume: "",
+          });`,
+        given: `clock: { ...clock, after, synchronized }, harnessFactory: () => ({ runJob }),
+          github: ${JSON.stringify((await fakeGitHub()).url)}, service: {}`,
+      });
+
+      expect(await ended).toEqual({ status: 0, stderr: "" });
     } finally {
       await discord.close();
     }
@@ -201,6 +336,19 @@ describe("bumbo run", () => {
       probe: "skipped",
       detail: "refused",
     });
+  });
+
+  it("kills what an earlier run left before it does anything else", async () => {
+    const root = installed();
+    rmSync(join(root, ".config/bumbo/secrets.env"));
+    const { host, asked } = notedHost();
+
+    const { code } = await bumbo(root, ["run"], { host });
+
+    expect(code).toBe(1);
+    expect(asked).toEqual([
+      { dir: join(root, "app/state/groups/run"), told: [{ said: "endLeft" }] },
+    ]);
   });
 
   it("names the secrets file and the key when the file is missing", async () => {
@@ -247,6 +395,31 @@ describe("bumbo run", () => {
     const { opened } = await bumbo(root, ["run"]);
 
     expect(opened.map(({ token }) => token)).toEqual([TOKEN]);
+  });
+
+  it("gives a harness what else secrets.env sets, unless the environment has it, and not the token", async () => {
+    const root = installed();
+    writeFileSync(
+      join(root, ".config/bumbo/secrets.env"),
+      `DISCORD_TOKEN=${TOKEN}\nMADE_UP_LOGIN="from the file"\nMADE_UP_KEPT=from the file\nMADE_UP_EMPTY=a first value\nMADE_UP_EMPTY=\n`,
+    );
+    process.env.MADE_UP_KEPT = "from the environment";
+    // A stand-in `claude` that writes down what it was given of the four, each or `none`.
+    const given = join(root, "given");
+    const binary = join(root, "claude");
+    writeFileSync(
+      binary,
+      `#!/bin/sh\ncat > /dev/null\nprintf '%s, %s, %s, %s' "\${MADE_UP_LOGIN-none}" "\${MADE_UP_KEPT-none}" "\${DISCORD_TOKEN-none}" "\${MADE_UP_EMPTY-none}" > '${given}'\n`,
+      { mode: 0o755 },
+    );
+
+    const { code } = await bumbo(root, ["run"], {
+      harnessFactory: claudeCodeHarness({ binary, turns: join(root, "turns") }),
+      stop: () => vi.waitFor(() => expect(existsSync(given)).toBe(true), { timeout: 20_000 }),
+    });
+
+    expect(code).toBe(0);
+    expect(readFileSync(given, "utf8")).toBe("from the file, from the environment, none, ");
   });
 
   it.each(["3-switch", "5-clear"] as const)(
@@ -320,9 +493,7 @@ describe("bumbo todo import", () => {
 
     const { code, out, err } = await bumbo(root, ["todo", "import", HAND_KEPT]);
 
-    expect(err).toEqual([
-      "Bumbo is running; stop it first: sudo systemctl --user -M bumbo@ stop bumbo.service",
-    ]);
+    expect(err).toEqual(["Bumbo is running; stop it first: bumbo service stop"]);
     expect(out).toEqual([]);
     expect(code).toBe(1);
   });
@@ -359,6 +530,223 @@ describe("bumbo todo import", () => {
 
     expect(err).toEqual([USAGE]);
     expect(code).toBe(2);
+  });
+});
+
+describe("bumbo supervise", () => {
+  it("kills what an earlier start of it left before it does anything else", async () => {
+    const root = installed();
+    const { host, asked } = notedHost();
+
+    const { code } = await bumbo(root, ["supervise", "v0.2.0"], { host });
+
+    // There is no update to make.
+    expect(code).toBe(0);
+    expect(asked).toEqual([
+      { dir: join(root, "app/state/groups/supervise"), told: [{ said: "endLeft" }] },
+    ]);
+  });
+
+  /** A host that notes each time it is kept awake. */
+  function wakeful() {
+    const { host } = notedHost();
+    const kept = { awake: 0 };
+    const keepAwake = () => {
+      kept.awake++;
+    };
+    return { host: { ...host, keepAwake }, kept };
+  }
+
+  it("makes the update that is recorded when it is given no tag", async () => {
+    const root = installed();
+    // All that is left of this one is to say that it failed.
+    updateIs(root, "running", "5-end");
+
+    const { code, out } = await bumbo(root, ["supervise"], { host: notedHost().host });
+
+    expect(code).toBe(0);
+    expect(out).toEqual([expect.stringContaining("the update to v0.2.0 failed")]);
+    expect(readUpdate(join(root, "app/state"))).toMatchObject({ state: "failed", runs: 1 });
+  });
+
+  it("says that no update is recorded, and ends its job", async () => {
+    const root = installed();
+    const { service } = fakeUnits();
+    const ended = vi.spyOn(service, "ended");
+
+    const { code, out } = await bumbo(root, ["supervise"], { host: notedHost().host, service });
+
+    expect(code).toBe(0);
+    expect(out).toEqual([`${join(root, "app/state")} records no update`]);
+    expect(ended).toHaveBeenCalledOnce();
+  });
+
+  it("refuses two tags", async () => {
+    const { code, err } = await bumbo(installed(), ["supervise", "v0.2.0", "v0.3.0"]);
+
+    expect(code).toBe(2);
+    expect(err).toEqual([USAGE]);
+  });
+
+  it("ends its job once the update has ended, when a signal ends it as any process", async () => {
+    const root = installed();
+    updateIs(root, "checked");
+    const { service } = fakeUnits();
+    const before = process.listenerCount("SIGTERM");
+    let during: number | undefined;
+    service.ended = async () => {
+      during = process.listenerCount("SIGTERM");
+    };
+
+    const { code } = await bumbo(root, ["supervise"], { host: notedHost().host, service });
+
+    expect(code).toBe(0);
+    expect(during).toBe(before);
+  });
+
+  it("exits 75 when its job is not ended, and its next start tries only that again", async () => {
+    const root = installed();
+    updateIs(root, "checked");
+    const before = readUpdate(join(root, "app/state"));
+    const { service } = fakeUnits();
+    const ended = vi
+      .spyOn(service, "ended")
+      .mockRejectedValueOnce(new Error("sudo -n exited 1: a password is required"));
+    const given = { host: notedHost().host, service };
+
+    const first = await bumbo(root, ["supervise"], given);
+    const next = await bumbo(root, ["supervise"], given);
+
+    expect(first.code).toBe(75);
+    expect(first.err).toEqual([
+      "the supervisor unit was not ended, and is tried again: sudo -n exited 1: a password is required",
+    ]);
+    expect(next).toMatchObject({ code: 0, err: [] });
+    expect(ended).toHaveBeenCalledTimes(2);
+    expect(readUpdate(join(root, "app/state"))).toEqual(before);
+  });
+
+  it("keeps the host awake, which no other command does", async () => {
+    const root = installed();
+    const { host, kept } = wakeful();
+
+    await bumbo(root, ["run"], { host });
+    await bumbo(root, ["doctor"], { host });
+    await bumbo(root, ["update", "v0.2.0"], { host });
+    expect(kept.awake).toBe(0);
+
+    await bumbo(root, ["supervise"], { host });
+    expect(kept.awake).toBe(1);
+  });
+});
+
+describe("a command on a Mac", () => {
+  /** A process that leads a group which the live job of `dir` has recorded, as another run of it. */
+  function left(dir: string): { alive(): boolean } {
+    const child = spawn("sleep", ["60"], { detached: true, stdio: "ignore" });
+    onTestFinished(() => {
+      child.kill("SIGKILL");
+    });
+    macosHost("arm64", true)
+      .groups(dir)
+      .started(child.pid as number);
+    return { alive: () => child.exitCode === null && child.signalCode === null };
+  }
+
+  it.each([
+    ["run", "run"],
+    ["supervise", "supervise"],
+  ] as const)(
+    "ends what an earlier start of `bumbo %s` left when launchd starts it, and nothing from a terminal",
+    async (command, dir) => {
+      const root = installed();
+      // Neither command has anything to do.
+      if (command === "run") rmSync(join(root, ".config/bumbo/secrets.env"));
+      const child = left(pathsOf(root).groups[dir]);
+      const host = (managed: boolean): HostSystem => ({
+        ...macosHost("arm64", managed),
+        keepAwake: () => {},
+      });
+
+      await bumbo(root, [command], { host: host(false) });
+      // A kill would have been heard of by then.
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(child.alive()).toBe(true);
+
+      await bumbo(root, [command], { host: host(true) });
+      await vi.waitFor(() => expect(child.alive()).toBe(false));
+    },
+  );
+});
+
+describe("the time before each line of the log", () => {
+  const AT = "2026-12-18T00:00:00.000Z";
+
+  /** `bumbo <args>` in `root`, whose lines go to the console; what the console was given. */
+  async function written(root: string, args: string[], stampsLog: boolean) {
+    const lines: string[] = [];
+    for (const word of ["log", "error"] as const) {
+      vi.spyOn(console, word).mockImplementation((...said) => {
+        lines.push(...format(...said).split("\n"));
+      });
+    }
+    const host = { ...notedHost().host, stampsLog };
+    await bumbo(root, args, {
+      host,
+      out: (line) => console.log(line),
+      err: (line) => console.error(line),
+    });
+    // What comes after the command is not its log.
+    console.log("after");
+    expect(lines.pop()).toBe("after");
+    return lines;
+  }
+
+  it.each([["run"], ["supervise"]])("is put there by `bumbo %s`, its errors too", async (word) => {
+    const root = installed();
+    rmSync(join(root, ".config/bumbo/secrets.env"));
+    if (word === "supervise") {
+      updateIs(root, "running");
+      write(root, "app/state/update.json", "not an update");
+    }
+
+    const lines = await written(root, [word], false);
+
+    expect(lines.length).toBeGreaterThan(0);
+    for (const line of lines) expect(line).toMatch(new RegExp(`^${AT} \\S`));
+  });
+
+  it("is put before every line of a message of several, with what it is given in place", async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, "error").mockImplementation((...said) => {
+      lines.push(...format(...said).split("\n"));
+    });
+
+    const undo = stampConsole(() => new Date(AT));
+    console.error("%s of 100%\nnext", 5);
+    undo();
+    console.error("plain");
+
+    expect(lines).toEqual([`${AT} 5 of 100%`, `${AT} next`, "plain"]);
+  });
+
+  it.each([["run"], ["supervise"]])(
+    "is not put there by `bumbo %s` on a host whose log has it",
+    async (word) => {
+      const root = installed();
+      rmSync(join(root, ".config/bumbo/secrets.env"));
+
+      const lines = await written(root, [word], true);
+
+      expect(lines.length).toBeGreaterThan(0);
+      for (const line of lines) expect(line).not.toContain(AT);
+    },
+  );
+
+  it("is not put there by a command that is typed", async () => {
+    const lines = await written(installed(), ["nothing"], false);
+
+    expect(lines).toEqual(USAGE.split("\n"));
   });
 });
 

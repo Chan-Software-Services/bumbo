@@ -1,0 +1,4 @@
+#!/bin/sh
+# uname(1): the form `-s`.
+[ "$*" = -s ] || exit 64
+echo Darwin

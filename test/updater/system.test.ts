@@ -12,11 +12,13 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
-import { gitSource, programs, systemDisk, systemdService } from "../../src/updater/system.ts";
+import { programs } from "../../src/host/programs.ts";
+import { gitSource, systemDisk } from "../../src/updater/system.ts";
 import { emptyDir } from "../support/home.ts";
 
 const VERSION = "9.9.9";
-const NAME = `node-v${VERSION}-linux-x64`;
+const nameOf = (nodeBuild: string) => `node-v${VERSION}-${nodeBuild}`;
+const NAME = nameOf("linux-x64");
 
 /** A stand-in for a program, which writes its name and what it was run with into where it ran. */
 function stub(path: string): void {
@@ -26,26 +28,32 @@ function stub(path: string): void {
 }
 
 /** A made-up Node as nodejs.org serves it: the address of its directory, and its tarball's sum. */
-function distribution() {
+function distribution(name = NAME) {
   const dir = emptyDir();
   const made = emptyDir();
-  mkdirSync(join(made, NAME, "bin"), { recursive: true });
-  for (const program of ["node", "npm"]) stub(join(made, NAME, "bin", program));
+  mkdirSync(join(made, name, "bin"), { recursive: true });
+  for (const program of ["node", "npm"]) stub(join(made, name, "bin", program));
   mkdirSync(join(dir, `v${VERSION}`));
-  const tarball = join(dir, `v${VERSION}`, `${NAME}.tar.gz`);
-  execFileSync("tar", ["-czf", tarball, "-C", made, NAME]);
+  const tarball = join(dir, `v${VERSION}`, `${name}.tar.gz`);
+  execFileSync("tar", ["-czf", tarball, "-C", made, name]);
   const sha256 = createHash("sha256").update(readFileSync(tarball)).digest("hex");
   return { url: pathToFileURL(dir).href, sha256 };
 }
 
-/** A release that pins the made-up Node, on a host that has `runtime` beside its releases. */
-function release(sha256: string) {
+/**
+ * A release that pins the made-up Node, by the sum of its Linux x64 build and by `others`, on a host
+ * that has `runtime` beside its releases.
+ */
+function release(sha256: string, others: Record<string, string> = {}) {
   const root = emptyDir();
   const dir = join(root, "releases/v0.3.0");
   const runtime = join(root, "runtime");
   mkdirSync(join(dir, "deploy"), { recursive: true });
   mkdirSync(runtime);
-  const pins = { node: { version: VERSION, sha256 }, opencode: { tag: "v1.0.0", sha256 } };
+  const pins = {
+    node: { version: VERSION, sha256, ...others },
+    opencode: { tag: "v1.0.0", sha256 },
+  };
   writeFileSync(join(dir, "deploy/pins.json"), JSON.stringify(pins));
   return { dir, runtime };
 }
@@ -57,7 +65,7 @@ describe("what a release runs on", () => {
   it("is installed with the Node the release pins, fetched when the host has none of it", async () => {
     const { url, sha256 } = distribution();
     const { dir, runtime } = release(sha256);
-    const source = gitSource(() => "no repository", runtime, programs(), url);
+    const source = gitSource(() => "no repository", runtime, programs(), { dist: url });
 
     await source.install(dir, never());
 
@@ -65,10 +73,23 @@ describe("what a release runs on", () => {
     expect(ran(dir)).toEqual(["npm ci --omit=dev"]);
   });
 
+  it("is installed with the build of the Node for the host's kind, by that build's sum", async () => {
+    const nodeBuild = "darwin-arm64";
+    const { url, sha256 } = distribution(nameOf(nodeBuild));
+    const { dir, runtime } = release("0".repeat(64), { "sha256-darwin-arm64": sha256 });
+    const at = { dist: url, nodeBuild };
+    const source = gitSource(() => "no repository", runtime, programs(), at);
+
+    await source.install(dir, never());
+
+    expect(readdirSync(runtime)).toEqual([nameOf(nodeBuild)]);
+    expect(ran(dir)).toEqual(["npm ci --omit=dev"]);
+  });
+
   it("is not installed with a Node whose tarball is not the pinned one", async () => {
     const { url } = distribution();
     const { dir, runtime } = release("0".repeat(64));
-    const source = gitSource(() => "no repository", runtime, programs(), url);
+    const source = gitSource(() => "no repository", runtime, programs(), { dist: url });
 
     await expect(source.install(dir, never())).rejects.toThrow(
       /^Node 9\.9\.9's tarball has sha256 [0-9a-f]{64}, but deploy\/pins\.json says 0{64}$/,
@@ -83,7 +104,7 @@ describe("what a release runs on", () => {
     const { dir, runtime } = release(sha256);
     mkdirSync(join(runtime, `${NAME}.partial`, NAME, "bin"), { recursive: true });
     writeFileSync(join(runtime, `${NAME}.partial`, NAME, "bin/npm"), "half of npm");
-    const source = gitSource(() => "no repository", runtime, programs(), url);
+    const source = gitSource(() => "no repository", runtime, programs(), { dist: url });
 
     await source.install(dir, never());
 
@@ -95,7 +116,9 @@ describe("what a release runs on", () => {
     const { dir, runtime } = release("0".repeat(64));
     mkdirSync(join(runtime, NAME, "bin"), { recursive: true });
     for (const program of ["node", "npm"]) stub(join(runtime, NAME, "bin", program));
-    const source = gitSource(() => "no repository", runtime, programs(), "file:///nowhere");
+    const source = gitSource(() => "no repository", runtime, programs(), {
+      dist: "file:///nowhere",
+    });
 
     await source.install(dir, never());
     await source.opencode(dir, never());
@@ -105,7 +128,9 @@ describe("what a release runs on", () => {
 
   it("is not fetched for a release that pins no Node", async () => {
     const { dir, runtime } = release("not a sum");
-    const source = gitSource(() => "no repository", runtime, programs(), "file:///nowhere");
+    const source = gitSource(() => "no repository", runtime, programs(), {
+      dist: "file:///nowhere",
+    });
 
     await expect(source.install(dir, never())).rejects.toThrow(
       `${dir}/deploy/pins.json pins no Node`,
@@ -208,79 +233,5 @@ describe("the restore marker of a database", () => {
     systemDisk().marker(file);
 
     expect(readFileSync(file).equals(before)).toBe(true);
-  });
-});
-
-/** The controller over made-up programs, which answer with `says` and record what they are asked. */
-function controller(says: (command: string, args: string[]) => string = () => "") {
-  const asked: string[][] = [];
-  const service = systemdService(
-    {
-      run: async (command, args) => {
-        asked.push([command, ...args]);
-        return says(command, args);
-      },
-      kill: () => {},
-    },
-    "/home/bumbo/app/releases",
-  );
-  return { service, asked };
-}
-
-describe("the service's controller", () => {
-  it("kills the unit's processes with SIGKILL, as the user's systemd has it", async () => {
-    const { service, asked } = controller();
-
-    await service.kill(never());
-
-    expect(asked).toEqual([["systemctl", "--user", "kill", "--signal=SIGKILL", "bumbo.service"]]);
-  });
-
-  it("starts an update's supervisor unit from the release the update began on", async () => {
-    const { service, asked } = controller();
-
-    await service.startUnit("v0.3.0", "v0.1.0", never());
-
-    expect(asked).toEqual([
-      [
-        "systemd-run",
-        "--user",
-        "--unit=bumbo-update-v0.3.0",
-        "--collect",
-        "-p",
-        "Restart=on-failure",
-        "-p",
-        "RestartSec=10",
-        "/home/bumbo/app/releases/v0.1.0/bin/bumbo",
-        "supervise",
-        "v0.3.0",
-      ],
-    ]);
-  });
-
-  it("takes a supervisor unit for loaded when systemd says so", async () => {
-    const { service, asked } = controller(() => "loaded\n");
-
-    expect(await service.unitLoaded("v0.3.0", never())).toBe(true);
-    expect(asked).toEqual([
-      ["systemctl", "--user", "show", "-p", "LoadState", "--value", "bumbo-update-v0.3.0"],
-    ]);
-  });
-
-  it.each(["not-found", "masked", "error"])(
-    "takes a supervisor unit that systemd says is %s for not loaded",
-    async (state) => {
-      const { service } = controller(() => `${state}\n`);
-
-      expect(await service.unitLoaded("v0.3.0", never())).toBe(false);
-    },
-  );
-
-  it("does not guess at a supervisor unit when systemd says nothing of it", async () => {
-    const { service } = controller(() => "\n");
-
-    await expect(service.unitLoaded("v0.3.0", never())).rejects.toThrow(
-      "systemd did not say whether bumbo-update-v0.3.0 is loaded",
-    );
   });
 });

@@ -4,6 +4,7 @@
 import { spawn } from "node:child_process";
 import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
+import type { ProcessGroups } from "../host/port.ts";
 import { HarnessError } from "./port.ts";
 
 /** What every harness runs with: neither CLI updates itself nor calls home. */
@@ -74,12 +75,16 @@ export interface Command {
 }
 
 /**
- * Runs a command in a process group of its own, and kills the whole group when it takes too long.
- * It rejects only when the command cannot be started.
+ * Runs a command in a process group of its own, which `groups` is told of, and kills the whole
+ * group when it takes too long. It rejects only when the command cannot be started.
  */
-function execute({ command, args, cwd, env, input, timeoutMs }: Command): Promise<Exit> {
+function execute(
+  { command, args, cwd, env, input, timeoutMs }: Command,
+  groups?: ProcessGroups,
+): Promise<Exit> {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, { cwd, env, detached: true });
+    if (child.pid !== undefined) groups?.started(child.pid);
     let stdout = "";
     let stderr = "";
     let timedOut = false;
@@ -108,6 +113,7 @@ function execute({ command, args, cwd, env, input, timeoutMs }: Command): Promis
     });
     child.on("close", (code) => {
       clearTimeout(timer);
+      if (child.pid !== undefined) groups?.ended(child.pid);
       resolve({ code, stdout, stderr, timedOut });
     });
     // A command that ends without reading leaves this write nowhere to go, which its exit reports.
@@ -117,8 +123,12 @@ function execute({ command, args, cwd, env, input, timeoutMs }: Command): Promis
 }
 
 /** Runs the process of one turn of `harness`. A run that did not finish is the port's error. */
-export async function executeTurn(harness: string, command: Command): Promise<Exit> {
-  const exit = await execute(command).catch((error: Error) => {
+export async function executeTurn(
+  harness: string,
+  command: Command,
+  groups?: ProcessGroups,
+): Promise<Exit> {
+  const exit = await execute(command, groups).catch((error: Error) => {
     throw new HarnessError("unavailable", `${harness} did not start: ${error.message}`);
   });
   if (exit.timedOut) throw new HarnessError("timeout");

@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  The supervisor of Bumbo's updates on a Mac. It runs the release that app/supervisor names, reads
+  the update's tag from the update's record, and unloads itself when its work is done. The install
+  copies it to /Library/Bumbo/, where launchd does not look at boot: Bumbo loads it.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.chan-software-services.bumbo.supervisor</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/bumbo/app/supervisor/bin/bumbo</string>
+    <string>supervise</string>
+  </array>
+  <key>UserName</key>
+  <string>bumbo</string>
+  <key>WorkingDirectory</key>
+  <string>/Users/bumbo</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>HOME</key>
+    <string>/Users/bumbo</string>
+    <key>USER</key>
+    <string>bumbo</string>
+    <key>LOGNAME</key>
+    <string>bumbo</string>
+    <key>SHELL</key>
+    <string>/bin/bash</string>
+    <key>PATH</key>
+    <string>/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+  <key>KeepAlive</key>
+  <true/>
+  <key>ThrottleInterval</key>
+  <integer>10</integer>
+  <key>ExitTimeOut</key>
+  <integer>90</integer>
+  <key>StandardOutPath</key>
+  <string>/Library/Logs/Bumbo/supervisor.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Library/Logs/Bumbo/supervisor.log</string>
+</dict>
+</plist>

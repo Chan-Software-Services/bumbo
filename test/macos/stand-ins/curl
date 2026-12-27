@@ -1,0 +1,13 @@
+#!/bin/sh
+# curl(1), the real one, whose own answer to an option it does not know this keeps. Only the
+# address of the Mac's Node leads to the archive that the container has in its place.
+for given; do
+  shift
+  case "$given" in
+    https://nodejs.org/dist/v*/node-v*-darwin-arm64.tar.gz)
+      given="file:///opt/stand-in/archives/${given##*/}"
+      ;;
+  esac
+  set -- "$@" "$given"
+done
+exec /opt/stand-in/ubuntu/curl "$@"

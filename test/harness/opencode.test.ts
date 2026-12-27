@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   existsSync,
@@ -7,21 +7,25 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
-import { fetchOpencode } from "../../scripts/fetch-opencode.ts";
+import { fetchOpencode, opencodePin } from "../../scripts/fetch-opencode.ts";
 import { fakeDoor } from "../../src/door/fake.ts";
 import { startBumbo } from "../../src/engine/bumbo.ts";
 import { type OpencodePaths, opencodeHarness } from "../../src/harness/opencode/opencode.ts";
 import { openHome } from "../../src/home/home.ts";
+import type { ProcessGroups } from "../../src/host/port.ts";
+import { thisHost } from "../../src/host/this-host.ts";
 import { harnessContract } from "../contract/harness.ts";
 import { answeringChecks, say, texts } from "../support/bumbo.ts";
 import { fakeClock } from "../support/clock.ts";
 import { DANIEL } from "../support/daniel.ts";
+import { notedGroups, oneProgram } from "../support/groups.ts";
 import { emptyDir, freshHome } from "../support/home.ts";
 import { answeringLate } from "../support/late-server.ts";
 import { scriptedOpencode } from "../support/opencode.ts";
@@ -351,8 +355,12 @@ describe("what OpenCode's answer means", () => {
     };
   }
 
-  const ask = (paths: OpencodePaths) =>
-    opencodeHarness(paths)(openHome(freshHome()).settings).runJob({
+  const ask = (paths: OpencodePaths, groups?: ProcessGroups) =>
+    opencodeHarness(
+      paths,
+      undefined,
+      groups,
+    )(openHome(freshHome()).settings).runJob({
       instructions: "You are Bumbo.",
       message: "hello",
       tools: { url: "http://127.0.0.1:9/mcp", token: "made-up" },
@@ -365,6 +373,14 @@ describe("what OpenCode's answer means", () => {
     type: "text",
     sessionID: "ses_1",
     part: { type: "text", messageID, text },
+  });
+
+  test("the host's process groups are told of a turn's as it starts and as it ends", async () => {
+    const groups = notedGroups();
+
+    await ask(saying([part("msg_1", "Added.")], 0, true), groups);
+
+    expect(groups.told).toEqual(oneProgram(groups));
   });
 
   test("the reply is the words of the last message that has any", async () => {
@@ -447,6 +463,26 @@ async function releases(body: Buffer): Promise<{ url: string; asked: string[] }>
 
 const sha = (body: Buffer) => createHash("sha256").update(body).digest("hex");
 
+/** A pin of the made-up release whose download is `body`. */
+const pinOf = (body: Buffer, archive = "opencode-made-up.tar.gz") => ({
+  tag: "v9.9.9",
+  archive,
+  sha256: sha(body),
+});
+
+/** A zip file with one entry, `opencode`, that holds "a made-up binary" and may be run. */
+const ZIP = Buffer.from(
+  "UEsDBBQAAAAAAAAAIVwpFpoFEAAAABAAAAAIAAAAb3BlbmNvZGVhIG1hZGUtdXAgYmluYXJ5UEsBAhQDFAAAAAAAAAAhXCkWmgUQAAAAEAAAAAgAAAAAAAAAAAAAAO2BAAAAAG9wZW5jb2RlUEsFBgAAAAABAAEANgAAADYAAAAAAA==",
+  "base64",
+);
+
+/** The name of a `tar` on this host that reads zip files too, as a Mac's own does. */
+const zipReader = ["tar", "bsdtar"].find((name) => {
+  const zip = join(emptyDir(), "release.zip");
+  writeFileSync(zip, ZIP);
+  return spawnSync(name, ["-tf", zip]).status === 0;
+});
+
 describe("fetching the pinned OpenCode", () => {
   test("refuses a download that is not the pinned one, naming both sums", async () => {
     const body = Buffer.from("not the release");
@@ -454,11 +490,11 @@ describe("fetching the pinned OpenCode", () => {
     const pinned = "a".repeat(64);
     const into = join(emptyDir(), "opencode");
 
-    const fetched = fetchOpencode({ tag: "v9.9.9", sha256: pinned }, into, served.url);
+    const fetched = fetchOpencode({ ...pinOf(body), sha256: pinned }, into, served.url);
 
     await expect(fetched).rejects.toThrow(sha(body));
     await expect(fetched).rejects.toThrow(pinned);
-    expect(served.asked).toEqual(["/v9.9.9/opencode-linux-x64.tar.gz"]);
+    expect(served.asked).toEqual(["/v9.9.9/opencode-made-up.tar.gz"]);
     expect(existsSync(join(into, "opencode"))).toBe(false);
   });
 
@@ -468,7 +504,7 @@ describe("fetching the pinned OpenCode", () => {
     execFileSync("tar", ["-czf", "release.tar.gz", "opencode"], { cwd: packed });
     const body = readFileSync(join(packed, "release.tar.gz"));
     const served = await releases(body);
-    const pin = { tag: "v9.9.9", sha256: sha(body) };
+    const pin = pinOf(body);
     const into = join(emptyDir(), "vendor", "opencode");
 
     const binary = await fetchOpencode(pin, into, served.url);
@@ -486,7 +522,7 @@ describe("fetching the pinned OpenCode", () => {
     execFileSync("tar", ["-czf", "release.tar.gz", "opencode"], { cwd: packed });
     const body = readFileSync(join(packed, "release.tar.gz"));
     const served = await releases(body);
-    const pin = { tag: "v9.9.9", sha256: sha(body) };
+    const pin = pinOf(body);
     const into = join(emptyDir(), "opencode");
     const binary = await fetchOpencode(pin, into, served.url);
     writeFileSync(binary, "changed where it lies");
@@ -496,4 +532,38 @@ describe("fetching the pinned OpenCode", () => {
     expect(readFileSync(binary, "utf8")).toBe("a made-up binary");
     expect(served.asked).toHaveLength(2);
   });
+
+  test.skipIf(!zipReader)("unpacks a zip archive too, with a `tar` that reads one", async () => {
+    // First on the PATH, as `tar`: the reader this host has may go by another name.
+    const programs = emptyDir();
+    const reader = execFileSync("sh", ["-c", `command -v ${zipReader}`], { encoding: "utf8" });
+    symlinkSync(reader.trim(), join(programs, "tar"));
+    vi.stubEnv("PATH", `${programs}:${process.env.PATH}`);
+    const served = await releases(ZIP);
+    const into = join(emptyDir(), "opencode");
+
+    const binary = await fetchOpencode(pinOf(ZIP, "opencode-made-up.zip"), into, served.url);
+
+    expect(readFileSync(binary, "utf8")).toBe("a made-up binary");
+    expect(mode(binary) & 0o100).toBe(0o100);
+    expect(served.asked).toEqual(["/v9.9.9/opencode-made-up.zip"]);
+  });
+
+  test.each([
+    ["linux", "x64", "opencode-linux-x64.tar.gz", "sha256"],
+    ["darwin", "arm64", "opencode-darwin-arm64.zip", "sha256-darwin-arm64"],
+    // The baseline build runs on processors without AVX2 too.
+    ["darwin", "x64", "opencode-darwin-x64-baseline.zip", "sha256-darwin-x64"],
+  ] as const)(
+    "is of the archive for %s %s, by that archive's sum",
+    (platform, arch, archive, key) => {
+      const file = new URL("../../deploy/pins.json", import.meta.url);
+      const { opencode } = JSON.parse(readFileSync(file, "utf8"));
+
+      const pin = opencodePin(thisHost(platform, arch));
+
+      expect(pin).toEqual({ tag: opencode.tag, archive, sha256: opencode[key] });
+      expect(pin.sha256).toMatch(/^[0-9a-f]{64}$/);
+    },
+  );
 });

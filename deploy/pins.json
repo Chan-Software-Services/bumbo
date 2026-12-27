@@ -1,10 +1,14 @@
 {
   "node": {
     "version": "24.24.0",
-    "sha256": "dde10a3a9dc4b3a942ecd0aef322dd9ed3ad869eebe7988cfba8101efd6ea937"
+    "sha256": "dde10a3a9dc4b3a942ecd0aef322dd9ed3ad869eebe7988cfba8101efd6ea937",
+    "sha256-darwin-arm64": "a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14",
+    "sha256-darwin-x64": "584e8ea7a28ae61bd74d550c23883026b6febf7c0def35588a0ff62128875272"
   },
   "opencode": {
     "tag": "v2.6.3",
-    "sha256": "26959fd66d96c5d9241d308725a98abfdece1937174198f5a400418b2f4a7d30"
+    "sha256": "26959fd66d96c5d9241d308725a98abfdece1937174198f5a400418b2f4a7d30",
+    "sha256-darwin-arm64": "71c7051112ad19fe2d4ed7c4351fe5c77180a74cbe69372ab43ab3c65dfedf4e",
+    "sha256-darwin-x64": "47cbfbe7d9dd488b2b1d0aa163283609e73f6baa1dea13e9223a7a89f01c4249"
   }
 }

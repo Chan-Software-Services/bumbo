@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { type DiscordDoorOptions, discordDoor } from "../door/discord/discord.ts";
 import { inviteUrl } from "../door/discord/invite.ts";
 import type { Door } from "../door/port.ts";
-import { startBumbo } from "../engine/bumbo.ts";
+import { type Bumbo, startBumbo } from "../engine/bumbo.ts";
 import { type Clock, systemClock } from "../engine/clock.ts";
 import { releaseRoot } from "../engine/release.ts";
 import { claudeCodeHarness } from "../harness/claude-code/claude-code.ts";
@@ -13,17 +13,21 @@ import { opencodeHarness } from "../harness/opencode/opencode.ts";
 import type { HarnessFactory } from "../harness/port.ts";
 import { assertHome, type Home, openHome } from "../home/home.ts";
 import type { Settings } from "../home/settings.ts";
+import type { HostSystem, ProcessGroups, ServiceController } from "../host/port.ts";
+import { programs } from "../host/programs.ts";
+import { thisHost } from "../host/this-host.ts";
 import { openStore, type Store, StoreHeld } from "../store/store.ts";
 import { openTodo } from "../todo/todo.ts";
 import { beginUpdate } from "../updater/begin.ts";
 import { followUpdate } from "../updater/follow.ts";
 import { gitHubApi } from "../updater/github.ts";
-import type { ServiceController } from "../updater/port.ts";
+import { limited, MANAGER_ANSWERS_IN, said } from "../updater/start.ts";
 import { supervise } from "../updater/supervisor.ts";
-import { programs, releaseRepo, systemdService, systemHost } from "../updater/system.ts";
+import { releaseRepo, systemHost } from "../updater/system.ts";
 import { readUpdate, type Update } from "../updater/update.ts";
 import { doctor } from "./doctor.ts";
 import { type Paths, pathsOf } from "./paths.ts";
+import { stampConsole } from "./stamp.ts";
 
 /** What a command is run in: the host's, unless a test gives its own. */
 export interface Surroundings {
@@ -42,46 +46,73 @@ export interface Surroundings {
   rest?: string;
   /** The address of GitHub's API, for a test's stand-in. */
   github?: string;
-  /** The service controller `update` starts the supervisor unit through, for a test's stand-in. */
+  /** The kind of system the command runs on, for a test's stand-in. */
+  host?: HostSystem;
+  /** The service controller the commands work through, for a test's stand-in. */
   service?: ServiceController;
   /** How long `update` waits on the update lock, which a test shortens. */
   lockWaitMs?: number;
 }
 
 const USAGE = `Usage:
-  bumbo run                 runs Bumbo, as its service does
-  bumbo todo import <file>  fills an empty list from the one kept by hand
-  bumbo invite-url          prints the link that invites the bot to a server
-  bumbo doctor              checks that the host is as the install leaves it
-  bumbo update <tag>        updates Bumbo to the release <tag>, saying the steps it sees
-  bumbo supervise <tag>     makes the update to <tag> that is under way, as its unit does`;
+  bumbo run                                  runs Bumbo, as its service does
+  bumbo service <start|stop|restart|status>  starts, stops or restarts Bumbo, or says whether it runs
+  bumbo todo import <file>                   fills an empty list from the one kept by hand
+  bumbo invite-url                           prints the link that invites the bot to a server
+  bumbo doctor                               checks that the host is as the install leaves it
+  bumbo update <tag>                         updates Bumbo to the release <tag>, saying the steps it sees
+  bumbo supervise [<tag>]                    makes the update that is under way, to <tag> if given, as its unit does`;
 
 /** A line of `KEY=value`, whose value may be in quotes. */
 const ASSIGNMENT = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/;
 
-/** The value of `key` in the secrets file, which is read into memory and put nowhere else. */
-function secret(file: string, key: string): string {
+/** Each assignment of the secrets file, in its order; undefined when there is no file. */
+function assignments(file: string): [name: string, value: string][] | undefined {
   let content: string;
   try {
     content = readFileSync(file, "utf8");
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    throw new Error(`${file}: ${key}: the file is missing`);
+    return undefined;
   }
-  for (const line of content.split("\n")) {
+  return content.split("\n").flatMap((line): [string, string][] => {
     const [, name, written = ""] = ASSIGNMENT.exec(line) ?? [];
-    if (name !== key) continue;
     const value = /^(["'])(.*)\1$/.exec(written)?.[2] ?? written;
-    if (value) return value;
-  }
-  throw new Error(`${file}: ${key}: it is not set`);
+    return name ? [[name, value]] : [];
+  });
 }
 
-/** The harnesses a release pins: its own `claude`, and the OpenCode fetched beside it. */
-export function pinnedHarness({ turns, sessions }: Paths, clock: Clock): HarnessFactory {
+/** The value of `key` in the secrets file, where an empty one is none. */
+function secret(file: string, key: string): string {
+  const assigned = assignments(file);
+  if (!assigned) throw new Error(`${file}: ${key}: the file is missing`);
+  const [, value] = assigned.find(([name, value]) => name === key && value) ?? [];
+  if (value === undefined) throw new Error(`${file}: ${key}: it is not set`);
+  return value;
+}
+
+/**
+ * Puts what the secrets file sets into this process's environment, where a harness finds a login of
+ * its own. What the environment has already stays, and of a name set twice the last value counts, as
+ * with the service manager, which may have read the file before.
+ */
+function takeSecrets(file: string): void {
+  const values = Object.fromEntries(assignments(file) ?? []);
+  Object.assign(process.env, { ...values, ...process.env });
+}
+
+/**
+ * The harnesses a release pins: its own `claude`, and the OpenCode fetched beside it. Both tell
+ * `groups` of the process groups they start.
+ */
+export function pinnedHarness(
+  { turns, sessions }: Paths,
+  clock: Clock,
+  groups: ProcessGroups,
+): HarnessFactory {
   const release = releaseRoot();
   const claude = join(release, "node_modules/.bin/claude");
-  const claudeCode = claudeCodeHarness({ binary: claude, turns });
+  const claudeCode = claudeCodeHarness({ binary: claude, turns }, groups);
   const opencode = opencodeHarness(
     {
       binary: join(release, "vendor/opencode/opencode"),
@@ -90,6 +121,7 @@ export function pinnedHarness({ turns, sessions }: Paths, clock: Clock): Harness
       databases: sessions.opencode,
     },
     () => clock.now(),
+    groups,
   );
   return Object.assign(
     (settings: Settings) => (settings.harness === "opencode" ? opencode : claudeCode)(settings),
@@ -98,7 +130,7 @@ export function pinnedHarness({ turns, sessions }: Paths, clock: Clock): Harness
   );
 }
 
-/** A door whose failure to connect is said as systemd's journal is read for it. */
+/** A door whose failure to connect is said as the service's log is read for it. */
 function loggingIn(door: Door): Door {
   return {
     ...door,
@@ -112,17 +144,52 @@ function loggingIn(door: Door): Door {
   };
 }
 
-/** Resolves when systemd, or a terminal, tells the process to stop. */
+/** Resolves when the service manager, or a terminal, tells the process to stop. */
 function signalled(): Promise<void> {
   return new Promise((resolve) => {
     for (const signal of ["SIGTERM", "SIGINT"] as const) process.once(signal, () => resolve());
   });
 }
 
+/** Does `work`, during which any of `signals` ends the process at once, by `end`. */
+async function endedBy<T>(
+  signals: readonly NodeJS.Signals[],
+  end: () => never,
+  work: () => Promise<T>,
+): Promise<T> {
+  for (const signal of signals) process.on(signal, end);
+  try {
+    return await work();
+  } finally {
+    for (const signal of signals) process.off(signal, end);
+  }
+}
+
+/** Starts Bumbo, and lets what is under way end when told to stop once it has started. */
 async function run(at: Surroundings): Promise<number> {
+  // A start may wait for as long as Discord cannot be reached, so nothing of it is waited for.
+  const { bumbo, stopped } = await endedBy(
+    ["SIGTERM", "SIGINT"],
+    () => process.exit(0),
+    async () => {
+      const bumbo = await starting(at);
+      // Listened for before `endedBy` stops listening, so that no signal falls between the two.
+      return { bumbo, stopped: at.stop() };
+    },
+  );
+  const restart = await Promise.race([bumbo.restart.then(() => true), stopped.then(() => false)]);
+  await bumbo.close();
+  return restart ? STOPPED : 0;
+}
+
+async function starting(at: Surroundings): Promise<Bumbo> {
   const paths = pathsOf(at.root);
+  const system = at.host ?? thisHost();
+  const groups = system.groups(paths.groups.run);
+  groups.endLeft();
   const token = secret(paths.secrets, "DISCORD_TOKEN");
-  const bumbo = await startBumbo({
+  takeSecrets(paths.secrets);
+  return startBumbo({
     homeDir: paths.home,
     door: (home) =>
       loggingIn(
@@ -133,17 +200,14 @@ async function run(at: Surroundings): Promise<number> {
           rest: at.rest,
         }),
       ),
-    harnessFactory: at.harnessFactory ?? pinnedHarness(paths, at.clock),
+    harnessFactory: at.harnessFactory ?? pinnedHarness(paths, at.clock, groups),
     sessions: paths.sessions,
     state: paths.state,
     current: paths.current,
-    service: at.service ?? systemdService(programs(), paths.releases),
+    service: at.service ?? system.service(programs(groups), paths),
     github: (repo) => gitHubApi(repo, { api: at.github }),
     clock: at.clock,
   });
-  const restart = await Promise.race([bumbo.restart.then(() => true), at.stop().then(() => false)]);
-  await bumbo.close();
-  return restart ? STOPPED : 0;
 }
 
 /** Thrown with words for the one who ran the command, which exits 1 saying them. */
@@ -161,9 +225,7 @@ function withStore<T>(paths: Paths, work: (home: Home) => T): T {
     store = openStore(paths.home);
   } catch (error) {
     if (!(error instanceof StoreHeld)) throw error;
-    throw new Refused(
-      "Bumbo is running; stop it first: sudo systemctl --user -M bumbo@ stop bumbo.service",
-    );
+    throw new Refused("Bumbo is running; stop it first: bumbo service stop");
   }
   try {
     return work(openHome(paths.home));
@@ -212,6 +274,37 @@ function underWay(update: Update | undefined, tag: string): Update | undefined {
   );
 }
 
+/** The service controller a command run from a terminal asks. */
+const controller = (at: Surroundings) =>
+  at.service ?? (at.host ?? thisHost()).service(programs(), pathsOf(at.root));
+
+/** What `bumbo service <word>` says once the service manager has done `word`. */
+const DONE = {
+  start: "Bumbo is started.",
+  stop: "Bumbo is stopped.",
+  restart: "Bumbo is restarted.",
+} as const;
+
+/** Has the service manager do `word` to the service, which has failed when it takes too long. */
+async function manageService(at: Surroundings, word: keyof typeof DONE): Promise<number> {
+  const service = controller(at);
+  await limited(at.clock, MANAGER_ANSWERS_IN, `the ${word} of the service`, (signal) =>
+    service[word](signal),
+  );
+  at.out(DONE[word]);
+  return 0;
+}
+
+/** Says whether the service runs, by its exit status too. */
+async function serviceStatus(at: Surroundings): Promise<number> {
+  const service = controller(at);
+  const active = await limited(at.clock, MANAGER_ANSWERS_IN, "the look at the service", (signal) =>
+    service.active(signal),
+  );
+  at.out(active ? "Bumbo is running." : "Bumbo is stopped.");
+  return active ? 0 : 1;
+}
+
 /** Begins the update to `tag`, unless it is under way already, and follows it to its end. */
 async function update(at: Surroundings, tag: string): Promise<number> {
   const paths = pathsOf(at.root);
@@ -233,8 +326,11 @@ async function update(at: Surroundings, tag: string): Promise<number> {
     // One that began while GitHub was asked is followed or refused, as one found at the start.
     if (begun.outcome === "running") underWay(begun.update, tag);
   }
-  const service = at.service ?? systemdService(programs(), paths.releases);
-  const ended = await followUpdate(paths, tag, { service, clock: at.clock, say: at.out });
+  const ended = await followUpdate(paths, tag, {
+    service: controller(at),
+    clock: at.clock,
+    say: at.out,
+  });
   if (ended.state === "checked") {
     at.out(`the update to ${tag} is made`);
     return 0;
@@ -243,23 +339,40 @@ async function update(at: Surroundings, tag: string): Promise<number> {
   return 1;
 }
 
-/** The exit status that has systemd start the unit again: it was told to stop, not done. */
+/** The exit status that has the service manager start the job again: it was told to stop, not done. */
 const STOPPED = 75;
 
-/** Makes the update to `tag`, and exits at once when told to stop: every start of it is a resume. */
-async function superviseUpdate(at: Surroundings, tag: string): Promise<number> {
-  const { host, kill } = systemHost(pathsOf(at.root), at.out);
-  const stopped = () => {
-    kill();
-    process.exit(STOPPED);
-  };
-  const signals = ["SIGTERM", "SIGINT", "SIGHUP"] as const;
-  for (const signal of signals) process.on(signal, stopped);
+/**
+ * Makes the update under way, which is to `tag` when one is given, and exits at once when told to
+ * stop: every start of it is a resume. Its work done, it has the service manager not start it again.
+ */
+async function superviseUpdate(at: Surroundings, tag?: string): Promise<number> {
+  const paths = pathsOf(at.root);
+  const system = at.host ?? thisHost();
+  const groups = system.groups(paths.groups.supervise);
+  groups.endLeft();
+  system.keepAwake();
+  const started = programs(groups);
+  const own = systemHost(paths, at.out, system, started);
+  const host = { ...own, service: at.service ?? own.service };
+  const code = await endedBy(
+    ["SIGTERM", "SIGINT", "SIGHUP"],
+    () => {
+      started.kill();
+      process.exit(STOPPED);
+    },
+    () => supervise(tag, paths, host),
+  );
   try {
-    return await supervise(tag, pathsOf(at.root), host);
-  } finally {
-    for (const signal of signals) process.off(signal, stopped);
+    // The service manager may end this process with its job, so nothing listens for that any more.
+    await limited(at.clock, MANAGER_ANSWERS_IN, "the end of the supervisor unit", (signal) =>
+      host.service.ended(signal),
+    );
+  } catch (error) {
+    at.err(`the supervisor unit was not ended, and is tried again: ${said(error)}`);
+    return STOPPED;
   }
+  return code;
 }
 
 /** Runs `bumbo <args>` and returns its exit status. */
@@ -273,23 +386,37 @@ export async function main(args: string[], given: Partial<Surroundings> = {}): P
     stop: signalled,
     ...given,
   };
+  const [command, ...rest] = args;
+  let unstamped: (() => void) | undefined;
   try {
-    const [command, ...rest] = args;
+    // What these two write is the log of a job, which some hosts keep without its time.
+    if ((command === "run" || command === "supervise") && !(at.host ?? thisHost()).stampsLog) {
+      unstamped = stampConsole(() => at.clock.now());
+    }
     if (command === "run" && rest.length === 0) return await run(at);
     if (command === "todo" && rest[0] === "import" && rest.length === 2) {
       return importTodo(at, rest[1] as string);
     }
     if (command === "invite-url" && rest.length === 0) return await invite(at);
-    if (command === "doctor" && rest.length === 0) return doctor(pathsOf(at.root), at.out);
-    if (command === "update" && rest.length === 1) return await update(at, rest[0] as string);
-    if (command === "supervise" && rest.length === 1) {
-      return await superviseUpdate(at, rest[0] as string);
+    if (command === "doctor" && rest.length === 0) {
+      return doctor(pathsOf(at.root), at.host ?? thisHost(), at.out);
     }
+    if (command === "service" && rest.length === 1) {
+      const [word] = rest;
+      if (word === "start" || word === "stop" || word === "restart") {
+        return await manageService(at, word);
+      }
+      if (word === "status") return await serviceStatus(at);
+    }
+    if (command === "update" && rest.length === 1) return await update(at, rest[0] as string);
+    if (command === "supervise" && rest.length <= 1) return await superviseUpdate(at, rest[0]);
     at.err(USAGE);
     return 2;
   } catch (error) {
     at.err((error as Error).message);
     return 1;
+  } finally {
+    unstamped?.();
   }
 }
 

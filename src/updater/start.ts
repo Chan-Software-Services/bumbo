@@ -1,9 +1,10 @@
 // One start of the supervisor on an update, and what its steps and its rollback are made with.
-import { readlinkSync, renameSync, rmSync, symlinkSync } from "node:fs";
+import { readlinkSync, renameSync, rmSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { Paths } from "../cli/paths.ts";
 import type { Clock } from "../engine/clock.ts";
-import type { Host, ServiceController } from "./port.ts";
+import type { ServiceController } from "../host/port.ts";
+import type { Host } from "./port.ts";
 import { type Step, type Update, writeUpdate } from "./update.ts";
 
 export const MINUTE = 60_000;
@@ -94,14 +95,6 @@ export function linked(link: string): string | undefined {
   }
 }
 
-/** Points the link at the release, in one rename. */
-export function point(link: string, release: string): void {
-  const next = `${link}.new`;
-  rmSync(next, { force: true });
-  symlinkSync(release, next);
-  renameSync(next, link);
-}
-
 /** Removes the `-wal` and `-shm` beside a database's file. */
 export function removeWal(database: string): void {
   for (const suffix of ["-wal", "-shm"]) rmSync(database + suffix, { force: true });
@@ -145,21 +138,31 @@ export async function copyWhole(
   }
 }
 
-/** How long systemd is given to answer one thing asked of it. */
-export const SYSTEMD_ANSWERS_IN = 2 * MINUTE;
+/** How long the service manager is given to answer one thing asked of it. */
+export const MANAGER_ANSWERS_IN = 2 * MINUTE;
 
-/** Asks systemd one thing of the service, `what`, and gives it two minutes to answer. */
+/** Asks one thing of the service, `what`, and gives its manager two minutes to answer. */
 export function ask<T>(
   start: Start,
   what: string,
   of: (service: ServiceController, signal: AbortSignal) => Promise<T>,
 ): Promise<T> {
-  return start.limited(SYSTEMD_ANSWERS_IN, what, (signal) => of(start.host.service, signal));
+  return start.limited(MANAGER_ANSWERS_IN, what, (signal) => of(start.host.service, signal));
 }
 
-/** Stops the service: nothing writes to the database once it has. */
-export const stop = (start: Start) =>
-  ask(start, "the stop", (service, signal) => service.stop(signal));
+/**
+ * Stops the service: nothing writes to the database once it has. A stop that failed is made again
+ * when the service is gone all the same, since it ends what the service left running too.
+ */
+export async function stop(start: Start): Promise<void> {
+  const once = () => ask(start, "the stop", (service, signal) => service.stop(signal));
+  try {
+    await once();
+  } catch (error) {
+    if (await isActive(start)) throw error;
+    await once();
+  }
+}
 
 export const isActive = (start: Start) =>
   ask(start, "the look at the service", (service, signal) => service.active(signal));

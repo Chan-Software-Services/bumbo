@@ -8,7 +8,8 @@
     "test": "vitest run",
     "test:live-discord": "vitest run --mode live-discord test/discord/live.test.ts",
     "check:no-records": "node scripts/check-no-records.ts",
-    "check": "npm run typecheck && npm run lint && npm run check:no-records && npm test"
+    "check:ports": "node scripts/check-ports.ts",
+    "check": "npm run typecheck && npm run lint && npm run check:no-records && npm run check:ports && npm test"
   },
   "dependencies": {
     "@anthropic-ai/claude-code": "2.1.354",

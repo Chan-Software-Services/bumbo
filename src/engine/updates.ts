@@ -4,11 +4,11 @@
 import { type ButtonId, type ReleaseAction, writeId } from "../brief/ids.ts";
 import type { Button, Door, DoorEvent, MessageRef, Respond } from "../door/port.ts";
 import type { Home } from "../home/home.ts";
+import type { ServiceController } from "../host/port.ts";
 import type { Store } from "../store/store.ts";
 import { cardKind, cardState } from "../store/values.ts";
 import { beginUpdate } from "../updater/begin.ts";
 import type { GitHubApi } from "../updater/github.ts";
-import type { ServiceController } from "../updater/port.ts";
 import { linked, MINUTE, said } from "../updater/start.ts";
 import { startUnlessLoaded } from "../updater/unit.ts";
 import { readUpdate, type Step, type Update } from "../updater/update.ts";

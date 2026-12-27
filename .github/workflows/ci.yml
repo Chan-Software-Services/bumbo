@@ -18,7 +18,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
-      - run: shellcheck deploy/install.sh
+      - run: shellcheck deploy/install.sh deploy/uninstall.sh deploy/host/*.sh test/macos/*.sh
       - run: npm ci
       - run: npm run check
 
@@ -83,6 +83,26 @@ jobs:
             exit 1
           fi
           test "$(grep -c ': already done$' "$RUNNER_TEMP/second-run.txt")" = 5
+      - name: The removal saves the records and takes all of it out, and a second one finds nothing
+        run: |
+          # In `/tmp`, where Linux lets not even root write again to a file that was given to another.
+          records=/tmp/bumbo-records.tar.gz
+          sudo ./deploy/uninstall.sh --save-home "$records" --yes | tee "$RUNNER_TEMP/removal.txt"
+          test "$(stat -c '%a %U' "$records")" = "600 $(id -un)"
+          tar -tzf "$records" >"$RUNNER_TEMP/records.txt"
+          for kept in .git/HEAD settings/bumbo.json; do
+            grep -qxF "home/$kept" "$RUNNER_TEMP/records.txt"
+          done
+          for part in 'Linger for the user bumbo' /home/bumbo 'The user bumbo with its group'; do
+            grep -E "^[0-9]\. $part: removed$" "$RUNNER_TEMP/removal.txt"
+          done
+          test "$(tail -n 1 "$RUNNER_TEMP/removal.txt")" = 'Bumbo is off this host.'
+          if id bumbo || getent group bumbo || sudo test -e /home/bumbo; then
+            echo 'The removal left something.'
+            exit 1
+          fi
+          sudo ./deploy/uninstall.sh --yes | tee "$RUNNER_TEMP/second-removal.txt"
+          test "$(grep -cE '^[0-9]\. .*: already gone$' "$RUNNER_TEMP/second-removal.txt")" = 5
       # The runner is the only place a test runs the whole install, so a failure shows what it left there.
       - name: What the install left
         if: failure()
@@ -91,3 +111,14 @@ jobs:
             /home/bumbo/.config/bumbo /home/bumbo/.config/systemd/user || true
           sudo getfacl --absolute-names /home/bumbo || true
           sudo journalctl "_UID=$(id -u bumbo)" --output cat --no-pager | tail -n 100 || true
+
+  # The install, the updates and the removal of a Mac, in a container whose programs answer as
+  # Apple's manual pages say. Nothing runs on macOS.
+  macos-stand-ins:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: test/macos/run.sh

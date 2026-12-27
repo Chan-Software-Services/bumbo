@@ -1,6 +1,7 @@
 // Step 5, the rollback: the old release is put back, and the database as it was before the update.
 import { existsSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { point } from "../host/link.ts";
 import {
   ask,
   copyWhole,
@@ -8,7 +9,6 @@ import {
   isActive,
   keptStopping,
   linked,
-  point,
   releaseOf,
   removeDatabase,
   removeWal,

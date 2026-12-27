@@ -1,0 +1,4 @@
+#!/bin/sh
+# caffeinate(8): the form `-i -w <pid>`, which ends when that process has.
+[ $# = 3 ] && [ "$1 $2" = '-i -w' ] || exit 64
+exec tail --pid="$3" -f /dev/null

@@ -8,6 +8,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Settings } from "../../home/settings.ts";
+import type { ProcessGroups } from "../../host/port.ts";
 import { type Day, dayIn } from "../../todo/dates.ts";
 import {
   type Answer,
@@ -149,9 +150,11 @@ function turnDirectoryOf(turns: string, database: string, session: string): stri
   }
 }
 
+/** OpenCode, which tells `groups` of the process group of each turn. */
 export function opencodeHarness(
   paths: OpencodePaths,
   now: () => Date = () => new Date(),
+  groups?: ProcessGroups,
 ): HarnessFactory {
   const harness = (settings: Settings): Harness => {
     async function turn(request: JobRequest, resume?: string): Promise<Answer> {
@@ -169,31 +172,35 @@ export function opencodeHarness(
         const entry = toolsWaitEntry(outcome, request.timeoutMs);
         const written = JSON.stringify(config(request.instructions, request.tools, entry));
         await writeFile(join(directory, "opencode.jsonc"), written, { mode: 0o600 });
-        const exit = await executeTurn("OpenCode", {
-          command: paths.binary,
-          args: [
-            "run",
-            // A server of this run's own, so that no other shares its configuration or token.
-            "--standalone",
-            "--format",
-            "json",
-            "--agent",
-            AGENT,
-            "--model",
-            settings.model.opencode,
-            ...(resume === undefined ? [] : ["--session", resume]),
-          ],
-          cwd: directory,
-          env: {
-            ...inherited(),
-            BUMBO_SESSION_TOKEN: request.tools.token,
-            OPENCODE_DB: database,
-            OPENCODE_CLAUDE_PATH: paths.claude,
-            ...QUIET,
+        const exit = await executeTurn(
+          "OpenCode",
+          {
+            command: paths.binary,
+            args: [
+              "run",
+              // A server of this run's own, so that no other shares its configuration or token.
+              "--standalone",
+              "--format",
+              "json",
+              "--agent",
+              AGENT,
+              "--model",
+              settings.model.opencode,
+              ...(resume === undefined ? [] : ["--session", resume]),
+            ],
+            cwd: directory,
+            env: {
+              ...inherited(),
+              BUMBO_SESSION_TOKEN: request.tools.token,
+              OPENCODE_DB: database,
+              OPENCODE_CLAUDE_PATH: paths.claude,
+              ...QUIET,
+            },
+            input: request.message,
+            timeoutMs: request.timeoutMs,
           },
-          input: request.message,
-          timeoutMs: request.timeoutMs,
-        });
+          groups,
+        );
         return answerAfterWait(outcome, exit);
       };
       return withTurnDirectory(paths.turns, inDirectory, directoryName);

@@ -1,0 +1,4 @@
+#!/bin/sh
+# sw_vers(1): the form with no option. The version is the oldest that the install takes.
+[ $# = 0 ] || exit 64
+printf 'ProductName:\t\tmacOS\nProductVersion:\t\t13.5\nBuildVersion:\t\t22G74\n'

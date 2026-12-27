@@ -129,7 +129,8 @@ describe("bumbo supervise", () => {
       Array(6).fill("--user show -p ActiveState --value bumbo.service"),
     );
     expect(programs.gitPid()).toBeUndefined();
-  });
+    // Six real starts, each of which takes seconds on a busy machine.
+  }, 120_000);
 
   it("does nothing for a tag that is not the update's", async () => {
     const paths = installed(update());
@@ -144,12 +145,12 @@ describe("bumbo supervise", () => {
     expect(programs.asked()).toEqual([]);
   });
 
-  it("says how it is used when it is given no tag", async () => {
+  it("says how it is used when it is given two tags", async () => {
     const paths = installed(update());
 
-    const { code, output } = await supervise(paths, stubs().dir).exit;
+    const { code, output } = await supervise(paths, stubs().dir, TAG, TAG).exit;
 
-    expect(output).toContain("bumbo supervise <tag>");
+    expect(output).toContain("bumbo supervise [<tag>]");
     expect(code).toBe(2);
   });
 });

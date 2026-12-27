@@ -1,0 +1,8 @@
+# What the user bumbo may do as root on a Mac: start, stop and kill its own service, and load and
+# unload the supervisor of its updates. sudo compares each command letter for letter, so these are
+# the commands of src/host/macos/launchd.ts. The install copies this to /etc/sudoers.d/bumbo.
+bumbo ALL=(root) NOPASSWD: /bin/launchctl bootstrap system /Library/LaunchDaemons/com.chan-software-services.bumbo.plist
+bumbo ALL=(root) NOPASSWD: /bin/launchctl bootout system/com.chan-software-services.bumbo
+bumbo ALL=(root) NOPASSWD: /bin/launchctl kill SIGKILL system/com.chan-software-services.bumbo
+bumbo ALL=(root) NOPASSWD: /bin/launchctl bootstrap system /Library/Bumbo/com.chan-software-services.bumbo.supervisor.plist
+bumbo ALL=(root) NOPASSWD: /bin/launchctl bootout system/com.chan-software-services.bumbo.supervisor

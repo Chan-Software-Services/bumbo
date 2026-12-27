@@ -14,9 +14,9 @@ import { startBumbo } from "../../src/engine/bumbo.ts";
 import { type Clock, systemClock } from "../../src/engine/clock.ts";
 import { type OpencodePaths, opencodeHarness } from "../../src/harness/opencode/opencode.ts";
 import { createHome, openHome } from "../../src/home/home.ts";
+import type { ServiceController } from "../../src/host/port.ts";
 import { addDays, dayIn, timeIn, weekdayDay } from "../../src/todo/dates.ts";
 import { openTodo } from "../../src/todo/todo.ts";
-import type { ServiceController } from "../../src/updater/port.ts";
 import type { Seen } from "../contract/door.ts";
 import type { ScriptedTurn } from "../contract/harness.ts";
 import { scriptedOpencodeIn } from "../support/scripted-opencode.ts";
@@ -117,7 +117,7 @@ function zoneBeforeMidnight(now: Date): { zone: string; midnight: Date } {
   return soonest;
 }
 
-/** Systemd, for an engine that is no service: it has nothing, and starts nothing. */
+/** The service manager, for an engine that is no service: it has nothing, and starts nothing. */
 const noService: ServiceController = {
   active: async () => false,
   start: async () => {},
@@ -126,6 +126,7 @@ const noService: ServiceController = {
   kill: async () => {},
   unitLoaded: async () => false,
   startUnit: async () => {},
+  ended: async () => {},
 };
 
 /**
@@ -259,7 +260,7 @@ export async function devRun(server: Server, bench: Bench): Promise<void> {
     // All of it this run's own, as the daily prune deletes from the sessions for good.
     sessions: { claudeCode: join(bench.root, "sessions"), opencode: opencode.paths.databases },
     state: join(bench.root, "state"),
-    // No release to update from, nothing published to update to, and no systemd to do it.
+    // No release to update from, nothing published to update to, and no service manager to do it.
     current: join(bench.root, "current"),
     // Never a `v` tag: a start line with one tells every later live run that Bumbo is installed.
     release: { tag: "dev", commit: "0000000" },
