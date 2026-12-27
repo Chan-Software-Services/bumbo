@@ -4,11 +4,12 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { commit, git } from "../../src/home/git.ts";
@@ -44,6 +45,54 @@ const env = Object.fromEntries(
 function install(checkout: string, args: string[]) {
   return spawnSync("bash", [join(checkout, "deploy/install.sh"), ...args], {
     env,
+    encoding: "utf8",
+  });
+}
+
+/** Where the install looks for the file that holds what is one system's own. */
+const HOSTS = join(CHECKOUT, "deploy/host");
+const HOST_FILES = readdirSync(HOSTS);
+
+/** What a file of `deploy/host/` gives the install, which names no system itself. */
+const HOST_CONSTANTS = [
+  "NEEDED_PROGRAMS",
+  "BUMBO_HOME",
+  "NODE_BUILD",
+  "NODE_PIN_KEY",
+  "SUM_CHECK",
+  "USER_WORDS",
+  "HOME_WORDS",
+  "ENABLED_WORDS",
+  "STARTED_WORDS",
+];
+const HOST_FUNCTIONS = [
+  "host_checks",
+  "mode_of",
+  "written_at",
+  "make_user",
+  "write_service",
+  "service_enable",
+  "service_state",
+  "service_start",
+  "service_stop",
+  "service_restart",
+  "service_started_at",
+  "log_since",
+  "log_name",
+];
+
+/** The script's functions, as a shell takes them. */
+function scriptFunctions(): string[] {
+  return tracked("deploy/install.sh").match(/^\w+\(\) \{$[\s\S]*?^\}$/gm) ?? [];
+}
+
+/** What a test sources before the script's functions, which call the host's. */
+const SOURCE_LINUX = `source '${join(HOSTS, "linux.sh")}'`;
+
+/** Runs these lines in a shell of its own, as strict as the script's. */
+function shell(lines: string[], vars: Record<string, string> = {}) {
+  return spawnSync("bash", ["-eu", "-o", "pipefail", "-c", lines.join("\n")], {
+    env: { ...env, ...vars },
     encoding: "utf8",
   });
 }
@@ -90,7 +139,6 @@ function stepRelease(host: {
   mkdirSync(join(app, "state"), { mode: 0o700 });
   if (host.record) writeFileSync(join(app, "state/update.json"), host.record);
 
-  const functions = tracked("deploy/install.sh").match(/^\w+\(\) \{$[\s\S]*?^\}$/gm) ?? [];
   const listed = `as_bumbo() {
     if [[ $1 == bumbo_release ]]; then
       cat >/dev/null
@@ -98,26 +146,18 @@ function stepRelease(host: {
     fi
     echo "as_bumbo $*"
   }`;
-  const run = spawnSync(
-    "bash",
-    ["-eu", "-o", "pipefail", "-c", [...functions, listed, "step_release"].join("\n")],
-    {
-      env: {
-        ...env,
-        APP: app,
-        RELEASE: join(app, "releases", host.name),
-        BUMBO: bumbo,
-        NODE_BIN: nodeBin,
-        NODE_NAME: "node",
-        node_version: "24.0.0",
-        node_sha256: "0".repeat(64),
-        name: host.name,
-        checkout: untaggedCheckout(),
-        record_in_build: host.recordInBuild ?? "",
-      },
-      encoding: "utf8",
-    },
-  );
+  const run = shell([SOURCE_LINUX, ...scriptFunctions(), listed, "step_release"], {
+    APP: app,
+    RELEASE: join(app, "releases", host.name),
+    BUMBO: bumbo,
+    NODE_BIN: nodeBin,
+    NODE_NAME: "node",
+    node_version: "24.0.0",
+    node_sha256: "0".repeat(64),
+    name: host.name,
+    checkout: untaggedCheckout(),
+    record_in_build: host.recordInBuild ?? "",
+  });
   const ran = run.stdout
     .split("\n")
     .filter((line) => line.startsWith("as_bumbo "))
@@ -131,9 +171,7 @@ function stepRelease(host: {
  * seconds in the journal says that the bot is in no server.
  */
 function stepStart(host: { checkAfter?: number; noServerAfter?: number }) {
-  const script = tracked("deploy/install.sh");
-  const functions = script.match(/^\w+\(\) \{$[\s\S]*?^\}$/gm) ?? [];
-  const constants = script.match(/^[A-Z_]+=('[^']*'|\d+)$/gm) ?? [];
+  const constants = tracked("deploy/install.sh").match(/^[A-Z_]+=('[^']*'|\d+)$/gm) ?? [];
   const host7 = `
     now=0 SECONDS=0
     sleep() { now=$((now + $1)); SECONDS=$now; if ((now >= check_after)); then : >"$CHECK"; fi; }
@@ -143,21 +181,13 @@ function stepStart(host: { checkAfter?: number; noServerAfter?: number }) {
     run_bumbo() { :; }
     as_bumbo() { echo '{ "model": true, "probe": "pass" }'; }
   `;
-  return spawnSync(
-    "bash",
-    ["-eu", "-o", "pipefail", "-c", [...constants, ...functions, host7, "step_start"].join("\n")],
-    {
-      env: {
-        ...env,
-        CHECK: join(emptyDir(), "selfcheck-v0.2.0.json"),
-        name: "v0.2.0",
-        ci: "false",
-        check_after: String(host.checkAfter ?? 1_000_000),
-        no_server_after: String(host.noServerAfter ?? 1_000_000),
-      },
-      encoding: "utf8",
-    },
-  );
+  return shell([SOURCE_LINUX, ...constants, ...scriptFunctions(), host7, "step_start"], {
+    CHECK: join(emptyDir(), "selfcheck-v0.2.0.json"),
+    name: "v0.2.0",
+    ci: "false",
+    check_after: String(host.checkAfter ?? 1_000_000),
+    no_server_after: String(host.noServerAfter ?? 1_000_000),
+  });
 }
 
 function modeOf(path: string): string {
@@ -188,7 +218,140 @@ describe("deploy/install.sh's words", () => {
   });
 });
 
+describe.each(HOST_FILES)("deploy/host/%s", (file) => {
+  it("only defines things when it is read, and defines all that the install asks of it", () => {
+    const { stdout, stderr, status } = shell(
+      [
+        'source "$host_file"',
+        `for name in ${HOST_CONSTANTS.join(" ")}; do [[ -n "\${!name:-}" ]] || echo "no constant $name"; done`,
+        `for name in ${HOST_FUNCTIONS.join(" ")}; do declare -F "$name" >/dev/null || echo "no function $name"; done`,
+      ],
+      { host_file: join(HOSTS, file) },
+    );
+
+    expect(stderr).toBe("");
+    expect(stdout).toBe("");
+    expect(status).toBe(0);
+  });
+});
+
+describe("deploy/host/linux.sh", () => {
+  it("defines nothing that the install uses beyond what every host's file defines", () => {
+    const { stdout } = shell([
+      "before=$(compgen -A function; compgen -v)",
+      SOURCE_LINUX,
+      'comm -13 <(sort <<<"$before") <({ compgen -A function; compgen -v; } | sort)',
+    ]);
+    const own = stdout
+      .split("\n")
+      .filter((name) => /^(\w*[a-z]\w*|[A-Z][A-Z_]+)$/.test(name) && name !== "before")
+      .filter((name) => !HOST_CONSTANTS.includes(name) && !HOST_FUNCTIONS.includes(name));
+
+    expect(own).toEqual(["UNIT", "user_systemctl"]);
+    expect(tracked("deploy/install.sh")).not.toMatch(/\bUNIT\b|\buser_systemctl\b/);
+  });
+
+  /** Runs its checks on a host that has only these programs. */
+  const checks = (programs: string[]) => {
+    const bin = emptyDir();
+    for (const program of programs) {
+      writeFileSync(join(bin, program), "#!/bin/sh\n", { mode: 0o755 });
+    }
+    return shell([SOURCE_LINUX, ...scriptFunctions(), `PATH='${bin}'`, "host_checks"]);
+  };
+  const needed = "curl git journalctl loginctl sha256sum sudo systemctl tar useradd".split(" ");
+
+  it("finds nothing wrong with a host that has the programs the install needs", () => {
+    expect(checks(needed)).toMatchObject({ stdout: "", stderr: "", status: 0 });
+  });
+
+  it.each(needed)("stops the install on a host without %s", (missing) => {
+    const { stderr, status } = checks(needed.filter((program) => program !== missing));
+
+    expect(stderr).toBe(`The install needs ${missing}, which this host does not have.\n`);
+    expect(status).toBe(1);
+  });
+
+  it.each([
+    ["active", "running"],
+    ["activating", "waiting"],
+    ["inactive", "stopped"],
+    ["failed", "stopped"],
+  ])("says of a service that is %s that it is %s", (said, state) => {
+    // `is-active` fails for every state but the first.
+    const systemctl = `user_systemctl() { echo ${said}; [[ ${said} == active ]]; }`;
+
+    expect(shell([SOURCE_LINUX, systemctl, "service_state"])).toMatchObject({
+      stdout: `${state}\n`,
+      stderr: "",
+      status: 0,
+    });
+  });
+});
+
+describe("deploy/install.sh and the system it runs on", () => {
+  /** Has the script look for the file of a system that calls itself `system`. */
+  const lookFor = (system: string) =>
+    shell(
+      [
+        ...scriptFunctions(),
+        `uname() { echo ${system}; }`,
+        "HOST_FILE=$(host_file)",
+        "need_host",
+        'echo "$HOST_FILE"',
+      ],
+      { checkout: CHECKOUT.replace(/\/$/, "") },
+    );
+
+  it("takes the file that is named after the system", () => {
+    expect(lookFor("Linux")).toMatchObject({
+      stdout: `${join(HOSTS, "linux.sh")}\n`,
+      stderr: "",
+      status: 0,
+    });
+  });
+
+  it("stops on a system that has no file, and names it", () => {
+    expect(lookFor("Plan9")).toMatchObject({
+      stdout: "",
+      stderr: "Bumbo does not install on this host: deploy/host/ has no file for Plan9.\n",
+      status: 1,
+    });
+  });
+
+  it("names no system, and calls no program that only some of them have", () => {
+    const script = tracked("deploy/install.sh");
+    const words =
+      /\b(linux|darwin|macos|systemd|systemctl|journalctl|loginctl|timedatectl|launchd|launchctl|dscl|mac|macbook|useradd|getent|sha256sum|shasum)\b|\/proc\/|\bstat -|\bmv -T/gi;
+
+    expect(script.match(words) ?? []).toEqual([]);
+    expect(script.split("\n")[0]).toBe("#!/bin/bash");
+  });
+});
+
 describe("deploy/install.sh as the user bumbo", () => {
+  it("points `current` and the command at a release in the place of the ones that are there", () => {
+    const userHome = emptyDir();
+    const app = join(userHome, "app");
+    for (const release of ["v0.1.0", "v0.2.0"]) {
+      mkdirSync(join(app, "releases", release, "bin"), { recursive: true });
+    }
+
+    for (const release of ["v0.1.0", "v0.2.0"]) {
+      expect(asBumbo(userHome, "bumbo_point", [release, dirname(process.execPath)])).toMatchObject({
+        stdout: "",
+        stderr: "",
+        status: 0,
+      });
+      expect(readlinkSync(join(app, "current"))).toBe(join(app, "releases", release));
+    }
+
+    expect(readlinkSync(join(userHome, ".local/bin/bumbo"))).toBe(join(app, "current/bin/bumbo"));
+    expect(readdirSync(app).sort()).toEqual(["current", "releases", "state"]);
+    expect(readdirSync(join(app, "releases/v0.1.0"))).toEqual(["bin"]);
+    expect(modeOf(join(app, "state"))).toBe("700");
+  });
+
   it("writes a private file that only its owner can read, whatever its directory gives new files", () => {
     const userHome = emptyDir();
     // As on a host whose home directories hand every new file to the group and to others.

@@ -24,7 +24,7 @@ npm run check
 ```
 
 `check` runs the typecheck (`npm run typecheck`), Biome (`npm run lint`), the no-records check (`npm run check:no-records`) and the tests (`npm test`).
-CI runs the same on every push and pull request, with `shellcheck deploy/install.sh` before it, and in a second job it runs the install itself on the runner, as `sudo ./deploy/install.sh --ci`.
+CI runs the same on every push and pull request, with `shellcheck deploy/install.sh deploy/host/*.sh` before it, and in a second job it runs the install itself on the runner, as `sudo ./deploy/install.sh --ci`.
 The tests download the OpenCode release pinned in [`deploy/pins.json`](deploy/pins.json) into `~/.cache/bumbo/` when it is not there yet, or when the binary there is no longer the one that was unpacked.
 
 `npm run test:live-discord` is not part of `check`: it is for the real Discord, which is reached only before the install ([ADR 0008](docs/adr/0008-live-discord-only-before-the-install.md)), and when it may not run it fails with a line saying why.
