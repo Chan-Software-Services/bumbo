@@ -339,7 +339,7 @@ export function discordDoor(options: DiscordDoorOptions): DiscordDoor {
         connected = { client: up, ...place(up), onEvent };
       } catch (error) {
         await client.destroy();
-        // The words the install and the runner of the tests look for in the service's log.
+        // The words that the tests of a whole install look for in the service's log.
         throw new Error(`Discord login failed: ${(error as Error).message}`, { cause: error });
       } finally {
         if (starting === mine) starting = undefined;

@@ -42,7 +42,7 @@ export function board({ store, home, door, clock, log, todo }: BoardDeps) {
   // Whether the door may show less than is so: after a start, and after an edit that failed.
   let stale = true;
 
-  const guard = () => ({
+  const guardOptions = () => ({
     danielUserId: home.settings.danielUserId ?? "",
     traits: door.traits,
   });
@@ -95,7 +95,7 @@ export function board({ store, home, door, clock, log, todo }: BoardDeps) {
       zone: home.settings.zone,
       openCards: waitingCards(),
       late: typeof late === "string" ? late : undefined,
-      ...guard(),
+      ...guardOptions(),
     });
   }
 
@@ -163,7 +163,7 @@ export function board({ store, home, door, clock, log, todo }: BoardDeps) {
 
   async function sentCard(message: Message): Promise<MessageRef | undefined> {
     // What was sent is what the guard made of it.
-    const written = guardMessage(message, guard()).text;
+    const written = guardMessage(message, guardOptions()).text;
     const posts = await door.recentOwnPosts("needsYou", LOOK_BACK);
     return posts.find((post) => post.text === written)?.ref;
   }

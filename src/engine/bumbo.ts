@@ -101,9 +101,10 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
   const startedAt = () => new Date(clock.now().getTime() - (clock.monotonic() - launched));
   // Under the store's lock, as `openHome` asks.
   const home = openHome(homeDir, settings);
+  // Before anything else, since it refuses an id among the settings that is none of the door's.
+  const door = guardDoor(options.door(home), { danielUserId: home.settings.danielUserId ?? "" });
   // Under the lock too: of two Bumbos started on one home, only the one that runs removes any.
   await options.harnessFactory.removeTurnDirectories?.();
-  const door = guardDoor(options.door(home), { danielUserId: home.settings.danielUserId ?? "" });
   const log = activityLog(store, door, clock);
   // A day that a wrong clock ended would never come back, so no change ends one before the sweeps run.
   let trusted = false;

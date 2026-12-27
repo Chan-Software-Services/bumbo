@@ -106,7 +106,7 @@ function components(
     options,
   });
   return [
-    // No door takes a select without an option.
+    // A select with nothing to pick is left out.
     ...(options.length > 0 ? [select("done", "Mark done…"), select("drop", "Drop…")] : []),
     {
       kind: "button",

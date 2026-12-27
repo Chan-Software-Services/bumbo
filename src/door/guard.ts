@@ -19,7 +19,8 @@ const LINK_CHARS = `[^\\s<>${CJK}]+`;
 
 /**
  * What a door opens or fetches: anything with a scheme (in angle brackets it needs no slashes, and
- * one letter there is a door's own markup), and the few forms it takes without one.
+ * one letter there is markup, since no link's scheme is that short), and the few forms it takes
+ * without one.
  */
 const links = (bareLinks: string): RegExp =>
   new RegExp(

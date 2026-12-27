@@ -170,10 +170,16 @@ export function updates(deps: UpdatesDeps) {
   const { db } = store;
   // Everything that reads the rows and then writes them or the door, one at a time.
   const inTurn = queue();
-  /** A message's words without the mention a ping put before them. */
+  // What the door puts around the id in a mention.
+  const [opens = "", closes = ""] = door.traits.mention("\0").split("\0");
+  /**
+   * A message's words without the mention a ping put before them, whoever's it is: the settings may
+   * name another user by now.
+   */
   const unpinged = (text: string): string => {
-    const mention = `${door.traits.mention(home.settings.danielUserId ?? "")} `;
-    return text.startsWith(mention) ? text.slice(mention.length) : text;
+    const end = text.indexOf(`${closes} `, opens.length);
+    if (!text.startsWith(opens) || end < 0 || /\s/.test(text.slice(opens.length, end))) return text;
+    return text.slice(end + closes.length + 1);
   };
   const stop = new AbortController();
   let closed = false;

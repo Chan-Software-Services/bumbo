@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -205,6 +205,30 @@ describe("a card that is superseded", () => {
 
     github.publish(NEWER, SHA);
     await passes(clock, HALF_AN_HOUR);
+
+    expect(shown(door)).toEqual([
+      [FAILED],
+      [`${FAILED} Superseded by ${NEWER}.`],
+      [offer(NEWER), "Update", "Not now"],
+    ]);
+  });
+
+  it("loses the mention of whoever the settings named when it was pinged", async () => {
+    const first = await running();
+    await press(first.door, UPDATE);
+    await begun(first.paths);
+    fails(first.paths, first.units);
+    await passes(first.clock, MINUTE);
+    expect(shown(first.door)).toEqual([[FAILED], [PINGED, "Try again"]]);
+    await first.bumbo.close();
+    const settings = join(first.paths.home, "settings/bumbo.json");
+    writeFileSync(settings, readFileSync(settings, "utf8").replace(DANIEL, "200000000000000002"));
+
+    const { door } = await running({
+      paths: first.paths,
+      door: first.door,
+      published: [TAG, NEWER],
+    });
 
     expect(shown(door)).toEqual([
       [FAILED],
