@@ -13,7 +13,7 @@
 # It is the same on every system it installs on, and names none: what is one system's own is in that
 # system's file of `deploy/host/`, which says of each of its functions what this may expect of it.
 # So this keeps to bash 3.2 and to what every such system's tools know. The manual pages that have
-# the options used here: chmod(1), curl(1), date(1), grep(1), id(1), ln(1), mkdir(1), mktemp(1),
+# the options used here: bash(1), curl(1), date(1), git(1), grep(1), ln(1), mkdir(1), mktemp(1),
 # rm(1), sort(1), sudo(8), tail(1), tar(1), tr(1) and uname(1).
 #
 # Under the home of `bumbo`, root changes that directory's own mode and nothing else, and what it

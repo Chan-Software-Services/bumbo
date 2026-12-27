@@ -219,7 +219,7 @@ describe("deploy/install.sh's words", () => {
 });
 
 describe.each(HOST_FILES)("deploy/host/%s", (file) => {
-  it("only defines things when it is read, and defines all that the install asks of it", () => {
+  it("says nothing when it is read, and defines all that the install asks of it", () => {
     const { stdout, stderr, status } = shell(
       [
         'source "$host_file"',

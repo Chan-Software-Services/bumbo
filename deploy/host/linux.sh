@@ -117,6 +117,7 @@ service_state() {
   esac
 }
 
+# Starts the service, and leaves one that runs as it is.
 service_start() {
   user_systemctl start bumbo.service
 }
