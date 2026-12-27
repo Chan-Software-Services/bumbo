@@ -213,8 +213,8 @@ async function fail(
 }
 
 /**
- * Makes the update to `tag` that `update.json` records, from the step it names, and returns the
- * exit status: 0 once the update has an outcome.
+ * Makes the update that `update.json` records, from the step it names, unless it is to another
+ * tag than `tag`, and returns the exit status: 0 once the update has an outcome.
  */
 export async function supervise(
   tag: string | undefined,

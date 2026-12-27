@@ -173,7 +173,8 @@ describe("an update on a Mac", { timeout: 60_000 }, () => {
     },
   );
 
-  it("ends what the stopped engine left in groups of their own before the next step", async () => {
+  /** A process in a group of its own, which the engine has started and recorded. */
+  function turn() {
     const child = spawn("sleep", ["60"], { detached: true, stdio: "ignore" });
     const pid = child.pid as number;
     const gone = once(child, "exit");
@@ -188,6 +189,11 @@ describe("an update on a Mac", { timeout: 60_000 }, () => {
         return false;
       }
     };
+    return { alive, gone };
+  }
+
+  it("ends what the stopped engine left in groups of their own before the next step", async () => {
+    const { alive, gone } = turn();
     const seen: Record<string, boolean> = {};
     fake.when.clone = () => {
       seen.clone = alive();
@@ -202,5 +208,25 @@ describe("an update on a Mac", { timeout: 60_000 }, () => {
     // The engine worked on until the stop, and the copy is the step after it.
     expect(seen).toEqual({ clone: true, copy: false });
     await gone;
+  });
+
+  it("ends them before the database is put back too, when a look at the stop fails", async () => {
+    let left: ReturnType<typeof turn> | undefined;
+    fake.engine = () => {
+      if (links(paths).current !== TAG) return;
+      writeSelfCheck(paths, { model: false, probe: "skipped" });
+      left = turn();
+      launchd.letGoLate({ unanswered: 1 });
+    };
+    const seen: boolean[] = [];
+    fake.when.copy = () => {
+      if (left) seen.push(left.alive());
+    };
+
+    await updated();
+
+    expect(updateOf(paths)).toMatchObject({ state: "failed", step: "5-end", db: "restored" });
+    expect(seen).toEqual([false]);
+    await left?.gone;
   });
 });

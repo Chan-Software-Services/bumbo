@@ -150,9 +150,19 @@ export function ask<T>(
   return start.limited(MANAGER_ANSWERS_IN, what, (signal) => of(start.host.service, signal));
 }
 
-/** Stops the service: nothing writes to the database once it has. */
-export const stop = (start: Start) =>
-  ask(start, "the stop", (service, signal) => service.stop(signal));
+/**
+ * Stops the service: nothing writes to the database once it has. A stop that failed is made again
+ * when the service is gone all the same, since it ends what the service left running too.
+ */
+export async function stop(start: Start): Promise<void> {
+  const once = () => ask(start, "the stop", (service, signal) => service.stop(signal));
+  try {
+    await once();
+  } catch (error) {
+    if (await isActive(start)) throw error;
+    await once();
+  }
+}
 
 export const isActive = (start: Start) =>
   ask(start, "the look at the service", (service, signal) => service.active(signal));

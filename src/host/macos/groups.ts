@@ -6,14 +6,15 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { ProcessGroups } from "../port.ts";
 
+const PS = "/bin/ps";
 const GONE = Symbol("gone");
 
 /**
  * When the process started, in words that hold whatever the time zone and the language: a process
  * of another start time has only been given the same id. Undefined when `ps` does not say.
  */
-function startOf(pid: number): string | typeof GONE | undefined {
-  const { error, status, stdout } = spawnSync("/bin/ps", ["-o", "lstart=", "-p", String(pid)], {
+function startOf(pid: number, ps: string): string | typeof GONE | undefined {
+  const { error, status, stdout } = spawnSync(ps, ["-o", "lstart=", "-p", String(pid)], {
     encoding: "utf8",
     env: { LC_ALL: "C", TZ: "UTC" },
     timeout: 10_000,
@@ -37,12 +38,16 @@ function recorded(dir: string): number[] {
   }
 }
 
-/** Kills each group recorded in `dir` that is still the one recorded, and returns those. */
-function endRecorded(dir: string): number[] {
+/**
+ * Kills each group recorded in `dir` that is still the one recorded, and returns those. Each is
+ * forgotten, but one that `ps` says nothing of, which is left for the next time.
+ */
+function endRecorded(dir: string, ps: string): number[] {
   return recorded(dir).filter((pid) => {
     const file = join(dir, String(pid));
+    const start = startOf(pid, ps);
+    if (start === undefined) return false;
     try {
-      const start = startOf(pid);
       if (start !== GONE && start !== readFileSync(file, "utf8")) return false;
       process.kill(-pid, "SIGKILL");
       return true;
@@ -62,7 +67,7 @@ const LOOKS = 100;
  * 5 seconds at most.
  */
 export async function endGroups(dir: string): Promise<void> {
-  let left = endRecorded(dir);
+  let left = endRecorded(dir, PS);
   for (let look = 0; look < LOOKS; look++) {
     left = left.filter((pid) => {
       try {
@@ -81,11 +86,11 @@ export async function endGroups(dir: string): Promise<void> {
  * The groups of the job this process is, recorded in `dir`. A command run beside the job, from a
  * terminal, records nothing and ends nothing: what is recorded is the job's.
  */
-export function launchdGroups(dir: string, managed: boolean): ProcessGroups {
+export function launchdGroups(dir: string, managed: boolean, ps = PS): ProcessGroups {
   if (!managed) return { started() {}, ended() {}, endLeft() {} };
   return {
     started(pid) {
-      const start = startOf(pid);
+      const start = startOf(pid, ps);
       if (typeof start !== "string") return;
       try {
         mkdirSync(dir, { recursive: true });
@@ -102,7 +107,7 @@ export function launchdGroups(dir: string, managed: boolean): ProcessGroups {
       }
     },
     endLeft() {
-      endRecorded(dir);
+      endRecorded(dir, ps);
     },
   };
 }

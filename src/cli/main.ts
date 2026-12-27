@@ -365,11 +365,11 @@ async function superviseUpdate(at: Surroundings, tag?: string): Promise<number> 
   );
   try {
     // The service manager may end this process with its job, so nothing listens for that any more.
-    await limited(at.clock, MANAGER_ANSWERS_IN, "the end of the supervisor's job", (signal) =>
+    await limited(at.clock, MANAGER_ANSWERS_IN, "the end of the supervisor unit", (signal) =>
       host.service.ended(signal),
     );
   } catch (error) {
-    at.err(`the supervisor's job was not ended, and is tried again: ${said(error)}`);
+    at.err(`the supervisor unit was not ended, and is tried again: ${said(error)}`);
     return STOPPED;
   }
   return code;

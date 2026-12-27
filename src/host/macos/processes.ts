@@ -1,4 +1,4 @@
-// The processes of the host, as `ps` shows them to every local user.
+// The processes of the host, as `ps` shows them to every local user, and the one that keeps it awake.
 import { execFileSync, spawn } from "node:child_process";
 
 const LIST = ["-axww", "-o", "pid=", "-o", "ppid=", "-o", "command="];

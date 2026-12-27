@@ -21,8 +21,11 @@ export interface FakeLaunchd extends ManagedJobs {
   programs: Programs;
   /** Each command it was asked, in order. */
   asked: string[];
-  /** Has each `bootout` let go late: loaded for `looks` more, and then not free for `refusals`. */
-  letGoLate(late: { looks?: number; refusals?: number }): void;
+  /**
+   * Has each `bootout` let go late: the first `unanswered` looks after it fail, it is loaded for
+   * `looks` more, and then not free for `refusals`.
+   */
+  letGoLate(late: { unanswered?: number; looks?: number; refusals?: number }): void;
   /** What a job's process does as it starts, by the job. */
   starts: { service?: () => void; supervisor?: () => void };
   loaded(job: "service" | "supervisor"): boolean;
@@ -40,7 +43,9 @@ export function fakeLaunchd(): FakeLaunchd {
   const jobs = new Map<string, Job>();
   /** How many more times the domain refuses a job that it has let go of. */
   const refusals = new Map<string, number>();
-  let late: { looks?: number; refusals?: number } = {};
+  let late: Parameters<FakeLaunchd["letGoLate"]>[0] = {};
+  /** How many more looks fail. */
+  let unanswered = 0;
   let answers = true;
   let stops = true;
   let lastProcess = 100;
@@ -53,7 +58,10 @@ export function fakeLaunchd(): FakeLaunchd {
 
   function print(target: string | undefined): string {
     const label = labelOf(target);
-    if (!answers) throw exited("launchctl", "print", 5, "Input/output error");
+    if (!answers || unanswered > 0) {
+      unanswered--;
+      throw exited("launchctl", "print", 5, "Input/output error");
+    }
     const job = jobs.get(label);
     if (job?.looks !== undefined && job.looks-- <= 0) jobs.delete(label);
     if (jobs.has(label)) return `${target} = {\n\tstate = running\n}\n`;
@@ -81,6 +89,7 @@ export function fakeLaunchd(): FakeLaunchd {
       const job = jobs.get(label);
       if (!job) throw refused(3, "Boot-out failed: 3: No such process");
       refusals.set(label, late.refusals ?? 0);
+      unanswered = late.unanswered ?? 0;
       if (late.looks === undefined) {
         jobs.delete(label);
         return "";

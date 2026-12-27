@@ -144,12 +144,12 @@ describe("bumbo supervise", () => {
     expect(programs.asked()).toEqual([]);
   });
 
-  it("says how it is used when it is given no tag", async () => {
+  it("says how it is used when it is given two tags", async () => {
     const paths = installed(update());
 
-    const { code, output } = await supervise(paths, stubs().dir).exit;
+    const { code, output } = await supervise(paths, stubs().dir, TAG, TAG).exit;
 
-    expect(output).toContain("bumbo supervise <tag>");
+    expect(output).toContain("bumbo supervise [<tag>]");
     expect(code).toBe(2);
   });
 });

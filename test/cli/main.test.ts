@@ -619,7 +619,7 @@ describe("bumbo supervise", () => {
 
     expect(first.code).toBe(75);
     expect(first.err).toEqual([
-      "the supervisor's job was not ended, and is tried again: sudo -n exited 1: a password is required",
+      "the supervisor unit was not ended, and is tried again: sudo -n exited 1: a password is required",
     ]);
     expect(next).toMatchObject({ code: 0, err: [] });
     expect(ended).toHaveBeenCalledTimes(2);

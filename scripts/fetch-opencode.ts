@@ -25,8 +25,9 @@ const DOWNLOAD_LIMIT_MS = 10 * 60_000;
 
 const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
 
-const pins = z.object({
-  // Each sum under the key that `sumKey` names for the archive's kind of host.
+// Each sum is under the key that `sumKey` names for the kind of host it is for.
+const pins = z.strictObject({
+  node: z.object({ version: z.string().regex(/^\d+\.\d+\.\d+$/) }).catchall(sha256),
   opencode: z.object({ tag: z.string().regex(/^v\d+\.\d+\.\d+$/) }).catchall(sha256),
 });
 

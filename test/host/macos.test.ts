@@ -24,7 +24,7 @@ import { emptyDir } from "../support/home.ts";
 
 const PRINT = "launchctl print system/com.chan-software-services.bumbo";
 const PRINT_SUPERVISOR = "launchctl print system/com.chan-software-services.bumbo.supervisor";
-// As `spec.md` has them, and as the rule that lets Bumbo's user run them does.
+// Letter for letter as the rule that lets Bumbo's user run them has them.
 const START =
   "sudo -n /bin/launchctl bootstrap system /Library/LaunchDaemons/com.chan-software-services.bumbo.plist";
 const STOP = "sudo -n /bin/launchctl bootout system/com.chan-software-services.bumbo";
@@ -292,6 +292,17 @@ describe("the process groups of a job", () => {
     expect(readdirSync(dir)).toEqual([]);
   });
 
+  it("are kept for the next start when `ps` does not say when their leader started", async () => {
+    const dir = groupsDir();
+    const { pid, child } = await group();
+    launchdGroups(dir, true).started(pid);
+
+    launchdGroups(dir, true, join(standIn("ps", "echo broken >&2", "exit 2"), "ps")).endLeft();
+
+    expect([runs(pid), runs(child)]).toEqual([true, true]);
+    expect(readdirSync(dir)).toEqual([String(pid)]);
+  });
+
   it("are the same in another time zone and another language", async () => {
     const dir = groupsDir();
     const { pid } = await group();
@@ -361,6 +372,22 @@ describe("the process groups of a job", () => {
 
     expect(readdirSync(dir)).toEqual([String(pid)]);
     expect([runs(pid), runs(child)]).toEqual([true, true]);
+  });
+
+  it.each([
+    ["launchd", 1, true],
+    ["a shell", 4242, false],
+  ])("are recorded by a process that %s started: %s, %s", async (_by, ppid, records) => {
+    const dir = groupsDir();
+    const { pid } = await group();
+    const parent = vi.spyOn(process, "ppid", "get").mockReturnValue(ppid);
+    onTestFinished(() => {
+      parent.mockRestore();
+    });
+
+    macosHost("arm64").groups(dir).started(pid);
+
+    expect(existsSync(join(dir, String(pid)))).toBe(records);
   });
 
   it.each(["stop", "kill"] as const)(
@@ -466,6 +493,11 @@ describe("the checks of `bumbo doctor`", () => {
     expect(jobsInPlace([second], uid + 1)).toMatchObject({
       failed,
       fault: "the file there is not root's",
+    });
+    symlinkSync(first, `${second}.link`);
+    expect(jobsInPlace([first, `${second}.link`], uid)).toMatchObject({
+      failed: `Bumbo's launchd job ${second}.link is missing`,
+      fault: "what is there is not a file",
     });
     expect(jobsInPlace([first, `${second}.gone`], uid)).toMatchObject({
       failed: `Bumbo's launchd job ${second}.gone is missing`,
