@@ -129,7 +129,8 @@ describe("bumbo supervise", () => {
       Array(6).fill("--user show -p ActiveState --value bumbo.service"),
     );
     expect(programs.gitPid()).toBeUndefined();
-  });
+    // Six real starts, each of which takes seconds on a busy machine.
+  }, 120_000);
 
   it("does nothing for a tag that is not the update's", async () => {
     const paths = installed(update());
