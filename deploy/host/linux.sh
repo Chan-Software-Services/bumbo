@@ -7,8 +7,9 @@
 #
 # To source it only defines things, since that comes before the install has checked anything. Its
 # functions run as root, once the install is under way, and may use the install's `checkout`,
-# `check`, `ok`, `warn`, `bad`, `fail`, `holds`, `updating`, `as_bumbo` and `bumbo_write`. One that is said to set `changed` sets it to true
-# in the step that calls it when it changed something, and leaves it alone when all was right.
+# `check`, `ok`, `warn`, `bad`, `fail`, `holds`, `updating`, `as_bumbo` and `bumbo_write`. One that
+# is said to set `changed` sets it to true in the step that calls it when it changed something, and
+# leaves it alone when all was right.
 
 # The programs the install runs that a host may lack.
 NEEDED_PROGRAMS=(curl git journalctl loginctl sha256sum sudo systemctl tar useradd)

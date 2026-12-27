@@ -8,8 +8,9 @@
 #
 # macOS has bash 3.2 and BSD's tools, and the manual pages that have the options used here are:
 # awk(1), chmod(1), chown(8), curl(1), date(1), df(1), dscl(1), git(1), grep(1), id(1), install(1),
-# launchctl(1), mv(1), ps(1), rm(1), shasum(1), sntp(1), stat(1), sw_vers(1), sysctl(8), tail(1),
-# visudo(8) and xcode-select(1). The files' forms are those of launchd.plist(5) and sudoers(5).
+# launchctl(1), ln(1), mv(1), ps(1), rm(1), shasum(1), sntp(1), stat(1), sw_vers(1), sysctl(8),
+# tail(1), visudo(8) and xcode-select(1). The forms of the files are in launchd.plist(5) and
+# sudoers(5).
 #
 # Of `launchctl print` only the status is read, since its page says that its text is no interface.
 
