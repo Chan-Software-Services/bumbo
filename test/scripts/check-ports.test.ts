@@ -194,6 +194,14 @@ describe("check-ports", () => {
     expect(check(repo)).toMatchObject({ status: 0, faults: [] });
   });
 
+  it("allows the door's name in the file that chooses, and not in one whose name starts the same", () => {
+    const repo = makeRepo({ "src/door/doors.ts": "Discord\n", "src/door/doors.tsx": "Discord\n" });
+
+    expect(check(repo).faults).toEqual([
+      "src/door/doors.tsx:1: names Discord, which belongs to src/door/discord/",
+    ]);
+  });
+
   it("allows each port's adapter its own names and not the other's", () => {
     const repo = makeRepo({
       "src/door/discord/discord.ts": "// Discord on a Mac\n",

@@ -20,6 +20,7 @@ Daniel now installs it on a MacBook, may change machines again, and asked for a 
 - What Bumbo asks of a way to talk goes through the door port in `src/door/`.
   Each adapter gives its own limits, link forms and mention as `traits`, and `src/door/doors.ts` is the one place that chooses the adapter.
 - `npm run check:ports` fails when `src/`, `bin/`, `scripts/` or either deploy script names a system or a door outside its adapter and the place that chooses it.
+  The check itself may name both, and `scripts/check-no-records.ts` the door, since it looks for a leaked token by its name.
 - One release serves every host.
   `deploy/pins.json` holds a sum for each build, and `node.version` and `node.sha256` keep meaning the Linux x64 one, since the updater of the release before reads them.
 

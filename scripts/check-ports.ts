@@ -25,7 +25,10 @@ const SYSTEMS = [
 ];
 const DOORS = ["discord"];
 
-/** The names of one port's adapters, the only places that may have them, and where each belongs. */
+/**
+ * For each port, the names of its adapters, the files and directories that may have them, and where
+ * such a name belongs. A directory ends in a slash.
+ */
 const PORTS = [
   {
     names: nameOf(SYSTEMS, "/proc/", "process\\.platform"),
@@ -61,7 +64,8 @@ function nameOf(names: string[], ...patterns: string[]): RegExp {
 
 /** The ports whose adapters' names this file may not have. */
 function portsClosedTo(path: string) {
-  return PORTS.filter(({ allowed }) => !allowed.some((place) => path.startsWith(place)));
+  const isIn = (place: string) => (place.endsWith("/") ? path.startsWith(place) : path === place);
+  return PORTS.filter(({ allowed }) => !allowed.some(isIn));
 }
 
 function git(cwd: string, ...args: string[]): string {
