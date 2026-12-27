@@ -41,12 +41,14 @@ const CLOCK = new URL("../../src/engine/clock.ts", import.meta.url).href;
 
 const doors: FakeDoor[] = [];
 
-const environment = { ...process.env };
+const environment = new Set(Object.keys(process.env));
 
 afterEach(() => {
   vi.restoreAllMocks();
-  // A run puts what secrets.env sets into it.
-  process.env = { ...environment };
+  // A run puts what secrets.env sets into the environment.
+  for (const name of Object.keys(process.env)) {
+    if (!environment.has(name)) delete process.env[name];
+  }
   for (const door of doors.splice(0)) door.check();
 });
 
@@ -266,6 +268,39 @@ describe("bumbo run", () => {
     }
   }, 90_000);
 
+  it("ends with status 0 on a SIGTERM that comes just as its start ends", async () => {
+    const discord = await fakeDiscord();
+    try {
+      discord.server();
+      const { ended } = runProcess(installed(discord.token), discord, {
+        before: `
+          import { systemClock } from ${JSON.stringify(CLOCK)};
+          const clock = systemClock();
+          let confirmed = false;
+          const synchronized = async () => {
+            confirmed = true;
+            return true;
+          };
+          // The timer for the second sweep is the last thing a start sets, so that the start has
+          // ended by the time that the process looks for the signal.
+          const after = (ms, run) => {
+            if (confirmed && ms === 60_000) process.kill(process.pid, "SIGTERM");
+            return clock.after(ms, run);
+          };
+          const runJob = async ({ message }) => ({
+            text: message.startsWith("Reply") ? "OK" : "NONE",
+            resume: "",
+          });`,
+        given: `clock: { ...clock, after, synchronized }, harnessFactory: () => ({ runJob }),
+          github: ${JSON.stringify((await fakeGitHub()).url)}, service: {}`,
+      });
+
+      expect(await ended).toEqual({ status: 0, stderr: "" });
+    } finally {
+      await discord.close();
+    }
+  }, 90_000);
+
   it("says a model that does not answer, and writes it in the release's file", async () => {
     const root = installed();
     const harness = fakeHarness();
@@ -356,15 +391,15 @@ describe("bumbo run", () => {
     const root = installed();
     writeFileSync(
       join(root, ".config/bumbo/secrets.env"),
-      `DISCORD_TOKEN=${TOKEN}\nMADE_UP_LOGIN="from the file"\nMADE_UP_KEPT=from the file\n`,
+      `DISCORD_TOKEN=${TOKEN}\nMADE_UP_LOGIN="from the file"\nMADE_UP_KEPT=from the file\nMADE_UP_EMPTY=a first value\nMADE_UP_EMPTY=\n`,
     );
     process.env.MADE_UP_KEPT = "from the environment";
-    // A stand-in `claude` that writes down what it was given of the three, each or `none`.
+    // A stand-in `claude` that writes down what it was given of the four, each or `none`.
     const given = join(root, "given");
     const binary = join(root, "claude");
     writeFileSync(
       binary,
-      `#!/bin/sh\ncat > /dev/null\nprintf '%s, %s, %s' "\${MADE_UP_LOGIN-none}" "\${MADE_UP_KEPT-none}" "\${DISCORD_TOKEN-none}" > '${given}'\n`,
+      `#!/bin/sh\ncat > /dev/null\nprintf '%s, %s, %s, %s' "\${MADE_UP_LOGIN-none}" "\${MADE_UP_KEPT-none}" "\${DISCORD_TOKEN-none}" "\${MADE_UP_EMPTY-none}" > '${given}'\n`,
       { mode: 0o755 },
     );
 
@@ -374,7 +409,7 @@ describe("bumbo run", () => {
     });
 
     expect(code).toBe(0);
-    expect(readFileSync(given, "utf8")).toBe("from the file, from the environment, none");
+    expect(readFileSync(given, "utf8")).toBe("from the file, from the environment, none, ");
   });
 
   it.each(["3-switch", "5-clear"] as const)(

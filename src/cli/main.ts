@@ -65,7 +65,7 @@ const USAGE = `Usage:
 /** A line of `KEY=value`, whose value may be in quotes. */
 const ASSIGNMENT = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/;
 
-/** Each name the secrets file gives a value, with that value; undefined when there is no file. */
+/** Each assignment of the secrets file, in its order; undefined when there is no file. */
 function assignments(file: string): [name: string, value: string][] | undefined {
   let content: string;
   try {
@@ -77,15 +77,15 @@ function assignments(file: string): [name: string, value: string][] | undefined 
   return content.split("\n").flatMap((line): [string, string][] => {
     const [, name, written = ""] = ASSIGNMENT.exec(line) ?? [];
     const value = /^(["'])(.*)\1$/.exec(written)?.[2] ?? written;
-    return name && value ? [[name, value]] : [];
+    return name ? [[name, value]] : [];
   });
 }
 
-/** The value of `key` in the secrets file. */
+/** The value of `key` in the secrets file, where an empty one is none. */
 function secret(file: string, key: string): string {
   const assigned = assignments(file);
   if (!assigned) throw new Error(`${file}: ${key}: the file is missing`);
-  const [, value] = assigned.find(([name]) => name === key) ?? [];
+  const [, value] = assigned.find(([name, value]) => name === key && value) ?? [];
   if (value === undefined) throw new Error(`${file}: ${key}: it is not set`);
   return value;
 }
@@ -166,13 +166,17 @@ async function endedBy<T>(
 
 /** Starts Bumbo, and lets what is under way end when told to stop once it has started. */
 async function run(at: Surroundings): Promise<number> {
-  // A start may wait for as long as Discord cannot be reached, and has nothing to let end.
-  const bumbo = await endedBy(
+  // A start may wait for as long as Discord cannot be reached, so nothing of it is waited for.
+  const { bumbo, stopped } = await endedBy(
     ["SIGTERM", "SIGINT"],
     () => process.exit(0),
-    () => starting(at),
+    async () => {
+      const bumbo = await starting(at);
+      // Listened for before `endedBy` stops listening, so that no signal falls between the two.
+      return { bumbo, stopped: at.stop() };
+    },
   );
-  const restart = await Promise.race([bumbo.restart.then(() => true), at.stop().then(() => false)]);
+  const restart = await Promise.race([bumbo.restart.then(() => true), stopped.then(() => false)]);
   await bumbo.close();
   return restart ? STOPPED : 0;
 }
