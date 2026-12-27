@@ -46,7 +46,7 @@ export function pinger({ store, home, door, clock }: PingerDeps) {
       mention
         ? {
             ...message,
-            text: `<@${mention}> ${message.text}`,
+            text: `${door.traits.mention(mention)} ${message.text}`,
             allowedMentions: { users: [mention] },
           }
         : message,

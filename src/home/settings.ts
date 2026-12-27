@@ -4,7 +4,8 @@ import { z } from "zod";
 export const SETTINGS_PATH = "settings/bumbo.json";
 
 const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "not a time, HH:MM");
-const discordId = z.string().regex(/^\d+$/, "not a Discord id");
+/** An id of the door's, which looks further at its own: any door's may stand here. */
+const doorId = z.string().regex(/^\S+$/, "not an id");
 
 // Strict, so that a mistyped key stops the start instead of leaving its default in force.
 const schema = z.strictObject({
@@ -16,15 +17,15 @@ const schema = z.strictObject({
   quietHours: z.tuple([time, time]).default(["22:00", "08:00"]),
   pingsPerDay: z.int().nonnegative().default(3),
   /** To be set by the install. */
-  danielUserId: discordId.optional(),
-  /** This and the channels are what the Discord door finds at its first start; nothing saves them here yet. */
-  guildId: discordId.optional(),
+  danielUserId: doorId.optional(),
+  /** This and the channels are what the door finds at its first start. */
+  guildId: doorId.optional(),
   channels: z
     .strictObject({
-      brief: discordId.optional(),
-      needsYou: discordId.optional(),
-      chat: discordId.optional(),
-      activity: discordId.optional(),
+      brief: doorId.optional(),
+      needsYou: doorId.optional(),
+      chat: doorId.optional(),
+      activity: doorId.optional(),
     })
     .default({}),
   harness: z.enum(["opencode", "claude-code"]).default("opencode"),

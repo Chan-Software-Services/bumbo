@@ -318,6 +318,7 @@ describe("what OpenCode is given", () => {
       claude: join(dir, "claude"),
       turns: join(dir, "turns"),
       databases: join(dir, "databases"),
+      secrets: ["DISCORD_TOKEN"],
     })(openHome(freshHome()).settings);
 
     const answer = harness.runJob({
@@ -352,6 +353,7 @@ describe("what OpenCode's answer means", () => {
       claude: join(dir, "claude"),
       turns: join(dir, "turns"),
       databases: join(dir, "databases"),
+      secrets: [],
     };
   }
 

@@ -22,8 +22,8 @@ const INSTRUCTIONS = readFileSync(new URL("./instructions.md", import.meta.url),
 const KIND = "conversation";
 // Ahead of the engine's own jobs.
 const PRIORITY = 0;
-/** Discord shows the typing indicator for 10 seconds. */
-const TYPING_EVERY = 8000;
+/** How long before the typing indicator ends it is shown again, in milliseconds. */
+const TYPING_AHEAD = 2000;
 const NAME_LENGTH = 40;
 
 type Said = Extract<DoorEvent, { kind: "message" }>;
@@ -175,7 +175,7 @@ export function conversation(deps: ConversationDeps) {
       if (stopped) return;
       // An indicator that does not show holds nothing up.
       await door.typing(threadId).catch(() => {});
-      if (!stopped) cancel = clock.after(TYPING_EVERY, show);
+      if (!stopped) cancel = clock.after(door.traits.typingLasts - TYPING_AHEAD, show);
     };
     void show();
     return () => {

@@ -39,6 +39,8 @@ export interface OpencodePaths {
   turns: string;
   /** Where OpenCode keeps its sessions, a database for each week. */
   databases: string;
+  /** The names of the service's secrets, which no turn's process is given. */
+  secrets: readonly string[];
 }
 
 const AGENT = "bumbo";
@@ -51,9 +53,9 @@ const TOOLS_LIMIT_MS = 25_000;
 /** The variables OpenCode takes configuration from, any of which would override the turn's own. */
 const CONFIGURES = /^OPENCODE_(CONFIG|DISABLE_PROJECT_CONFIG)/;
 
-function inherited(): NodeJS.ProcessEnv {
+function inherited(secrets: readonly string[]): NodeJS.ProcessEnv {
   return Object.fromEntries(
-    Object.entries(withoutSecrets()).filter(([name]) => !CONFIGURES.test(name)),
+    Object.entries(withoutSecrets(secrets)).filter(([name]) => !CONFIGURES.test(name)),
   );
 }
 
@@ -190,7 +192,7 @@ export function opencodeHarness(
             ],
             cwd: directory,
             env: {
-              ...inherited(),
+              ...inherited(paths.secrets),
               BUMBO_SESSION_TOKEN: request.tools.token,
               OPENCODE_DB: database,
               OPENCODE_CLAUDE_PATH: paths.claude,

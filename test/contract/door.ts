@@ -96,7 +96,7 @@ export function doorContract(name: string, make: () => Subject | Promise<Subject
     });
 
     it("posts with embeds suppressed and nobody pinged", async () => {
-      const text = `[test] A made-up post for <@${subject().someone}>: https://example.com/twine`;
+      const text = `[test] A made-up post for ${subject().door.traits.mention(subject().someone)}: https://example.com/twine`;
 
       const ref = await post(text);
 
@@ -164,6 +164,64 @@ export function doorContract(name: string, make: () => Subject | Promise<Subject
         { ref: older, text: "[test] The older of two.", threadId },
       ]);
       expect(await door.recentOwnPosts("activity", 1)).toHaveLength(1);
+    });
+
+    it("takes a message as long as it says it does, and no longer one", async () => {
+      const { messageLength } = subject().door.traits;
+      const longest = "[test] A made-up long post. ".padEnd(messageLength, "x");
+
+      const ref = await post(longest);
+
+      expect((await subject().seen(ref)).text).toBe(longest);
+      await expect(post(`${longest}x`)).rejects.toThrow();
+      await expect(subject().door.edit(ref, { text: `${longest}x`, ...QUIET })).rejects.toThrow();
+    });
+
+    it("takes a select as full as it says it does, and no fuller one", async () => {
+      const { selectOptions, optionLength } = subject().door.traits;
+      const full = (count: number, length: number): SelectMenu => ({
+        ...select,
+        options: Array.from({ length: count }, (_, i) => ({
+          value: `${i}`,
+          label: `${i}. A made-up item `.padEnd(length, "x"),
+        })),
+      });
+      const fullest = full(selectOptions, optionLength);
+
+      const ref = await post("[test] A made-up full card.", [fullest]);
+
+      expect((await subject().seen(ref)).components).toEqual([fullest]);
+      const oneOver = [
+        full(selectOptions + 1, optionLength),
+        full(selectOptions, optionLength + 1),
+      ];
+      for (const over of oneOver) {
+        await expect(post("[test] A made-up card too full.", [over])).rejects.toThrow();
+      }
+    });
+
+    it("mentions a user with the words it says it does", async () => {
+      const { door, someone, seen } = subject();
+
+      const ref = await door.post("activity", {
+        text: `[test] A made-up post for ${door.traits.mention(someone)}`,
+        suppressEmbeds: true,
+        allowedMentions: { users: [someone] },
+      });
+
+      expect((await seen(ref)).mentions).toEqual([someone]);
+    });
+
+    it("says how long it shows the typing indicator", () => {
+      // Bumbo shows it again 2 seconds before it ends.
+      expect(subject().door.traits.typingLasts).toBeGreaterThan(2000);
+    });
+
+    it("says what it links without a scheme, as the source of a pattern", () => {
+      const bare = new RegExp(`^(?:${subject().door.traits.bareLinks})`, "iu");
+
+      expect("www.example.com").toMatch(bare);
+      expect("twine").not.toMatch(bare);
     });
 
     it("registers the commands", async () => {

@@ -7,8 +7,9 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { main, pinnedHarness, type Surroundings } from "../../src/cli/main.ts";
 import { pathsOf } from "../../src/cli/paths.ts";
 import { stampConsole } from "../../src/cli/stamp.ts";
-import type { DiscordDoorOptions } from "../../src/door/discord/discord.ts";
+import { DOOR } from "../../src/door/doors.ts";
 import { type FakeDoor, fakeDoor } from "../../src/door/fake.ts";
+import type { DoorOptions } from "../../src/door/port.ts";
 import { claudeCodeHarness } from "../../src/harness/claude-code/claude-code.ts";
 import { fakeHarness } from "../../src/harness/fake.ts";
 import { HarnessError } from "../../src/harness/port.ts";
@@ -97,7 +98,7 @@ async function bumbo(root: string, args: string[], given: Partial<Surroundings> 
   doors.push(door);
   const out: string[] = [];
   const err: string[] = [];
-  const opened: DiscordDoorOptions[] = [];
+  const opened: DoorOptions[] = [];
   const code = await main(args, {
     root,
     out: (line) => out.push(line),
@@ -129,7 +130,7 @@ function runProcess(root: string, discord: FakeDiscord, { before = "", given = "
   const script =
     `import { main } from ${JSON.stringify(MAIN)};\n${before}\n` +
     `process.exitCode = await main(["run"], ` +
-    `{ root: ${JSON.stringify(root)}, rest: ${JSON.stringify(discord.api)}, ${given} });\n`;
+    `{ root: ${JSON.stringify(root)}, address: ${JSON.stringify(discord.api)}, ${given} });\n`;
   const child = spawn(process.execPath, ["--input-type=module", "--eval", script], {
     stdio: ["ignore", "pipe", "pipe"],
     timeout: 60_000,
@@ -167,7 +168,7 @@ describe("bumbo run", () => {
 
     expect(err).toEqual([]);
     expect(code).toBe(0);
-    expect(opened.map(({ token }) => token)).toEqual([TOKEN]);
+    expect(opened.map(({ secret }) => secret("DISCORD_TOKEN"))).toEqual([TOKEN]);
     // The first sweep's lines are there too, in no fixed order with the self-check's.
     const activity = texts(door.posts("activity"));
     expect(activity[0]).toMatch(
@@ -190,7 +191,7 @@ describe("bumbo run", () => {
 
     const { code, err } = await bumbo(root, ["run"], { door: () => door });
 
-    expect(err).toEqual(["Discord login failed: The fake door was told to fail: connect"]);
+    expect(err).toEqual(["The fake door was told to fail: connect"]);
     expect(code).toBe(1);
   });
 
@@ -385,6 +386,16 @@ describe("bumbo run", () => {
     expect(opened).toEqual([]);
   });
 
+  it("names the settings file and the key when an id is none of the door's, and exits non-zero", async () => {
+    const root = installed();
+    write(join(root, "home"), "settings/bumbo.json", JSON.stringify({ danielUserId: "@daniel" }));
+
+    const { code, err } = await bumbo(root, ["run"], { door: DOOR.open });
+
+    expect(err).toEqual(["settings/bumbo.json: danielUserId: not a Discord id"]);
+    expect(code).toBe(1);
+  });
+
   it("takes a token written in quotes, among comments and other keys", async () => {
     const root = installed();
     writeFileSync(
@@ -394,7 +405,7 @@ describe("bumbo run", () => {
 
     const { opened } = await bumbo(root, ["run"]);
 
-    expect(opened.map(({ token }) => token)).toEqual([TOKEN]);
+    expect(opened.map(({ secret }) => secret("DISCORD_TOKEN"))).toEqual([TOKEN]);
   });
 
   it("gives a harness what else secrets.env sets, unless the environment has it, and not the token", async () => {
@@ -414,7 +425,11 @@ describe("bumbo run", () => {
     );
 
     const { code } = await bumbo(root, ["run"], {
-      harnessFactory: claudeCodeHarness({ binary, turns: join(root, "turns") }),
+      harnessFactory: claudeCodeHarness({
+        binary,
+        turns: join(root, "turns"),
+        secrets: ["DISCORD_TOKEN"],
+      }),
       stop: () => vi.waitFor(() => expect(existsSync(given)).toBe(true), { timeout: 20_000 }),
     });
 
@@ -757,7 +772,7 @@ describe("bumbo invite-url", () => {
       const root = installed();
       writeFileSync(join(root, ".config/bumbo/secrets.env"), `DISCORD_TOKEN=${discord.token}\n`);
 
-      const { code, out, err } = await bumbo(root, ["invite-url"], { rest: discord.api });
+      const { code, out, err } = await bumbo(root, ["invite-url"], { address: discord.api });
 
       expect(err).toEqual([]);
       expect(code).toBe(0);

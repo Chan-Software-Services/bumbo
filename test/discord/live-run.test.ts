@@ -145,7 +145,7 @@ describe("a plain script on the live door", () => {
     answerGateway();
     // With the clean-up held, the script cannot end before it has said why it did not connect,
     // and would have the time to post, were it to go on.
-    const closed = "The Discord door was closed while it connected.\n";
+    const closed = "Discord login failed: The Discord door was closed while it connected.\n";
     await expect.poll(said, { timeout: 10_000 }).toBe(closed);
     answerCleanUp();
     const { code, output } = await ended;

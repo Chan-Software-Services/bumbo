@@ -13,14 +13,9 @@ export const QUIET = {
   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
 };
 
-/** The service's secrets, by the names its environment holds them under. */
-const SECRETS = ["DISCORD_TOKEN"];
-
-/** This process's environment as a turn's process gets it: without the service's secrets. */
-export function withoutSecrets(): NodeJS.ProcessEnv {
-  return Object.fromEntries(
-    Object.entries(process.env).filter(([name]) => !SECRETS.includes(name)),
-  );
+/** This process's environment as a turn's process gets it: without the secrets of these names. */
+export function withoutSecrets(names: readonly string[]): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(process.env).filter(([name]) => !names.includes(name)));
 }
 
 /**

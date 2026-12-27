@@ -17,8 +17,8 @@ Daniel now installs it on a MacBook, may change machines again, and asked for a 
   It has a Linux adapter, on systemd, and a macOS adapter, on launchd, and both pass one contract suite.
 - The install has the same seam: `deploy/install.sh` is the same on both, and `deploy/host/` holds a file for each.
 - What Bumbo asks of a way to talk goes through the door port in `src/door/`.
-  The limits of Discord's own that still stand elsewhere move there in a change of their own.
-- `npm run check:ports` fails when `src/` outside `src/host/`, `bin/`, `scripts/` or either deploy script names a system, and, from that same change, when one names a door outside its adapter.
+  Each adapter gives its own limits, link forms and mention as `traits`, and `src/door/doors.ts` is the one place that chooses the adapter.
+- `npm run check:ports` fails when `src/` outside `src/host/`, `bin/`, `scripts/` or either deploy script names a system, and, from the change that gives the install its door files, when one names a door outside its adapter.
 - One release serves every host.
   `deploy/pins.json` holds a sum for each build, and `node.version` and `node.sha256` keep meaning the Linux x64 one, since the updater of the release before reads them.
 

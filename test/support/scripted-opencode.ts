@@ -49,6 +49,7 @@ export async function scriptedOpencodeIn(
     claude: join(root, "no-claude"),
     turns: join(root, "turns"),
     databases: join(root, "databases"),
+    secrets: [],
   };
 
   return {

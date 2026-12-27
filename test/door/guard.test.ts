@@ -1,13 +1,14 @@
 import { describe, expect, it } from "vitest";
+import { TRAITS } from "../../src/door/discord/traits.ts";
 import { fakeDoor } from "../../src/door/fake.ts";
-import type { ModalRespond } from "../../src/door/port.ts";
+import type { DoorTraits, ModalRespond } from "../../src/door/port.ts";
 import { guardDoor } from "../../src/door/wrap.ts";
 
 const DANIEL = "100000000000000001";
 
 /** A guarded door in front of the fake one, which shows what reached it. */
-function guarded() {
-  const fake = fakeDoor();
+function guarded(traits?: Partial<DoorTraits>) {
+  const fake = fakeDoor(traits);
   return { fake, door: guardDoor(fake, { danielUserId: DANIEL }) };
 }
 
@@ -169,9 +170,12 @@ describe("what every message carries", () => {
   });
 });
 
-/** The text that reaches the door when `text` of outside origin is posted. */
-async function postedOutside(text: string): Promise<string | undefined> {
-  const { fake, door } = guarded();
+/** The text that reaches the door when `text` of outside origin is posted, to Discord if not told. */
+async function postedOutside(
+  text: string,
+  bareLinks = TRAITS.bareLinks,
+): Promise<string | undefined> {
+  const { fake, door } = guarded({ bareLinks });
   await door.post("brief", { text, untrusted: true });
   return fake.posts("brief")[0]?.text;
 }
@@ -324,6 +328,46 @@ describe("a message over 2,000 characters", () => {
     await door.edit(ref, { text });
 
     expect(fake.posts("brief").map((post) => post.text)).toEqual([cut]);
+  });
+});
+
+describe("a door with traits of its own", () => {
+  it("has a post, an edit and an answer kept to its message's length", async () => {
+    const { fake, door } = guarded({ messageLength: 10 });
+    const ref = await door.post("brief", { text: "one two three four" });
+    await door.connect(async (event) => {
+      if (event.kind === "button") await event.respond.ack("one two three", { ephemeral: true });
+      if (event.kind !== "select") return;
+      await event.respond.defer({ ephemeral: true });
+      await event.respond.followUp("one two three");
+    });
+
+    const button = await fake.raise({ kind: "button", userId: DANIEL, customId: "done" });
+    const select = await fake.raise({ kind: "select", userId: DANIEL, customId: "d", values: [] });
+
+    expect(fake.posts("brief").map(({ text }) => text)).toEqual(["one two", "three four"]);
+    expect(button.uses[0]?.args[0]).toBe("one two…");
+    expect(select.uses.slice(1).map(({ args }) => args[0])).toEqual(["one two", "three"]);
+    await door.edit(ref, { text: "five six seven" });
+    expect(fake.posts("brief")[0]?.text).toBe("five six…");
+  });
+
+  it("keeps its own mention of Daniel whole, and no other's", async () => {
+    const id = "4111111111111111110";
+    const fake = fakeDoor({ mention: (userId) => `@[${userId}]` });
+    const door = guardDoor(fake, { danielUserId: id });
+
+    await door.post("needsYou", { text: `@[${id}] <@${id}>` });
+
+    expect(fake.posts("needsYou")[0]?.text).toBe(`@[${id}] <@•••• 1110>`);
+  });
+
+  it("has only what it links without a scheme taken out", async () => {
+    const text = "chat.example/join/1 www.example.com discord.gg/abc123";
+
+    expect(await postedOutside(text, String.raw`chat\.example/join/`)).toBe(
+      "chat[.]example (link removed) www.example.com discord.gg/abc123",
+    );
   });
 });
 

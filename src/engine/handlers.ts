@@ -10,7 +10,7 @@ import {
   writeId,
 } from "../brief/ids.ts";
 import { receiptOf } from "../brief/receipt.ts";
-import type { DoorEvent, Modal, Respond } from "../door/port.ts";
+import type { DoorEvent, DoorTraits, Modal, Respond } from "../door/port.ts";
 import type { Home } from "../home/home.ts";
 import type { Settings } from "../home/settings.ts";
 import type { Store } from "../store/store.ts";
@@ -68,6 +68,8 @@ export interface HandlerDeps {
   /** Records that someone who is not Daniel tried something. */
   refusedStranger: Refusals["stranger"];
   todo: Todo;
+  /** The traits of the door that the answers go to. */
+  traits: DoorTraits;
   board: Board;
   /** Takes what Daniel says, and resolves once it is answered or left for the next start. */
   talk: (message: Said) => Promise<void>;
@@ -99,6 +101,7 @@ export function handlers({
   log,
   refusedStranger,
   todo,
+  traits,
   board,
   talk,
   selfCheck,
@@ -227,7 +230,10 @@ export function handlers({
       case "todo date":
         return write(respond, () => date(option("number"), option("day")));
       case "todo list":
-        return reply(respond, () => listText(todo.read(), home.settings.danielUserId ?? ""));
+        return reply(respond, () => {
+          const danielUserId = home.settings.danielUserId ?? "";
+          return listText(todo.read(), { danielUserId, traits });
+        });
       case "zone set":
         return write(respond, () => setZone(option("zone")));
       case "bumbo status":
@@ -281,7 +287,7 @@ export function handlers({
     await refusedStranger(attempted(event), event.userId);
   }
 
-  // Answered first: Discord waits 3 seconds, and the log posts to it.
+  // Answered first: the door waits 3 seconds, and the log posts to it.
   async function unknown(
     event: Exclude<DoorEvent, { kind: "message" | "command" }>,
     what: "button" | "menu" | "box",

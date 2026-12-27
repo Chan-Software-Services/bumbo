@@ -1,4 +1,4 @@
-// The board: the brief and the cards as they stand on Discord.
+// The board: the brief and the cards as they stand behind the door.
 import { briefMessage, isBriefOf } from "../brief/brief.ts";
 import { closed, NO_ANSWER, question, receipt } from "../brief/card.ts";
 import { type CardSubject, parseSubject, subjectText } from "../brief/ids.ts";
@@ -37,12 +37,15 @@ interface Card {
 
 export function board({ store, home, door, clock, log, todo }: BoardDeps) {
   const { db } = store;
-  // One write to Discord at a time, or a change made while the brief was going out would miss it.
+  // One write to the door at a time, or a change made while the brief was going out would miss it.
   const inTurn = queue();
-  // Whether Discord may show less than is so: after a start, and after an edit that failed.
+  // Whether the door may show less than is so: after a start, and after an edit that failed.
   let stale = true;
 
-  const danielUserId = () => home.settings.danielUserId ?? "";
+  const guard = () => ({
+    danielUserId: home.settings.danielUserId ?? "",
+    traits: door.traits,
+  });
 
   const openThreeDayCards = (): Card[] =>
     db
@@ -92,7 +95,7 @@ export function board({ store, home, door, clock, log, todo }: BoardDeps) {
       zone: home.settings.zone,
       openCards: waitingCards(),
       late: typeof late === "string" ? late : undefined,
-      danielUserId: danielUserId(),
+      ...guard(),
     });
   }
 
@@ -160,7 +163,7 @@ export function board({ store, home, door, clock, log, todo }: BoardDeps) {
 
   async function sentCard(message: Message): Promise<MessageRef | undefined> {
     // What was sent is what the guard made of it.
-    const written = guardMessage(message, { danielUserId: danielUserId() }).text;
+    const written = guardMessage(message, guard()).text;
     const posts = await door.recentOwnPosts("needsYou", LOOK_BACK);
     return posts.find((post) => post.text === written)?.ref;
   }
@@ -345,13 +348,13 @@ export function board({ store, home, door, clock, log, todo }: BoardDeps) {
     adoptBrief: (day: Day) => inTurn(() => adoptBrief(day)),
     postCard: (subject: CardSubject, retry: boolean) => inTurn(() => postCard(subject, retry)),
     refresh: () => inTurn(refresh),
-    /** Makes good what Discord may be behind on. */
+    /** Makes good what the door may be behind on. */
     mend: () =>
       inTurn(async () => {
         if (stale) await refresh();
       }),
     /**
-     * Closes a card and rewrites its message without buttons, and says whether Discord took the
+     * Closes a card and rewrites its message without buttons, and says whether the door took the
      * rewrite.
      */
     closeCard: (id: number, state: "answered" | "void", words: string, answer: string) =>

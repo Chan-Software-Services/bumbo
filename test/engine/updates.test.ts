@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Paths } from "../../src/cli/paths.ts";
-import type { FakeDoor } from "../../src/door/fake.ts";
+import { type FakeDoor, fakeDoor } from "../../src/door/fake.ts";
 import { fakeHarness } from "../../src/harness/fake.ts";
 import { gitHubApi } from "../../src/updater/github.ts";
 import { freshUpdate, readUpdate, type Step, type Update } from "../../src/updater/update.ts";
@@ -695,6 +695,21 @@ describe("an update that ended", () => {
       { id: 2, subject: NEWER, state: "open" },
       { id: 3, kind: "update-failed", state: "void" },
     ]);
+  });
+
+  it("failed is pinged with the door's own mention, which the card's last words are without", async () => {
+    const door = fakeDoor({ mention: (userId) => `@[${userId}]` });
+    const { paths, units, clock } = await running({ door });
+    await press(door, UPDATE);
+    await begun(paths);
+    fails(paths, units);
+    await passes(clock, MINUTE);
+    expect(shown(door)).toEqual([[FAILED], [`@[${DANIEL}] ${FAILED}`, "Try again"]]);
+    runs(paths, NEWER);
+
+    await press(door, TRY_AGAIN);
+
+    expect(shown(door)).toEqual([[FAILED], [FAILED]]);
   });
 });
 

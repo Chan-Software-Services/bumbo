@@ -110,7 +110,7 @@ describe("the Discord door's start", () => {
     const { door } = open();
 
     await expect(door.connect(nothing)).rejects.toThrow(
-      "The bot is in no server: invite it to Bumbo's with the link `bumbo invite-url` prints.",
+      "Discord login failed: The bot is in no server: invite it to Bumbo's with the link `bumbo invite-url` prints.",
     );
   });
 
@@ -137,7 +137,9 @@ describe("the Discord door's start", () => {
     discord.server();
     const { door } = open({ token: "made-up-wrong-token" });
 
-    await expect(door.connect(nothing)).rejects.toThrow("An invalid token was provided.");
+    await expect(door.connect(nothing)).rejects.toThrow(
+      /^Discord login failed: An invalid token was provided\.$/,
+    );
   });
 });
 

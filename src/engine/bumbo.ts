@@ -178,6 +178,7 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
     log,
     refusedStranger: refused.stranger,
     todo,
+    traits: door.traits,
     board: shown,
     talk: talk.message,
     selfCheck,

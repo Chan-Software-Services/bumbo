@@ -70,11 +70,20 @@ describe("a start", () => {
 
   // Neither is run: the self-check's turns are answered for them.
   it.each([
-    ["Claude Code", (turns: string) => claudeCodeHarness({ binary: "no-claude", turns })],
+    [
+      "Claude Code",
+      (turns: string) => claudeCodeHarness({ binary: "no-claude", turns, secrets: [] }),
+    ],
     [
       "OpenCode",
       (turns: string) =>
-        opencodeHarness({ binary: "no-opencode", claude: "no-claude", turns, databases: turns }),
+        opencodeHarness({
+          binary: "no-opencode",
+          claude: "no-claude",
+          turns,
+          databases: turns,
+          secrets: [],
+        }),
     ],
   ])("leaves no turn directory that an earlier start of %s left", async (_, harnessOn) => {
     const turns = emptyDir();

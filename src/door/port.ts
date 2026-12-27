@@ -1,5 +1,6 @@
-// The door: how Bumbo talks to Daniel. Two adapters keep it: the fake in fake.ts, and Discord in
-// discord/discord.ts.
+// The door: how Bumbo talks to Daniel. Two adapters keep it: the fake in fake.ts, and the real one
+// that doors.ts chooses.
+import type { Settings } from "../home/settings.ts";
 
 /** The four channels by what Bumbo uses them for. Each adapter holds their ids. */
 export type ChannelName = "brief" | "needsYou" | "chat" | "activity";
@@ -15,7 +16,7 @@ export interface SelectMenu {
   placeholder: string;
   /** Whether more than one option can be picked at once. */
   multiple?: boolean;
-  /** At most 25. */
+  /** No more than the door's `selectOptions`. */
   options: { value: string; label: string }[];
 }
 
@@ -129,7 +130,23 @@ export interface OwnPost {
 /** What `edit` throws when the door no longer has the message: it, or its channel, was deleted. */
 export class MessageGone extends Error {}
 
+/** What is a door's own, which its adapter gives and nothing else holds. */
+export interface DoorTraits {
+  /** The longest message, in characters. */
+  messageLength: number;
+  /** The most options of a select, and the longest label of one. */
+  selectOptions: number;
+  optionLength: number;
+  /** How long the typing indicator shows, in milliseconds. */
+  typingLasts: number;
+  /** What the door links without a scheme, as the source of a pattern. */
+  bareLinks: string;
+  /** The words that mention a user. */
+  mention(userId: string): string;
+}
+
 export interface Door {
+  readonly traits: DoorTraits;
   /** Logs in and hands every event from then on to `onEvent`. */
   connect(onEvent: (event: DoorEvent) => Promise<void>): Promise<void>;
   close(): Promise<void>;
@@ -140,9 +157,33 @@ export interface Door {
   /** Opens a thread on a message and returns the thread's id. */
   startThread(ref: MessageRef, name: string): Promise<string>;
   reply(threadId: string, message: Message): Promise<MessageRef>;
-  /** Shows the typing indicator for up to 10 seconds. */
+  /** Shows the typing indicator for as long as the door's `typingLasts`. */
   typing(threadId: string): Promise<void>;
   /** Bumbo's own latest posts in a channel, newest first. */
   recentOwnPosts(channel: ChannelName, limit: number): Promise<OwnPost[]>;
   registerCommands(commands: CommandSpec[]): Promise<void>;
+}
+
+/** What a door is reached with. */
+export interface DoorAccess {
+  /** The value of one of the kind's `secrets`; throws when it is not set. */
+  secret(name: string): string;
+  /** The address of the door's server, for a test's stand-in. */
+  address?: string;
+}
+
+export interface DoorOptions extends DoorAccess {
+  settings: Settings;
+  /** Keeps the ids this start found, for the next. */
+  save(found: Pick<Settings, "guildId" | "channels">): void;
+}
+
+/** A way to talk to Daniel, as the command chooses it: what it needs before there is a door. */
+export interface DoorKind {
+  /** The names the door's secrets have in the secrets file, which no harness is given. */
+  secrets: readonly string[];
+  /** Makes the door, not yet connected. Throws a `SettingsError` when an id is none of the door's. */
+  open(options: DoorOptions): Door;
+  /** The link that lets the bot into Daniel's server. */
+  inviteUrl(access: DoorAccess): Promise<string>;
 }

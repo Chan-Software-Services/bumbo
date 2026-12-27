@@ -282,12 +282,25 @@ export async function fakeDiscord(): Promise<FakeDiscord> {
     return thread;
   }
 
+  /** Whether Discord refuses a message for its length or for a select of it. */
+  function tooMuch(body: Record<string, unknown>): boolean {
+    const rows = (body.components ?? []) as { components: { options?: { label: string }[] }[] }[];
+    const options = rows.flatMap((row) => row.components.map((each) => each.options ?? []));
+    return (
+      String(body.content ?? "").length > 2000 ||
+      options.some((each) => each.length > 25 || each.some(({ label }) => label.length > 100))
+    );
+  }
+
+  const invalid: Answer = { status: 400, json: { message: "Invalid Form Body", code: 50035 } };
+
   const send = (
     channelId: string,
     body: Record<string, unknown>,
     more: Partial<FakeMessage> = {},
   ): Answer => {
     if (!channels.has(channelId)) return missing("Channel");
+    if (tooMuch(body)) return invalid;
     const content = String(body.content ?? "");
     const message = keep(channelId, content, {
       flags: Number(body.flags ?? 0),
@@ -400,6 +413,7 @@ export async function fakeDiscord(): Promise<FakeDiscord> {
       ([channelId, messageId], _, body) => {
         const found = messages.get(channelId as string)?.find((each) => each.id === messageId);
         if (!found) return missing("Message");
+        if (tooMuch(body)) return invalid;
         if (typeof body.content === "string") {
           found.content = body.content;
           found.mentions = mentioned(body.content, body.allowed_mentions);
