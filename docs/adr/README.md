@@ -40,3 +40,5 @@ The words used are those of [`CONTEXT.md`](../../CONTEXT.md).
 - [0007](0007-releases-by-tap-with-supervisor-rollback.md): Releases reach the host by a tap, and a supervisor rolls back.
 - [0008](0008-live-discord-only-before-the-install.md): The real Discord is tested only before the install.
 - [0009](0009-awaited-self-check-goes-first.md): An update's self-check goes first.
+- [0010](0010-host-and-door-are-ports.md): The host and the door are ports.
+- [0011](0011-own-os-user-and-home-on-either-host.md): Bumbo has its own OS user and home, on either host.
