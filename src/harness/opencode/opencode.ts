@@ -58,7 +58,7 @@ function inherited(): NodeJS.ProcessEnv {
 function awaitTools(failure: string, timeoutMs: number) {
   const options: AwaitToolsOptions = {
     server: TOOL_SERVER,
-    // A short turn gives up in its first quarter, so that it ends with the reason and not a timeout.
+    // A short turn waits at most a quarter of its time, so as to end with the reason, not a timeout.
     limitMs: Math.min(TOOLS_LIMIT_MS, timeoutMs / 4),
     failure,
   };
