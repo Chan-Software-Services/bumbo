@@ -532,10 +532,10 @@ step_start() {
 }
 
 take_steps() {
-  local name
-  for name in user release answers home login import start; do
+  local taken
+  for taken in user release answers home login import start; do
     at=$((at + 1))
-    "step_$name"
+    "step_$taken"
   done
 }
 

@@ -411,6 +411,14 @@ describe("deploy/install.sh on a failure", () => {
     expect(status).toBe(0);
   });
 
+  it("leaves each step the release's name, and says which step of it is taken", () => {
+    const { stdout } = stopIn(
+      'step_answers() { echo "$name at $at"; }\nstep_start() { echo "$name at $at"; }\nname=v1.2.3',
+    );
+
+    expect(stdout).toBe("1\n2\nv1.2.3 at 3\n4\n5\n6\nv1.2.3 at 7\n");
+  });
+
   it("prints no token, whichever command of step 3 fails", () => {
     const token = "a-made-up.token_1";
     const answers = scriptFunctions().find((body) => body.startsWith("step_answers()")) ?? "";
