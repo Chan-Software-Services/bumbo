@@ -25,12 +25,13 @@ import { fakeUnits } from "../support/updates.ts";
 const EIGHT = "2026-12-18T00:00:00Z";
 const TOKEN = "made-up-token";
 const USAGE = `Usage:
-  bumbo run                 runs Bumbo, as its service does
-  bumbo todo import <file>  fills an empty list from the one kept by hand
-  bumbo invite-url          prints the link that invites the bot to a server
-  bumbo doctor              checks that the host is as the install leaves it
-  bumbo update <tag>        updates Bumbo to the release <tag>, saying the steps it sees
-  bumbo supervise <tag>     makes the update to <tag> that is under way, as its unit does`;
+  bumbo run                                  runs Bumbo, as its service does
+  bumbo service <start|stop|restart|status>  starts, stops or restarts Bumbo, or says whether it runs
+  bumbo todo import <file>                   fills an empty list from the one kept by hand
+  bumbo invite-url                           prints the link that invites the bot to a server
+  bumbo doctor                               checks that the host is as the install leaves it
+  bumbo update <tag>                         updates Bumbo to the release <tag>, saying the steps it sees
+  bumbo supervise <tag>                      makes the update to <tag> that is under way, as its unit does`;
 
 const HAND_KEPT = fileURLToPath(new URL("../fixtures/hand-kept-today.md", import.meta.url));
 

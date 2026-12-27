@@ -21,6 +21,7 @@ import { openTodo } from "../todo/todo.ts";
 import { beginUpdate } from "../updater/begin.ts";
 import { followUpdate } from "../updater/follow.ts";
 import { gitHubApi } from "../updater/github.ts";
+import { limited, MANAGER_ANSWERS_IN } from "../updater/start.ts";
 import { supervise } from "../updater/supervisor.ts";
 import { releaseRepo, systemHost } from "../updater/system.ts";
 import { readUpdate, type Update } from "../updater/update.ts";
@@ -53,12 +54,13 @@ export interface Surroundings {
 }
 
 const USAGE = `Usage:
-  bumbo run                 runs Bumbo, as its service does
-  bumbo todo import <file>  fills an empty list from the one kept by hand
-  bumbo invite-url          prints the link that invites the bot to a server
-  bumbo doctor              checks that the host is as the install leaves it
-  bumbo update <tag>        updates Bumbo to the release <tag>, saying the steps it sees
-  bumbo supervise <tag>     makes the update to <tag> that is under way, as its unit does`;
+  bumbo run                                  runs Bumbo, as its service does
+  bumbo service <start|stop|restart|status>  starts, stops or restarts Bumbo, or says whether it runs
+  bumbo todo import <file>                   fills an empty list from the one kept by hand
+  bumbo invite-url                           prints the link that invites the bot to a server
+  bumbo doctor                               checks that the host is as the install leaves it
+  bumbo update <tag>                         updates Bumbo to the release <tag>, saying the steps it sees
+  bumbo supervise <tag>                      makes the update to <tag> that is under way, as its unit does`;
 
 /** A line of `KEY=value`, whose value may be in quotes. */
 const ASSIGNMENT = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/;
@@ -225,6 +227,37 @@ function underWay(update: Update | undefined, tag: string): Update | undefined {
   );
 }
 
+/** The service controller a command run from a terminal asks. */
+const controller = (at: Surroundings) =>
+  at.service ?? (at.host ?? thisHost()).service(programs(), pathsOf(at.root));
+
+/** What `bumbo service <word>` says once the service manager has done `word`. */
+const DONE = {
+  start: "Bumbo is started.",
+  stop: "Bumbo is stopped.",
+  restart: "Bumbo is restarted.",
+} as const;
+
+/** Has the service manager do `word` to the service, which has failed when it takes too long. */
+async function manageService(at: Surroundings, word: keyof typeof DONE): Promise<number> {
+  const service = controller(at);
+  await limited(at.clock, MANAGER_ANSWERS_IN, `the ${word} of the service`, (signal) =>
+    service[word](signal),
+  );
+  at.out(DONE[word]);
+  return 0;
+}
+
+/** Says whether the service runs, by its exit status too. */
+async function serviceStatus(at: Surroundings): Promise<number> {
+  const service = controller(at);
+  const active = await limited(at.clock, MANAGER_ANSWERS_IN, "the look at the service", (signal) =>
+    service.active(signal),
+  );
+  at.out(active ? "Bumbo is running." : "Bumbo is stopped.");
+  return active ? 0 : 1;
+}
+
 /** Begins the update to `tag`, unless it is under way already, and follows it to its end. */
 async function update(at: Surroundings, tag: string): Promise<number> {
   const paths = pathsOf(at.root);
@@ -246,8 +279,11 @@ async function update(at: Surroundings, tag: string): Promise<number> {
     // One that began while GitHub was asked is followed or refused, as one found at the start.
     if (begun.outcome === "running") underWay(begun.update, tag);
   }
-  const service = at.service ?? (at.host ?? thisHost()).service(programs(), paths);
-  const ended = await followUpdate(paths, tag, { service, clock: at.clock, say: at.out });
+  const ended = await followUpdate(paths, tag, {
+    service: controller(at),
+    clock: at.clock,
+    say: at.out,
+  });
   if (ended.state === "checked") {
     at.out(`the update to ${tag} is made`);
     return 0;
@@ -300,6 +336,13 @@ export async function main(args: string[], given: Partial<Surroundings> = {}): P
     if (command === "invite-url" && rest.length === 0) return await invite(at);
     if (command === "doctor" && rest.length === 0) {
       return doctor(pathsOf(at.root), at.host ?? thisHost(), at.out);
+    }
+    if (command === "service" && rest.length === 1) {
+      const [word] = rest;
+      if (word === "start" || word === "stop" || word === "restart") {
+        return await manageService(at, word);
+      }
+      if (word === "status") return await serviceStatus(at);
     }
     if (command === "update" && rest.length === 1) return await update(at, rest[0] as string);
     if (command === "supervise" && rest.length === 1) {
