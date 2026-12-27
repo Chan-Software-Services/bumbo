@@ -7,6 +7,7 @@ import { main, pinnedHarness, type Surroundings } from "../../src/cli/main.ts";
 import { pathsOf } from "../../src/cli/paths.ts";
 import type { DiscordDoorOptions } from "../../src/door/discord/discord.ts";
 import { type FakeDoor, fakeDoor } from "../../src/door/fake.ts";
+import { claudeCodeHarness } from "../../src/harness/claude-code/claude-code.ts";
 import { fakeHarness } from "../../src/harness/fake.ts";
 import { HarnessError } from "../../src/harness/port.ts";
 import { createHome } from "../../src/home/home.ts";
@@ -40,8 +41,12 @@ const CLOCK = new URL("../../src/engine/clock.ts", import.meta.url).href;
 
 const doors: FakeDoor[] = [];
 
+const environment = { ...process.env };
+
 afterEach(() => {
   vi.restoreAllMocks();
+  // A run puts what secrets.env sets into it.
+  process.env = { ...environment };
   for (const door of doors.splice(0)) door.check();
 });
 
@@ -345,6 +350,31 @@ describe("bumbo run", () => {
     const { opened } = await bumbo(root, ["run"]);
 
     expect(opened.map(({ token }) => token)).toEqual([TOKEN]);
+  });
+
+  it("gives a harness what else secrets.env sets, unless the environment has it, and not the token", async () => {
+    const root = installed();
+    writeFileSync(
+      join(root, ".config/bumbo/secrets.env"),
+      `DISCORD_TOKEN=${TOKEN}\nMADE_UP_LOGIN="from the file"\nMADE_UP_KEPT=from the file\n`,
+    );
+    process.env.MADE_UP_KEPT = "from the environment";
+    // A stand-in `claude` that writes down what it was given of the three, each or `none`.
+    const given = join(root, "given");
+    const binary = join(root, "claude");
+    writeFileSync(
+      binary,
+      `#!/bin/sh\ncat > /dev/null\nprintf '%s, %s, %s' "\${MADE_UP_LOGIN-none}" "\${MADE_UP_KEPT-none}" "\${DISCORD_TOKEN-none}" > '${given}'\n`,
+      { mode: 0o755 },
+    );
+
+    const { code } = await bumbo(root, ["run"], {
+      harnessFactory: claudeCodeHarness({ binary, turns: join(root, "turns") }),
+      stop: () => vi.waitFor(() => expect(existsSync(given)).toBe(true), { timeout: 20_000 }),
+    });
+
+    expect(code).toBe(0);
+    expect(readFileSync(given, "utf8")).toBe("from the file, from the environment, none");
   });
 
   it.each(["3-switch", "5-clear"] as const)(

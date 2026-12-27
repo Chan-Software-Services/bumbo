@@ -65,22 +65,39 @@ const USAGE = `Usage:
 /** A line of `KEY=value`, whose value may be in quotes. */
 const ASSIGNMENT = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/;
 
-/** The value of `key` in the secrets file, which is read into memory and put nowhere else. */
-function secret(file: string, key: string): string {
+/** Each name the secrets file gives a value, with that value; undefined when there is no file. */
+function assignments(file: string): [name: string, value: string][] | undefined {
   let content: string;
   try {
     content = readFileSync(file, "utf8");
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    throw new Error(`${file}: ${key}: the file is missing`);
+    return undefined;
   }
-  for (const line of content.split("\n")) {
+  return content.split("\n").flatMap((line): [string, string][] => {
     const [, name, written = ""] = ASSIGNMENT.exec(line) ?? [];
-    if (name !== key) continue;
     const value = /^(["'])(.*)\1$/.exec(written)?.[2] ?? written;
-    if (value) return value;
-  }
-  throw new Error(`${file}: ${key}: it is not set`);
+    return name && value ? [[name, value]] : [];
+  });
+}
+
+/** The value of `key` in the secrets file. */
+function secret(file: string, key: string): string {
+  const assigned = assignments(file);
+  if (!assigned) throw new Error(`${file}: ${key}: the file is missing`);
+  const [, value] = assigned.find(([name]) => name === key) ?? [];
+  if (value === undefined) throw new Error(`${file}: ${key}: it is not set`);
+  return value;
+}
+
+/**
+ * Puts what the secrets file sets into this process's environment, where a harness finds a login of
+ * its own. What the environment has already stays, and of a name set twice the last value counts, as
+ * with systemd, which may have read the file before.
+ */
+function takeSecrets(file: string): void {
+  const values = Object.fromEntries(assignments(file) ?? []);
+  Object.assign(process.env, { ...values, ...process.env });
 }
 
 /**
@@ -166,6 +183,7 @@ async function starting(at: Surroundings): Promise<Bumbo> {
   const groups = system.groups(paths.groups.run);
   groups.endLeft();
   const token = secret(paths.secrets, "DISCORD_TOKEN");
+  takeSecrets(paths.secrets);
   return startBumbo({
     homeDir: paths.home,
     door: (home) =>
