@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 # Daniel's install of Bumbo: `sudo ./deploy/install.sh` from a checkout whose HEAD is a release
 # tag. It installs that commit, as `git archive HEAD` writes it, for the user `bumbo`.
 #
@@ -10,11 +10,17 @@
 # it points `current` at it. An update to HEAD's own tag that begins while the install builds uses
 # the same `releases/<name>.partial`, so either build can break the other.
 #
-# Under /home/bumbo, root changes that directory's own mode and nothing else, and what it reads
-# there it only compares: none of it goes on to a file or to the terminal. Every other write there,
-# and every program run from there, is `bumbo`'s own: `as_bumbo` runs one of the functions named
-# `bumbo_*` as that user, in a shell of its own, so such a function uses nothing of this script but
-# its arguments and its stdin.
+# It is the same on every system it installs on, and names none: what is one system's own is in that
+# system's file of `deploy/host/`, which says of each of its functions what this may expect of it.
+# So this keeps to bash 3.2 and to what every such system's tools know. The manual pages that have
+# the options used here: bash(1), curl(1), date(1), git(1), grep(1), ln(1), mkdir(1), mktemp(1),
+# rm(1), sort(1), sudo(8), tail(1), tar(1), tr(1) and uname(1).
+#
+# Under the home of `bumbo`, root changes that directory's own mode and nothing else, and what it
+# reads there it only compares: none of it goes on to a file or to the terminal. Every other write
+# there, and every program run from there, is `bumbo`'s own: `as_bumbo` runs one of the functions
+# named `bumbo_*` as that user, in a shell of its own, so such a function uses nothing of this
+# script but its arguments and its stdin.
 set -euo pipefail
 
 USAGE='Usage: sudo ./deploy/install.sh [--import <file>] [--ci]'
@@ -47,7 +53,23 @@ while (($# > 0)); do
   esac
 done
 
-checkout="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Prints where this system's own file is, or would be.
+host_file() {
+  local PATH=/usr/bin:/bin
+  echo "$checkout/deploy/host/$(uname -s | tr '[:upper:]' '[:lower:]').sh"
+}
+
+need_host() {
+  [[ -f "$HOST_FILE" ]] ||
+    fail "Bumbo does not install on this host: deploy/host/ has no file for $(uname -s)."
+}
+
+# The host's file comes before any other program is run, since it may say where programs are looked
+# for. Until then that is only where a system keeps its own.
+checkout="$(cd "$(PATH=/usr/bin:/bin dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+HOST_FILE="$(host_file)"
+# shellcheck source=/dev/null # Which file it is depends on the host, and each is checked by itself.
+if [[ -f "$HOST_FILE" ]]; then source "$HOST_FILE"; fi
 
 # Git says in its own words what is wrong with a checkout that is none, or that has no commit.
 commit="$(git -C "$checkout" rev-parse --short HEAD)"
@@ -63,9 +85,8 @@ fi
 
 ((EUID == 0)) || fail 'Run it as root: sudo ./deploy/install.sh'
 
-for needed in curl git journalctl loginctl sha256sum sudo systemctl tar useradd; do
-  command -v "$needed" >/dev/null || fail "The install needs $needed, which this host does not have."
-done
+need_host
+host_checks
 
 if [[ -n "$import" ]]; then
   [[ -f "$import" ]] || fail "--import: $import is no file."
@@ -77,23 +98,20 @@ node_version="$(git -C "$checkout" show HEAD:.nvmrc)"
 [[ "$node_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail ".nvmrc names no Node version: $node_version"
 pins="$(git -C "$checkout" show HEAD:deploy/pins.json | tr -d ' \n')"
 node_entry='"node":\{([^}]*)\}'
-node_sum='"sha256":"([0-9a-f]{64})"'
+node_sum="\"$NODE_PIN_KEY\":\"([0-9a-f]{64})\""
 if [[ "$pins" =~ $node_entry && "${BASH_REMATCH[1]}" == *"\"version\":\"$node_version\""* && "${BASH_REMATCH[1]}" =~ $node_sum ]]; then
   node_sha256="${BASH_REMATCH[1]}"
 else
   fail "deploy/pins.json pins no Node $node_version with its sha256, which .nvmrc asks for."
 fi
-unit="$(git -C "$checkout" show HEAD:deploy/bumbo.service)"
 
-BUMBO_HOME=/home/bumbo
 APP="$BUMBO_HOME/app"
 RELEASE="$APP/releases/$name"
 SECRETS="$BUMBO_HOME/.config/bumbo/secrets.env"
 SETTINGS="$BUMBO_HOME/home/settings/bumbo.json"
-UNIT="$BUMBO_HOME/.config/systemd/user/bumbo.service"
 OPENCODE_CONFIG="$BUMBO_HOME/.config/opencode/opencode.jsonc"
 BUMBO="$BUMBO_HOME/.local/bin/bumbo"
-NODE_NAME="node-v$node_version-linux-x64"
+NODE_NAME="node-v$node_version-$NODE_BUILD"
 NODE_BIN="$APP/runtime/$NODE_NAME/bin"
 CHECK="$APP/state/selfcheck-$name.json"
 
@@ -101,7 +119,7 @@ TOKEN_PROMPT='Bot token (press Reset Token in the Discord developer portal first
 # What `--ci` answers in Daniel's place. Neither is anyone's: Discord takes no such token.
 CI_TOKEN='ci-fake-token'
 CI_USER_ID='100000000000000000'
-# What Bumbo says, in its journal, when its bot has not been invited yet.
+# What Bumbo says, in its log, when its bot has not been invited yet.
 NO_SERVER='The bot is in no server'
 # How long step 7 waits for a self-check, whose two turns alone may take 6 minutes.
 CHECK_WAIT_MINUTES=8
@@ -127,11 +145,6 @@ as_bumbo() {
   local fn="$1"
   shift
   sudo -u bumbo -H -- bash -eu -o pipefail -c "$(declare -f "$fn")"$'\n'"$fn \"\$@\"" "$fn" "$@"
-}
-
-# Under sudo there is no user bus, so the manager of `bumbo`'s units is reached as a machine.
-user_systemctl() {
-  systemctl --user -M bumbo@ "$@"
 }
 
 # Bumbo's own command, as Daniel runs it: in a login shell of `bumbo`'s.
@@ -164,15 +177,17 @@ bumbo_mode() {
   chmod "$1" "$HOME/$2"
 }
 
-# Fetches the Node of this version, and puts it in place only when it has the pinned sum.
+# Fetches the Node of this version, and puts it in place only when it has the pinned sum. The rest
+# of its arguments are the command that checks a sum, the host's `SUM_CHECK`.
 bumbo_node() {
   local version="$1" name="$2" sha256="$3" runtime="$HOME/app/runtime"
+  shift 3
   mkdir -p "$runtime"
   work="$(mktemp -d "$runtime/fetching-XXXXXX")"
   trap 'rm -rf "$work"' EXIT
   curl --fail --silent --show-error --location --max-time 600 \
     --output "$work/$name.tar.gz" "https://nodejs.org/dist/v$version/$name.tar.gz"
-  echo "$sha256  $work/$name.tar.gz" | sha256sum --check --quiet
+  echo "$sha256  $work/$name.tar.gz" | "$@"
   tar -xzf "$work/$name.tar.gz" -C "$work"
   rm -rf "${runtime:?}/$name"
   mv "$work/$name" "$runtime/$name"
@@ -195,14 +210,16 @@ bumbo_release() {
   mv "$partial" "$releases/$name"
 }
 
-# Points `current` at the release, each link replaced by a rename, and makes the state directory.
+# Points `current` at the release, and makes the state directory. Each link is replaced by a rename,
+# which is Node's: `mv` would move the new link into the directory that the old one names.
 bumbo_point() {
-  local app="$HOME/app"
+  local app="$HOME/app" node="$2/node"
+  local rename='require("node:fs").renameSync(process.argv[1], process.argv[2])'
   ln -sfn "$app/releases/$1" "$app/current.new"
-  mv -T "$app/current.new" "$app/current"
+  "$node" -e "$rename" "$app/current.new" "$app/current"
   mkdir -p "$HOME/.local/bin"
   ln -sfn "$app/current/bin/bumbo" "$HOME/.local/bin/bumbo.new"
-  mv -T "$HOME/.local/bin/bumbo.new" "$HOME/.local/bin/bumbo"
+  "$node" -e "$rename" "$HOME/.local/bin/bumbo.new" "$HOME/.local/bin/bumbo"
   mkdir -p "$app/state"
   chmod 700 "$app/state"
 }
@@ -227,30 +244,9 @@ bumbo_claude() {
 }
 
 step_user() {
-  local changed=false waited=0
-  if ! id -u bumbo >/dev/null 2>&1; then
-    useradd -m -s /bin/bash bumbo
-    changed=true
-  fi
-  [[ "$(getent passwd bumbo | cut -d: -f6)" == "$BUMBO_HOME" ]] ||
-    fail "The user bumbo is there, but its home is not $BUMBO_HOME."
-  [[ "$(getent passwd bumbo | cut -d: -f7)" == /bin/bash ]] ||
-    fail 'The user bumbo is there, but its shell is not /bin/bash.'
-  if [[ "$(stat -c %a "$BUMBO_HOME")" != 700 ]]; then
-    chmod 700 "$BUMBO_HOME"
-    changed=true
-  fi
-  if [[ "$(loginctl show-user bumbo --property=Linger --value 2>/dev/null || true)" != yes ]]; then
-    loginctl enable-linger bumbo
-    changed=true
-  fi
-  # Linger starts the user's manager, which steps 4, 6 and 7 talk to.
-  until user_systemctl show-environment >/dev/null 2>&1; do
-    ((waited < 30)) || fail "bumbo's systemd did not answer in 30 seconds: systemctl --user -M bumbo@ show-environment"
-    sleep 1
-    waited=$((waited + 1))
-  done
-  step 1 'The user bumbo, its home at 700 and linger' "$(outcome "$changed")"
+  local changed=false
+  make_user
+  step 1 "$USER_WORDS" "$(outcome "$changed")"
 }
 
 # Whether the first release tag is a later version than the second. No other name has a place in
@@ -279,7 +275,7 @@ step_release() {
   local changed=false current
   look_at_current
   if [[ ! -x "$NODE_BIN/node" ]]; then
-    as_bumbo bumbo_node "$node_version" "$NODE_NAME" "$node_sha256"
+    as_bumbo bumbo_node "$node_version" "$NODE_NAME" "$node_sha256" "${SUM_CHECK[@]}"
     changed=true
   fi
   # A release that `current` does not name is built, over one that is there: an update names a
@@ -292,8 +288,8 @@ step_release() {
   fi
   if [[ "$current" != "$RELEASE" ||
     "$(readlink "$BUMBO" 2>/dev/null || true)" != "$APP/current/bin/bumbo" ||
-    "$(stat -c %a "$APP/state" 2>/dev/null || true)" != 700 ]]; then
-    as_bumbo bumbo_point "$name"
+    "$(mode_of "$APP/state" 2>/dev/null || true)" != 700 ]]; then
+    as_bumbo bumbo_point "$name" "$NODE_BIN"
     changed=true
   fi
   step 2 "Node $node_version and the release $name" "$(outcome "$changed")"
@@ -315,7 +311,7 @@ step_answers() {
     # Through a pipe from a builtin: the token is on no command line.
     printf 'DISCORD_TOKEN=%s\n' "$token" | as_bumbo bumbo_write .config/bumbo/secrets.env private
     changed=true
-  elif [[ "$(stat -c %a "$SECRETS")" != 600 ]]; then
+  elif [[ "$(mode_of "$SECRETS")" != 600 ]]; then
     as_bumbo bumbo_mode 600 .config/bumbo/secrets.env
     changed=true
   fi
@@ -337,19 +333,15 @@ step_answers() {
 
 step_home() {
   local changed=false said
-  said="$(as_bumbo bumbo_home "$name" "$NODE_BIN" "${answers[@]}")"
+  said="$(as_bumbo bumbo_home "$name" "$NODE_BIN" ${answers[@]+"${answers[@]}"})"
   if [[ "$said" == written ]]; then changed=true; fi
   # OpenCode reads `update` in the user's own config only, never in a turn's.
   if ! holds "$OPENCODE_CONFIG" '{ "update": "disable" }'; then
     echo '{ "update": "disable" }' | as_bumbo bumbo_write .config/opencode/opencode.jsonc
     changed=true
   fi
-  if ! holds "$UNIT" "$unit"; then
-    echo "$unit" | as_bumbo bumbo_write .config/systemd/user/bumbo.service
-    user_systemctl daemon-reload
-    changed=true
-  fi
-  step 4 "The home, OpenCode's config and bumbo.service" "$(outcome "$changed")"
+  write_service
+  step 4 "$HOME_WORDS" "$(outcome "$changed")"
 }
 
 step_login() {
@@ -382,9 +374,9 @@ step_import() {
     return
   fi
   # A running Bumbo holds the store, and the import asks for it; so would one about to start again.
-  state="$(user_systemctl is-active bumbo.service || true)"
-  if [[ "$state" == active || "$state" == activating ]]; then
-    user_systemctl stop bumbo.service
+  state="$(service_state)"
+  if [[ "$state" == running || "$state" == waiting ]]; then
+    service_stop
     stopped=true
   fi
   as_bumbo bumbo_write app/state/todo-import.md private <"$import"
@@ -392,7 +384,7 @@ step_import() {
   as_bumbo bumbo_remove app/state/todo-import.md
   if ((status != 0)); then
     # The import has said why. Step 7 is not reached, so the Bumbo stopped here is started here.
-    if "$stopped"; then user_systemctl start bumbo.service; fi
+    if "$stopped"; then service_start; fi
     exit "$status"
   fi
   step 6 'The to-do import' 'done'
@@ -409,24 +401,19 @@ passed() {
 # release's name, and one written since the service started is the running Bumbo's own.
 checked() {
   local started
-  user_systemctl is-active --quiet bumbo.service || return 1
-  started="$(user_systemctl show bumbo.service --timestamp=unix --property=ActiveEnterTimestamp --value)"
-  started="${started#@}"
-  [[ "$started" =~ ^[0-9]+$ && -e "$CHECK" && "$(stat -c %Y "$CHECK")" -ge "$started" ]] || return 1
+  [[ "$(service_state)" == running ]] || return 1
+  started="$(service_started_at)"
+  [[ "$started" =~ ^[0-9]+$ && -e "$CHECK" && "$(written_at "$CHECK")" -ge "$started" ]] || return 1
   passed "$(as_bumbo bumbo_read "app/state/selfcheck-$name.json")"
 }
 
 step_start() {
-  local changed=false since=0 deadline journal invited=false uid said
-  uid="$(id -u bumbo)"
-  if [[ "$(user_systemctl is-enabled bumbo.service 2>/dev/null || true)" != enabled ]]; then
-    user_systemctl enable bumbo.service
-    changed=true
-  fi
+  local changed=false since=0 deadline log invited=false said
+  service_enable
   run_bumbo doctor ||
     fail 'bumbo doctor found the host not as the install leaves it: see its lines above.'
   if "$ci"; then
-    step 7 'bumbo.service enabled, and bumbo doctor' "$(outcome "$changed")"
+    step 7 "$ENABLED_WORDS" "$(outcome "$changed")"
     return
   fi
 
@@ -434,16 +421,16 @@ step_start() {
   # whose check failed, which this start gives another.
   if ! checked; then
     since="$(date +%s)"
-    user_systemctl restart bumbo.service
+    service_restart
     changed=true
   fi
   deadline=$((SECONDS + CHECK_WAIT_MINUTES * 60))
-  until [[ -e "$CHECK" && "$(stat -c %Y "$CHECK")" -ge "$since" ]]; do
+  until [[ -e "$CHECK" && "$(written_at "$CHECK")" -ge "$since" ]]; do
     if ((SECONDS >= deadline)); then
-      fail "No self-check of $name after $CHECK_WAIT_MINUTES minutes: see sudo journalctl _UID=$uid"
+      fail "No self-check of $name after $CHECK_WAIT_MINUTES minutes: see $(log_name)"
     fi
-    journal="$(journalctl "_UID=$uid" --since "@$since" --output cat --no-pager || true)"
-    if ! "$invited" && [[ "$journal" == *"$NO_SERVER"* ]]; then
+    log="$(log_since "$since" || true)"
+    if ! "$invited" && [[ "$log" == *"$NO_SERVER"* ]]; then
       echo 'The bot is in no server yet. Invite it to yours with this link; Bumbo tries again every 30 seconds:'
       run_bumbo invite-url
       invited=true
@@ -454,8 +441,8 @@ step_start() {
   said="$(as_bumbo bumbo_read "app/state/selfcheck-$name.json")"
   echo "$said"
   passed "$said" ||
-    fail "The self-check of $name did not pass: see it above, and sudo journalctl _UID=$uid"
-  step 7 'bumbo.service enabled and started, and its self-check' "$(outcome "$changed")"
+    fail "The self-check of $name did not pass: see it above, and $(log_name)"
+  step 7 "$STARTED_WORDS" "$(outcome "$changed")"
 }
 
 step_user
