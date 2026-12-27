@@ -324,14 +324,17 @@ describe("what OpenCode is given", () => {
 });
 
 describe("what OpenCode's answer means", () => {
-  /** A stand-in `opencode` that says the given lines and ends with `code`. */
-  function saying(lines: (object | string)[], code = 0): OpencodePaths {
+  /**
+   * A stand-in `opencode` that says the given lines and ends with `code`. With `waited` it leaves
+   * the file the plugin does once the tools are there.
+   */
+  function saying(lines: (object | string)[], code = 0, waited = false): OpencodePaths {
     const dir = emptyDir();
     const said = lines.map((line) => (typeof line === "string" ? line : JSON.stringify(line)));
     writeFileSync(join(dir, "said"), said.map((line) => `${line}\n`).join(""));
     writeFileSync(
       join(dir, "opencode"),
-      `#!/bin/sh\ncat > /dev/null\ncat '${join(dir, "said")}'\nexit ${code}\n`,
+      `#!/bin/sh\ncat > /dev/null\n${waited ? ": > tools-wait\n" : ""}cat '${join(dir, "said")}'\nexit ${code}\n`,
       { mode: 0o755 },
     );
     return {
@@ -359,14 +362,26 @@ describe("what OpenCode's answer means", () => {
   });
 
   test("the reply is the words of the last message that has any", async () => {
-    const paths = saying([
+    const lines = [
       part("msg_1", "Let me add it."),
       part("msg_2", "Added."),
       part("msg_2", "Anything else?"),
       { type: "step_finish", sessionID: "ses_1", part: { reason: "stop" } },
-    ]);
+    ];
 
-    expect(await ask(paths)).toEqual({ text: "Added.\n\nAnything else?", resume: "ses_1" });
+    const answer = await ask(saying(lines, 0, true));
+
+    expect(answer).toEqual({ text: "Added.\n\nAnything else?", resume: "ses_1" });
+  });
+
+  // OpenCode only logs a plugin it cannot load, and then asks the model without the wait.
+  test("a reply with no word of the wait for the tools is unavailable", async () => {
+    const paths = saying([part("msg_1", "Added.")]);
+
+    await expect(ask(paths)).rejects.toMatchObject({
+      kind: "unavailable",
+      message: "OpenCode answered without waiting for Bumbo's tools.",
+    });
   });
 
   test.each([
