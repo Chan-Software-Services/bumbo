@@ -69,7 +69,7 @@ describe("the files of a Mac", () => {
 
   /** What these words of the shell stand for once the install's file for a Mac is read. */
   const ofInstall = (words: string) =>
-    spawnSync("bash", ["-eu", "-c", `. deploy/host/darwin.sh; printf '%s\\n' ${words}`], {
+    spawnSync("bash", ["--norc", "-eu", "-c", `. deploy/host/darwin.sh; printf '%s\\n' ${words}`], {
       encoding: "utf8",
     })
       .stdout.trimEnd()

@@ -233,10 +233,12 @@ holds() {
   [[ -f "$1" && "$(<"$1")" == "$2" ]]
 }
 
+# Bash takes a stdin that is a socket, as over ssh with no terminal, for a remote login and reads the
+# user's startup files, whose words would mix with the function's: hence `--norc`.
 as_bumbo() {
   local fn="$1"
   shift
-  sudo -u bumbo -H -- bash -eu -o pipefail -c "$(declare -f "$fn")"$'\n'"$fn \"\$@\"" "$fn" "$@"
+  sudo -u bumbo -H -- bash --norc -eu -o pipefail -c "$(declare -f "$fn")"$'\n'"$fn \"\$@\"" "$fn" "$@"
 }
 
 # Bumbo's own command, as Daniel runs it: in a login shell of `bumbo`'s.

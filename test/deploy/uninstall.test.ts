@@ -856,7 +856,7 @@ describe("the paths of deploy/uninstall.sh", () => {
     (file, paths) => {
       const { stdout } = spawnSync(
         "bash",
-        ["-euc", 'source "$1"; removed_paths', "-", `deploy/host/${file}`],
+        ["--norc", "-euc", 'source "$1"; removed_paths', "-", `deploy/host/${file}`],
         {
           cwd: CHECKOUT,
           encoding: "utf8",

@@ -247,7 +247,7 @@ describe("the commands of the runbook", () => {
       { mode: 0o755 },
     );
     const run = () =>
-      spawnSync(process.env.BUMBO_TEST_BASH ?? "bash", ["-c", `umask 022\n${block}`], {
+      spawnSync(process.env.BUMBO_TEST_BASH ?? "bash", ["--norc", "-c", `umask 022\n${block}`], {
         cwd: daniel,
         env: { PATH: `${join(host, "bin")}:${process.env.PATH}`, HOME: daniel, HOST: host },
         encoding: "utf8",

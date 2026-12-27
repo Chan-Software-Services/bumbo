@@ -108,7 +108,7 @@ const SOURCE_LINUX = `source '${join(HOSTS, "linux.sh")}'`;
 
 /** Runs these lines in a shell of its own, as strict as the script's. */
 function shell(lines: string[], vars: Record<string, string> = {}) {
-  return spawnSync("bash", ["-eu", "-o", "pipefail", "-c", lines.join("\n")], {
+  return spawnSync("bash", ["--norc", "-eu", "-o", "pipefail", "-c", lines.join("\n")], {
     env: { ...env, ...vars },
     encoding: "utf8",
   });
@@ -122,11 +122,15 @@ function asBumbo(userHome: string, fn: string, args: string[], input: string | B
   const [body] =
     new RegExp(`^${fn}\\(\\) \\{$[\\s\\S]*?^\\}$`, "m").exec(tracked("deploy/install.sh")) ?? [];
   if (!body) throw new Error(`deploy/install.sh has no function ${fn}`);
-  return spawnSync("bash", ["-eu", "-o", "pipefail", "-c", `${body}\n${fn} "$@"`, fn, ...args], {
-    env: { ...env, HOME: userHome },
-    input,
-    encoding: "utf8",
-  });
+  return spawnSync(
+    "bash",
+    ["--norc", "-eu", "-o", "pipefail", "-c", `${body}\n${fn} "$@"`, fn, ...args],
+    {
+      env: { ...env, HOME: userHome },
+      input,
+      encoding: "utf8",
+    },
+  );
 }
 
 /**
@@ -519,7 +523,7 @@ describe("deploy/install.sh --home", () => {
       [
         SOURCE_LINUX,
         ...scriptFunctions(),
-        'as_bumbo() { HOME="$user_home" bash -eu -o pipefail -c "$(declare -f "$1")"$\'\\n\'\'"$@"\' "$1" "$@"; }',
+        'as_bumbo() { HOME="$user_home" bash --norc -eu -o pipefail -c "$(declare -f "$1")"$\'\\n\'\'"$@"\' "$1" "$@"; }',
         'BUMBO_HOME="$user_home"',
         "step_answers",
       ],
@@ -704,6 +708,28 @@ describe("deploy/install.sh and the system it runs on", () => {
 });
 
 describe("deploy/install.sh as the user bumbo", () => {
+  it("reads none of that user's startup files, though its stdin is a socket as over ssh", () => {
+    const userHome = emptyDir();
+    writeFileSync(join(userHome, ".bashrc"), 'echo "a startup file"\necho "$PS1"\n');
+
+    // `spawnSync` gives the shell a socket as its stdin, and sudo hands on none of root's variables.
+    const { stdout, stderr, status } = shell(
+      [
+        ...scriptFunctions(),
+        'sudo() { shift 4; env -i PATH="$PATH" HOME="$user_home" "$@"; }',
+        'bumbo_says() { echo "$HOME: $*"; }',
+        "as_bumbo bumbo_says two words",
+      ],
+      { user_home: userHome },
+    );
+
+    expect({ stdout, stderr, status }).toEqual({
+      stdout: `${userHome}: two words\n`,
+      stderr: "",
+      status: 0,
+    });
+  });
+
   it("points `current` and the command at a release in the place of the ones that are there", () => {
     const userHome = emptyDir();
     const app = join(userHome, "app");

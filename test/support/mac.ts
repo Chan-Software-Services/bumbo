@@ -211,6 +211,7 @@ export function standInMac() {
     /**
      * Runs these lines after `deploy/host/darwin.sh` and the install's own functions, in a shell as
      * strict as the install's, with the stand-ins first on its `PATH` and the Mac's paths here.
+     * Without `--norc` bash would read this machine's startup files: its stdin is a socket.
      */
     run(lines: string[], vars: Record<string, string> = {}) {
       const install = readFileSync(join(CHECKOUT, "deploy/install.sh"), "utf8");
@@ -225,7 +226,7 @@ export function standInMac() {
       ];
       const { stdout, stderr, status } = spawnSync(
         process.env.BUMBO_TEST_BASH ?? "bash",
-        ["-eu", "-o", "pipefail", "-c", script.join("\n")],
+        ["--norc", "-eu", "-o", "pipefail", "-c", script.join("\n")],
         {
           env: { PATH: process.env.PATH, ...vars, MAC: mac, BUMBO_HOME: paths.BUMBO_HOME },
           encoding: "utf8",
