@@ -2,7 +2,7 @@
 
 Bumbo is Daniel's personal assistant, one always-on service on their own machine that they talk to in Discord.
 Its first work is Daniel's daily to-do: every morning it posts the day's list, built by code with no model, and Daniel changes it with menus, buttons or slash commands, or by talking to it in `#chat`.
-It runs as its own operating system user, so that no other work on the machine can read its records.
+It runs on a Mac or on Linux x64, as its own operating system user, so that no other work on the machine can read its records.
 
 The words it is described in are in [`CONTEXT.md`](CONTEXT.md), and the decisions behind it are in [`docs/adr/`](docs/adr/README.md).
 
@@ -23,7 +23,8 @@ npm ci
 npm run check
 ```
 
-`check` runs the typecheck (`npm run typecheck`), Biome (`npm run lint`), the no-records check (`npm run check:no-records`) and the tests (`npm test`).
+`check` runs the typecheck (`npm run typecheck`), Biome (`npm run lint`), the no-records check (`npm run check:no-records`), the check on names (`npm run check:ports`) and the tests (`npm test`).
+`check:ports` refuses the name of a system, such as `systemd` or `launchctl`, in `src/`, `bin/`, `scripts/` or either deploy script, in a comment too: what is one system's own belongs in its adapter under `src/host/`, or in its file of `deploy/host/` ([ADR 0010](docs/adr/0010-host-and-door-are-ports.md)).
 CI runs the same on every push and pull request, with `shellcheck deploy/install.sh deploy/uninstall.sh deploy/host/*.sh` before it, and in a second job it runs the install itself on the runner, as `sudo ./deploy/install.sh --ci`, and then the removal.
 The tests download the OpenCode release pinned in [`deploy/pins.json`](deploy/pins.json) into `~/.cache/bumbo/` when it is not there yet, or when the binary there is no longer the one that was unpacked.
 
@@ -33,21 +34,25 @@ So is `node test/discord/dev-run.ts`, the dev run: a whole Bumbo on a temporary 
 
 ## Installing and running
 
-`sudo ./deploy/install.sh`, from a checkout whose HEAD is a release tag, installs that release for the user `bumbo`, which it creates: the Node and the OpenCode pinned in [`deploy/pins.json`](deploy/pins.json), the release under `/home/bumbo/app/releases/`, the home, the bot token it asks for, the Claude login, and the `bumbo.service` unit of that user's own systemd, which it enables and starts.
+Bumbo installs on a Mac or on Linux x64, for a user `bumbo` of its own whose home is `/Users/bumbo` on a Mac and `/home/bumbo` on Linux, written `~bumbo` below.
+
+`sudo ./deploy/install.sh`, from a checkout whose HEAD is a release tag, installs that release for the user `bumbo`, which it creates: the Node and the OpenCode pinned in [`deploy/pins.json`](deploy/pins.json), the release under `~bumbo/app/releases/`, the home, the bot token it asks for, the Claude login, and the service, which it enables and starts.
+The service is a launchd daemon on a Mac, and the `bumbo.service` unit of that user's own systemd on Linux ([ADR 0011](docs/adr/0011-own-os-user-and-home-on-either-host.md)).
 `--import <file>` also fills the empty list from one kept by hand.
 A rerun changes nothing that is already right, and says "already done" for each step it finds so.
 It ends with a failure, and a line saying why, when the installed Bumbo's self-check does not pass.
-It needs `curl`, `git` and `sudo` on a Linux x64 host with systemd.
+On a Mac it needs macOS 13.5 or later and the Command Line Tools, and on Linux systemd, `curl`, `git` and `sudo`.
+`--check` says whether the host has all it needs, and changes nothing.
 
 `sudo ./deploy/uninstall.sh` takes all of that out again, after an install that stopped at any step too.
 With a home there it needs `--save-home <file>`, which saves the records in an archive first, or `--delete-home`, and changes nothing without one of them.
 It lists what it will delete and goes on only on the word `remove`, or with `--yes`.
 
-`bin/bumbo` is the command, installed as `/home/bumbo/.local/bin/bumbo`: `bumbo run` is the service, `bumbo todo import <file>` fills an empty list from one kept by hand, `bumbo invite-url` prints the link that invites the bot to a server, `bumbo doctor` checks that the host is as the install leaves it, `bumbo update <tag>` updates Bumbo to the release `<tag>` and, looking every 5 seconds, says the step it finds when that has changed, until the update is checked or has failed, and `bumbo supervise [<tag>]` makes the update that `app/state/update.json` records, to `<tag>` if one is given, which the update's own unit runs and nobody runs by hand.
+`bin/bumbo` is the command, installed as `~bumbo/.local/bin/bumbo`: `bumbo run` is the service, `bumbo service <start|stop|restart|status>` starts, stops or restarts it, or says whether it runs, `bumbo todo import <file>` fills an empty list from one kept by hand, `bumbo invite-url` prints the link that invites the bot to a server, `bumbo doctor` checks that the host is as the install leaves it, `bumbo update <tag>` updates Bumbo to the release `<tag>` and, looking every 5 seconds, says the step it finds when that has changed, until the update is checked or has failed, and `bumbo supervise [<tag>]` makes the update that `app/state/update.json` records, to `<tag>` if one is given, which the update's own unit runs and nobody runs by hand.
 While an update runs, `bumbo update` for its tag follows it and for another tag refuses, as does `bumbo todo import`.
 A running Bumbo also asks GitHub every 30 minutes for the latest release of the repository its settings name, and offers a newer one once in `#needs-you`, with Update and Not now.
 Update begins the update as `bumbo update` does, and the same card then says how it ended: a failed update comes with Try again, or with Install anyway when only the model check failed.
-`bumbo run` started while an update has the service down opens no database and connects to no Discord: it waits, and exits 75 once the update has left the steps that have the service down, so that systemd starts the release it left current.
+`bumbo run` started while an update has the service down opens no database and connects to no Discord: it waits, and exits 75 once the update has left the steps that have the service down, so that the service manager starts the release it left current.
 A pushed `v*` tag becomes that GitHub release through [`.github/workflows/release.yml`](.github/workflows/release.yml).
 `bin/bumbo` runs the release it is in with the Node installed beside the releases on the host, never the system's, and reads everything under the home directory of the user who runs it: the home in `~/home`, the bot token as `DISCORD_TOKEN` in `~/.config/bumbo/secrets.env`, and its state in `~/app/state`.
 A checkout has no such Node beside it, so it names its own in `BUMBO_NODE`.

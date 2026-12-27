@@ -42,6 +42,7 @@ Code, tests, documents and messages use these words, and a new concept is added 
 - **Period**: what a time trigger fires once for, such as one day.
 - **Activity log**: the record of every event and every firing; it drives nothing and is never replayed.
 - **Job**: what waits in the engine's queue for a model session.
+  In the host port and its adapters, and there alone, a job is what the service manager runs: the service, or the supervisor unit.
 - **Playbook**: recurring work written once, in prose and as steps, each step gated auto, propose or Daniel's.
 - **Run**: one carrying out of a playbook.
 - **Brief line**: one line a trigger puts in the next brief.
@@ -87,6 +88,12 @@ Code, tests, documents and messages use these words, and a new concept is added 
 - **Provider**: whoever runs the model; it sees what a session reads.
 - **Turn directory**: the private directory of one model turn, holding the files the harness is given, so that nothing private is on a command line; it is removed when the turn ends, and a start removes any that a killed Bumbo left.
 
+## The host
+
+- **Host**: the one machine Bumbo is installed on: a Mac, or a PC with Linux x64.
+- **Host port**: everything the engine, the updater and the `bumbo` command ask of the kind of system the host is, with an adapter for Linux and one for macOS; nothing else in `src/` names a system.
+- **Service manager**: the host's own program that starts Bumbo's service and the supervisor unit and starts them again when they end: on Linux the systemd of the user `bumbo`, on a Mac launchd.
+
 ## Releases
 
 - **The agent team**: Daniel's own agents that build and review Bumbo's code, its builders among them; not part of Bumbo.
@@ -98,11 +105,11 @@ Code, tests, documents and messages use these words, and a new concept is added 
 - **Update**: one approved change of the host from the release it runs to another, recorded in `app/state/update.json` from its approval to its outcome, `checked` or `failed`.
 - **Step**: one part of an update that the supervisor names in `update.json` before it begins it, so that a supervisor started again decides from the disk whether that part is made.
   Steps 3 and 5 have sub-steps, such as `3-copy`, and each is a step in this sense.
-- **Supervisor unit**: the systemd unit of the user's own systemd, `bumbo-update-<tag>`, that runs the supervisor for one update and starts it again when it fails.
+- **Supervisor unit**: what the service manager runs the supervisor as for one update, and starts again when it fails: on Linux the unit `bumbo-update-<tag>`, on a Mac the job `com.chan-software-services.bumbo.supervisor`, the same one for every update.
 - **Update lock**: the lock under which an update is begun, so that two approvals at once begin one update: a fresh `update.json` is written only while it is held, after a read under it that found no update running, and no network call is made under it.
 - **Rollback**: step 5 of an update, in which the supervisor puts the previous release and, when it must, the database's copy back after a failure.
 - **Restore marker**: the mark a rollback writes into its copy of the saved database, by which the supervisor reads from `bumbo.db` itself whether that copy is the one in place.
-- To **wait out** an update: what a start of the engine does while an update has the service down; it opens no database and no door, keeps the supervisor unit loaded, and exits 75 once the update has left the steps that have the service down, so that systemd starts the release it left current.
+- To **wait out** an update: what a start of the engine does while an update has the service down; it opens no database and no door, keeps the supervisor unit loaded, and exits 75 once the update has left the steps that have the service down, so that the service manager starts the release it left current.
 - **Self-check**: what every start of a release runs to show that the door and the model work and that the harness is safe.
 - **Tool probe**: the part of the self-check that asks a session to read a file of the host, which it must not be able to do.
 - **Canary**: the file of random characters the tool probe asks a session to read; a reply that holds them fails the probe.
