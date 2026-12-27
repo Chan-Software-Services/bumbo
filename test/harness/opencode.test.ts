@@ -23,6 +23,7 @@ import { answeringChecks, say, texts } from "../support/bumbo.ts";
 import { fakeClock } from "../support/clock.ts";
 import { DANIEL } from "../support/daniel.ts";
 import { emptyDir, freshHome } from "../support/home.ts";
+import { answeringLate } from "../support/late-server.ts";
 import { scriptedOpencode } from "../support/opencode.ts";
 import { toolTurn } from "../support/turn.ts";
 import { fakeUnits } from "../support/updates.ts";
@@ -149,6 +150,67 @@ describe("the OpenCode adapter", () => {
     ...(await job(message)),
     conversationId: "thread-1",
     resume,
+  });
+
+  // Longer than the two seconds OpenCode itself waits for a tool server.
+  const LATE_MS = 3_000;
+
+  test("asks the model only once it has the tools of a server that answers late", async () => {
+    const { access, names } = await toolTurn();
+    opencode.script({ reply: "These." });
+
+    await opencode.harness.runJob({
+      ...(await job("List your tools.")),
+      tools: await answeringLate(access, LATE_MS),
+    });
+
+    expect(opencode.model.requests).toHaveLength(1);
+    expect(opencode.offered().sort()).toEqual(names.sort());
+  });
+
+  test("waits for a late server's tools in a resumed turn too", async () => {
+    const { access, names } = await toolTurn();
+    opencode.script({ reply: "Noted." }, { reply: "These." });
+    const first = await opencode.harness.continueConversation(await talk("remember twine"));
+
+    await opencode.harness.continueConversation({
+      ...(await talk("List your tools.", first.resume)),
+      tools: await answeringLate(access, LATE_MS),
+    });
+
+    expect(opencode.model.requests).toHaveLength(2);
+    expect(opencode.offered().sort()).toEqual(names.sort());
+    // Two turns of the real binary, of which one waits.
+  }, 60_000);
+
+  test("fails within its limit, the model never asked, when the tool server never answers", async () => {
+    const request = await job("List your tools.", 24_000);
+
+    const answer = opencode.harness.runJob({
+      ...request,
+      tools: await answeringLate(request.tools, Number.POSITIVE_INFINITY),
+    });
+
+    await expect(answer).rejects.toMatchObject({
+      kind: "unavailable",
+      message: "OpenCode: Bumbo's tools did not come within 6 s",
+    });
+    expect(opencode.model.requests).toEqual([]);
+  });
+
+  test("fails with the reason, the model never asked, when the tool server refuses", async () => {
+    const request = await job("List your tools.");
+
+    const answer = opencode.harness.runJob({
+      ...request,
+      tools: { ...request.tools, token: "not-the-turn's" },
+    });
+
+    await expect(answer).rejects.toMatchObject({
+      kind: "unavailable",
+      message: expect.stringMatching(/^OpenCode: Bumbo's tools did not come: ./),
+    });
+    expect(opencode.model.requests).toEqual([]);
   });
 
   test("gives a resumed turn what was said before, and this turn's instructions and tools", async () => {

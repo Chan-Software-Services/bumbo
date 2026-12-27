@@ -3,7 +3,7 @@
 // OpenCode goes on with a session in the directory it began in, so each of a session's turns makes
 // that one again.
 import { realpathSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Settings } from "../../home/settings.ts";
@@ -24,6 +24,7 @@ import {
   withTurnDirectory,
 } from "../process.ts";
 import { answerOf } from "./answer.ts";
+import type { AwaitToolsOptions } from "./await-tools/index.ts";
 import { weekDatabase } from "./databases.ts";
 
 export interface OpencodePaths {
@@ -39,6 +40,11 @@ export interface OpencodePaths {
 
 const AGENT = "bumbo";
 
+const TOOL_SERVER = "bumbo";
+
+/** The longest a turn waits for its tools: less than the 30 seconds OpenCode gives a connection. */
+const TOOLS_LIMIT_MS = 25_000;
+
 /** The variables OpenCode takes configuration from, any of which would override the turn's own. */
 const CONFIGURES = /^OPENCODE_(CONFIG|DISABLE_PROJECT_CONFIG)/;
 
@@ -48,7 +54,27 @@ function inherited(): NodeJS.ProcessEnv {
   );
 }
 
-function config(instructions: string, tools: ToolAccess) {
+/** The configuration entry of the plugin that has a turn wait for its tools. */
+function awaitTools(failure: string, timeoutMs: number) {
+  const options: AwaitToolsOptions = {
+    server: TOOL_SERVER,
+    // A short turn gives up in its first quarter, so that it ends with the reason and not a timeout.
+    limitMs: Math.min(TOOLS_LIMIT_MS, timeoutMs / 4),
+    failure,
+  };
+  return { package: join(import.meta.dirname, "await-tools"), options };
+}
+
+/** Throws the reason the plugin gave when the tools did not come. */
+async function checkToolsCame(failure: string): Promise<void> {
+  const reason = await readFile(failure, "utf8").catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return undefined;
+    throw error;
+  });
+  if (reason !== undefined) throw new HarnessError("unavailable", `OpenCode: ${reason}`);
+}
+
+function config(instructions: string, tools: ToolAccess, awaiting: ReturnType<typeof awaitTools>) {
   return {
     agents: {
       // It would ask the model to name each session, which nothing reads.
@@ -58,13 +84,13 @@ function config(instructions: string, tools: ToolAccess) {
         system: instructions,
         permissions: [
           { action: "*", resource: "*", effect: "deny" },
-          { action: "bumbo_*", resource: "*", effect: "allow" },
+          { action: `${TOOL_SERVER}_*`, resource: "*", effect: "allow" },
         ],
       },
     },
     mcp: {
       servers: {
-        bumbo: {
+        [TOOL_SERVER]: {
           type: "remote",
           url: tools.url,
           headers: { Authorization: "Bearer {env:BUMBO_SESSION_TOKEN}" },
@@ -73,6 +99,7 @@ function config(instructions: string, tools: ToolAccess) {
         },
       },
     },
+    plugins: [awaiting],
     websearch: false,
     share: "disabled",
   };
@@ -127,7 +154,9 @@ export function opencodeHarness(
       await mkdir(paths.databases, { recursive: true, mode: 0o700 });
 
       const inDirectory = async (directory: string) => {
-        const written = JSON.stringify(config(request.instructions, request.tools));
+        const failure = join(directory, "tools-failure");
+        const awaiting = awaitTools(failure, request.timeoutMs);
+        const written = JSON.stringify(config(request.instructions, request.tools, awaiting));
         await writeFile(join(directory, "opencode.jsonc"), written, { mode: 0o600 });
         const exit = await executeTurn("OpenCode", {
           command: paths.binary,
@@ -154,6 +183,7 @@ export function opencodeHarness(
           input: request.message,
           timeoutMs: request.timeoutMs,
         });
+        await checkToolsCame(failure);
         return answerOf(exit.code, exit.stdout, exit.stderr);
       };
       return withTurnDirectory(paths.turns, inDirectory, directoryName);
