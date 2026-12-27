@@ -213,8 +213,8 @@ describe("the service on a Mac", () => {
 
 describe("step 7 on a Mac", () => {
   const OK = "ok    An update may stop and start Bumbo";
-  const CANNOT =
-    "An update could not stop and start Bumbo: do not press Update, and send the team the last lines of /Library/Logs/Bumbo/supervisor.log.\n";
+  const cannot = (mac: Mac) =>
+    `An update could not stop and start Bumbo: do not press Update, and send the team the last lines of ${mac.paths.LOGS}/supervisor.log.\n`;
   const DONE = "7. Bumbo enabled and started, and its self-check";
   const PASSED = '{ "model": true, "probe": "pass" }';
   const NO_SERVER = "The bot is in no server";
@@ -297,9 +297,20 @@ describe("step 7 on a Mac", () => {
     for (const first of [true, false]) {
       const { stdout, stderr, status } = step7(mac, { vars: { supervisor_stays: "1" } });
       expect(stdout, String(first)).not.toContain(OK);
-      expect([stderr, status]).toEqual([CANNOT, 1]);
+      expect([stderr, status]).toEqual([cannot(mac), 1]);
       expect(mac.has(`loaded/${SUPERVISOR}`)).toBe(false);
     }
+  });
+
+  it("stops at once, without a restart, when launchd does not say whether Bumbo is loaded", () => {
+    const mac = installed();
+    const { stdout, stderr, status } = step7(mac, { vars: { launchd_breaks: "1" } });
+    expect(stdout).toBe("bumbo doctor\n");
+    expect(stderr).toBe(
+      `launchd did not say whether it has ${SERVICE}, but 1: restart the Mac, and run this again.\n`,
+    );
+    expect(status).toBe(1);
+    expect(mac.asked().filter((line) => line.startsWith("launchctl print"))).toHaveLength(1);
   });
 
   it("unloads a supervisor that is loaded before it tries it", () => {

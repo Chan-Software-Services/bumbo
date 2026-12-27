@@ -304,8 +304,12 @@ make_records() {
 }
 
 make_home() {
+  # `install` makes the directory as root's and then gives it to the user, so a cut between the two
+  # leaves an empty one of root's. That one is made anew; `rmdir` leaves one that holds anything.
+  if [[ -d "$BUMBO_HOME" && ! -L "$BUMBO_HOME" && "$(owner_of "$BUMBO_HOME")" == root ]]; then
+    rmdir "$BUMBO_HOME" 2>/dev/null || true
+  fi
   if [[ ! -e "$BUMBO_HOME" && ! -L "$BUMBO_HOME" ]]; then
-    # In one call, so that no cut leaves a home that is not the user's.
     install -d -o bumbo -g bumbo -m 700 "$BUMBO_HOME"
     changed=true
   fi
@@ -510,7 +514,7 @@ try_supervisor() {
   while loaded "$SUPERVISOR"; do
     if ((waited >= 30)); then
       unload "$SUPERVISOR"
-      fail 'An update could not stop and start Bumbo: do not press Update, and send the team the last lines of /Library/Logs/Bumbo/supervisor.log.'
+      fail "An update could not stop and start Bumbo: do not press Update, and send the team the last lines of $LOGS/supervisor.log."
     fi
     sleep 1
     waited=$((waited + 1))

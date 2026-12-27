@@ -80,12 +80,12 @@ ok() {
 }
 
 warn() {
-  if "$check"; then echo "warn  $1"; fi
+  if "${check:-false}"; then echo "warn  $1"; fi
 }
 
 bad() {
   failed_checks=$((failed_checks + 1))
-  if "$check"; then echo "FAIL  $1: $2"; else echo "FAIL  $1: $2" >&2; fi
+  if "${check:-false}"; then echo "FAIL  $1: $2"; else echo "FAIL  $1: $2" >&2; fi
 }
 
 # Runs every check of the host. With `--check` that is all this script does; else a failed one ends
@@ -143,6 +143,18 @@ HOST_FILE="$(host_file)"
 # shellcheck source=/dev/null # Which file it is depends on the host, and each is checked by itself.
 if [[ -f "$HOST_FILE" ]]; then source "$HOST_FILE"; fi
 
+# Goes on as root, on a host that Bumbo installs on and that lacks nothing.
+need_ready_host() {
+  ((EUID == 0)) || fail 'Run it as root: sudo ./deploy/install.sh'
+  need_host
+  watch_failures
+  check_host
+}
+
+# The host is checked once the release has its name, but a Git that does not run gives none. A host
+# may have a `git` that only fails until its tools are installed, and its checks say what to do.
+git --version >/dev/null 2>&1 || need_ready_host
+
 # Git says in its own words what is wrong with a checkout that is none, or that has no commit.
 commit="$(git -C "$checkout" rev-parse --short HEAD)"
 
@@ -155,11 +167,7 @@ elif ! name="$(git -C "$checkout" describe --tags --exact-match 2>/dev/null)"; t
 fi
 [[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || fail "The tag $name cannot name a directory."
 
-((EUID == 0)) || fail 'Run it as root: sudo ./deploy/install.sh'
-
-need_host
-watch_failures
-check_host
+need_ready_host
 
 if [[ -n "$import" ]]; then
   [[ -f "$import" ]] || fail "--import: $import is no file."
@@ -485,8 +493,10 @@ passed() {
 # Whether the Bumbo that runs is this release with its self-check passed. The file carries the
 # release's name, and one written since the service started is the running Bumbo's own.
 checked() {
-  local started
-  [[ "$(service_state)" == running ]] || return 1
+  local started state
+  # A state that the host cannot tell has been said why, and is not one of a stopped Bumbo.
+  state="$(service_state)" || exit 1
+  [[ "$state" == running ]] || return 1
   started="$(service_started_at)"
   [[ "$started" =~ ^[0-9]+$ && -e "$CHECK" && "$(written_at "$CHECK")" -ge "$started" ]] || return 1
   passed "$(as_bumbo bumbo_read "app/state/selfcheck-$name.json")"

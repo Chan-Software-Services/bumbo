@@ -79,6 +79,7 @@ describe("the files of a Mac", () => {
     const [service, supervisor, servicePlist, supervisorPlist, logs, home, rule] = ofInstall(
       '"$SERVICE" "$SUPERVISOR" "$SERVICE_PLIST" "$SUPERVISOR_PLIST" "$LOGS" "$BUMBO_HOME" "$SUDO_RULE"',
     );
+    expect([service, supervisor]).toEqual([SERVICE, SUPERVISOR]);
     expect([servicePlist, supervisorPlist]).toEqual([PLISTS.service, PLISTS.supervisor]);
     expect(rule).toBe("/etc/sudoers.d/bumbo");
     for (const [label, log] of [
@@ -104,13 +105,6 @@ describe("the files of a Mac", () => {
     expect(ofInstall(`"\${NEEDED_PROGRAMS[@]}"`)).toEqual(
       expect.arrayContaining([...new Set(run)]),
     );
-  });
-
-  it("have the names that the adapter looks for", () => {
-    expect(Object.values(PLISTS).map((path) => path.split("/").at(-1))).toEqual([
-      `${SERVICE}.plist`,
-      `${SUPERVISOR}.plist`,
-    ]);
   });
 
   it("let Bumbo's user run the adapter's five commands as root, and no other", () => {

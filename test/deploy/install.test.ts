@@ -341,6 +341,28 @@ describe("deploy/install.sh --check", () => {
     });
   });
 
+  it.each([
+    [true, "This host is not ready: 1 checks failed. Nothing was changed.\n"],
+    [false, ""],
+  ])("says what to do about a Git that does not run, with `--check` %s", (check, last) => {
+    const checkout = untaggedCheckout();
+    const bin = emptyDir();
+    writeFileSync(join(bin, "git"), "#!/bin/sh\necho 'no tools' >&2\nexit 1\n", { mode: 0o755 });
+    // The tests are no root, which this copy of the script takes them for.
+    writeFileSync(
+      join(checkout, "deploy/install.sh"),
+      tracked("deploy/install.sh").replaceAll("((EUID == 0))", "((0 == 0))"),
+    );
+    mkdirSync(join(checkout, "deploy/host"));
+    writeFileSync(
+      join(checkout, `deploy/host/${process.platform}.sh`),
+      `PATH='${bin}':$PATH\nhost_checks() { bad 'The tools' 'get them'; }\n`,
+    );
+    const { stdout, stderr, status } = install(checkout, check ? ["--check"] : []);
+
+    expect([stdout + stderr, status]).toEqual([`FAIL  The tools: get them\n${last}`, 1]);
+  });
+
   it("names each program that a Linux host has or lacks", () => {
     const bin = emptyDir();
     const needed = "curl git journalctl loginctl sha256sum sudo systemctl tar".split(" ");
@@ -419,7 +441,7 @@ describe("deploy/install.sh on a failure", () => {
     expect(stdout).toBe("1\n2\nv1.2.3 at 3\n4\n5\n6\nv1.2.3 at 7\n");
   });
 
-  it("prints no token, whichever command of step 3 fails", () => {
+  it("prints no token when the command that is given it fails", () => {
     const token = "a-made-up.token_1";
     const answers = scriptFunctions().find((body) => body.startsWith("step_answers()")) ?? "";
     const { stdout, stderr, status } = stopIn(

@@ -250,6 +250,13 @@ describe("step 1 on a Mac", () => {
         ),
     ],
     ["no home", (mac: Mac) => rmSync(mac.paths.BUMBO_HOME, { recursive: true })],
+    [
+      "a home that is root's still",
+      (mac: Mac) => {
+        chmodSync(mac.paths.BUMBO_HOME, 0o755);
+        mac.run(['chown root:wheel "$BUMBO_HOME"']);
+      },
+    ],
     ["a home that others may read", (mac: Mac) => chmodSync(mac.paths.BUMBO_HOME, 0o755)],
     ["no rule", (mac: Mac) => rmSync(mac.paths.SUDO_RULE, { force: true })],
     [
@@ -301,6 +308,15 @@ describe("step 1 on a Mac", () => {
       status: 1,
       stderr: `${mac.paths.BUMBO_HOME} belongs to daniel and not to bumbo.\n`,
     });
+
+    // Only an empty one of root's is what a cut leaves.
+    mac.run(['chown root:wheel "$BUMBO_HOME"']);
+    mac.write("Users/bumbo/a-file", "");
+    expect(mac.run(["step_user"])).toMatchObject({
+      status: 1,
+      stderr: `${mac.paths.BUMBO_HOME} belongs to root and not to bumbo.\n`,
+    });
+    expect(mac.has("Users/bumbo/a-file")).toBe(true);
 
     rmSync(mac.paths.BUMBO_HOME, { recursive: true });
     symlinkSync("/tmp", mac.paths.BUMBO_HOME);
