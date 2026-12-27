@@ -1,5 +1,5 @@
 // One start of the supervisor on an update, and what its steps and its rollback are made with.
-import { readlinkSync, renameSync, rmSync, symlinkSync } from "node:fs";
+import { readlinkSync, renameSync, rmSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { Paths } from "../cli/paths.ts";
 import type { Clock } from "../engine/clock.ts";
@@ -93,14 +93,6 @@ export function linked(link: string): string | undefined {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
     throw error;
   }
-}
-
-/** Points the link at the release, in one rename. */
-export function point(link: string, release: string): void {
-  const next = `${link}.new`;
-  rmSync(next, { force: true });
-  symlinkSync(release, next);
-  renameSync(next, link);
 }
 
 /** Removes the `-wal` and `-shm` beside a database's file. */

@@ -6,7 +6,8 @@ import type { ProcessGroups } from "./port.ts";
 export interface Programs {
   /**
    * Runs the program to its end and returns what it wrote. It rejects unless the program exits 0,
-   * with an error whose `exitCode` is the code when it exited with another.
+   * with an error whose `exitCode` is the code when it exited with another. Once `signal` ends it,
+   * it rejects when the program has ended, or at once when this user may not end it.
    */
   run(
     command: string,
@@ -20,12 +21,15 @@ export interface Programs {
 /** Runs programs, and tells `groups` of the group of each. */
 export function programs(groups?: ProcessGroups): Programs {
   const running = new Set<number>();
-  const end = (pid: number) => {
+  /** Whether the program is ending: not when it is another user's, who alone may kill it. */
+  const end = (pid: number): boolean => {
     try {
       process.kill(-pid, "SIGKILL");
-    } catch {
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EPERM") return false;
       // It has ended.
     }
+    return true;
   };
   return {
     run(command, args, { signal, cwd, env }) {
@@ -37,13 +41,18 @@ export function programs(groups?: ProcessGroups): Programs {
           stdio: ["ignore", "pipe", "pipe"],
         });
         const { pid } = child;
-        const stop = () => pid !== undefined && end(pid);
+        const stop = () => {
+          if (pid === undefined || end(pid)) return;
+          // Nothing here can hasten its end, so nothing waits for it.
+          child.stdout.destroy();
+          child.stderr.destroy();
+          child.unref();
+          done(new Error(`${command} ${args[0] ?? ""} may not be ended, and was left to run on`));
+        };
         if (pid !== undefined) {
           running.add(pid);
           groups?.started(pid);
         }
-        signal.addEventListener("abort", stop, { once: true });
-        if (signal.aborted) stop();
         let out = "";
         let err = "";
         child.stdout.setEncoding("utf8").on("data", (chunk) => {
@@ -52,7 +61,10 @@ export function programs(groups?: ProcessGroups): Programs {
         child.stderr.setEncoding("utf8").on("data", (chunk) => {
           err = (err + chunk).slice(-2000);
         });
+        let settled = false;
         const done = (error?: Error) => {
+          if (settled) return;
+          settled = true;
           if (pid !== undefined) {
             running.delete(pid);
             groups?.ended(pid);
@@ -69,6 +81,8 @@ export function programs(groups?: ProcessGroups): Programs {
           const error = new Error(`${command} ${args[0] ?? ""} ${how}${last ? `: ${last}` : ""}`);
           done(code === null ? error : Object.assign(error, { exitCode: code }));
         });
+        signal.addEventListener("abort", stop, { once: true });
+        if (signal.aborted) stop();
       });
     },
     kill() {
@@ -80,6 +94,8 @@ export function programs(groups?: ProcessGroups): Programs {
 const ANSWER_LIMIT_MS = 10_000;
 
 export interface Ran {
+  /** The code it exited with, when it exited. */
+  status: number | null;
   stdout: string;
   /** Why there is no answer to read, when there is none. */
   fault: string | undefined;
@@ -97,10 +113,14 @@ export function ran(
     timeout: ANSWER_LIMIT_MS,
   });
   if (error) {
-    return { stdout: "", fault: `${name} did not run: ${(error as NodeJS.ErrnoException).code}` };
+    return {
+      status,
+      stdout: "",
+      fault: `${name} did not run: ${(error as NodeJS.ErrnoException).code}`,
+    };
   }
   if (status !== 0) {
-    return { stdout, fault: stderr.trim().split("\n")[0] || `${name} exited ${status}` };
+    return { status, stdout, fault: stderr.trim().split("\n")[0] || `${name} exited ${status}` };
   }
-  return { stdout, fault: undefined };
+  return { status, stdout, fault: undefined };
 }

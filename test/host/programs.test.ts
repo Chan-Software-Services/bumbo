@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { programs } from "../../src/host/programs.ts";
 import { notedGroups, oneProgram } from "../support/groups.ts";
 
@@ -44,5 +44,33 @@ describe("the programs Bumbo runs", () => {
 
     expect(error.message).toContain("was ended by SIGKILL");
     expect(error).not.toHaveProperty("exitCode");
+  });
+
+  it("are left to run on, and waited for no longer, when they may not be killed", async () => {
+    const kill = process.kill.bind(process);
+    const refused = vi.spyOn(process, "kill").mockImplementation(() => {
+      throw Object.assign(new Error("kill EPERM"), { code: "EPERM" });
+    });
+    const groups = notedGroups();
+    let group = 0;
+    onTestFinished(() => {
+      refused.mockRestore();
+      kill(-group, "SIGKILL");
+    });
+    const started: typeof groups.started = (pid) => {
+      group = pid;
+    };
+    const limit = new AbortController();
+    const run = programs({ ...groups, started }).run(
+      process.execPath,
+      ["-e", "setInterval(() => {}, 1000)"],
+      { signal: limit.signal },
+    );
+
+    limit.abort();
+
+    await expect(run).rejects.toThrow("may not be ended, and was left to run on");
+    // It still runs.
+    expect(() => kill(-group, 0)).not.toThrow();
   });
 });

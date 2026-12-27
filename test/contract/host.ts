@@ -98,7 +98,8 @@ export function serviceContract(name: string, make: () => ServiceSubject): void 
       await service.start(never());
       jobs.refuseStop();
 
-      await expect(service.stop(never())).rejects.toThrow();
+      // An adapter may look for as long as it is given whether the service ends all the same.
+      await expect(service.stop(AbortSignal.timeout(50))).rejects.toThrow();
 
       expect(await service.active(never())).toBe(true);
     });

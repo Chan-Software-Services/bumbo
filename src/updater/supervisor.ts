@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { Paths } from "../cli/paths.ts";
+import { point } from "../host/link.ts";
 import type { Host } from "./port.ts";
 import { rollBack, undoneOf } from "./rollback.ts";
 import {
@@ -15,7 +16,6 @@ import {
   keptStopping,
   linked,
   MINUTE,
-  point,
   releaseOf,
   type Start,
   said,
@@ -216,13 +216,17 @@ async function fail(
  * Makes the update to `tag` that `update.json` records, from the step it names, and returns the
  * exit status: 0 once the update has an outcome.
  */
-export async function supervise(tag: string, paths: Paths, host: Host): Promise<number> {
+export async function supervise(
+  tag: string | undefined,
+  paths: Paths,
+  host: Host,
+): Promise<number> {
   const found = readUpdate(paths.state);
   if (!found) {
     host.log(`${paths.state} records no update`);
     return 0;
   }
-  if (found.tag !== tag) {
+  if (tag !== undefined && found.tag !== tag) {
     host.log(`the update is to ${found.tag}, not to ${tag}: nothing is done`);
     return 0;
   }
@@ -260,7 +264,7 @@ export async function supervise(tag: string, paths: Paths, host: Host): Promise<
   }
   host.log(`the self-check passed: ${check.detail}`);
   start.write({ state: "checked" });
-  host.log(`the update to ${tag} is made`);
+  host.log(`the update to ${found.tag} is made`);
   prune(start);
   return 0;
 }

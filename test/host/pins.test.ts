@@ -8,6 +8,16 @@ describe("the pins", () => {
     expect(sumKey("darwin-arm64")).toBe("sha256-darwin-arm64");
   });
 
+  it.each(["node", "opencode"])("hold a sum of %s for each kind of host, each its own", (of) => {
+    const file = new URL("../../deploy/pins.json", import.meta.url);
+    const pinned = JSON.parse(readFileSync(file, "utf8"))[of];
+
+    const sums = ["linux-x64", "darwin-arm64", "darwin-x64"].map((build) => pinned[sumKey(build)]);
+
+    for (const sum of sums) expect(sum).toMatch(/^[0-9a-f]{64}$/);
+    expect(new Set(sums).size).toBe(3);
+  });
+
   it("hold the Node of Linux x64 where v0.1.0's updater reads it", () => {
     const file = new URL("../../deploy/pins.json", import.meta.url);
 
