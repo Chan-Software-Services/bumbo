@@ -27,6 +27,7 @@ import { fakeClock } from "../support/clock.ts";
 import { DANIEL } from "../support/daniel.ts";
 import { notedGroups, oneProgram } from "../support/groups.ts";
 import { emptyDir, freshHome } from "../support/home.ts";
+import { answeringLate } from "../support/late-server.ts";
 import { scriptedOpencode } from "../support/opencode.ts";
 import { toolTurn } from "../support/turn.ts";
 import { fakeUnits } from "../support/updates.ts";
@@ -126,11 +127,18 @@ describe("the OpenCode adapter", () => {
     expect(opencode.offered().sort()).toEqual(names.sort());
   });
 
+  // Longer than the two seconds OpenCode itself waits for a tool server.
+  const LATE_MS = 3_000;
+
   test("leaves no process of a turn that takes too long", async () => {
     opencode.script({});
-    const request = await job("hello", 8_000);
+    // A turn waits at most a quarter of its time for its tools, here 6 s: late ones still come.
+    const request = await job("hello", 24_000);
 
-    const answer = opencode.harness.runJob(request);
+    const answer = opencode.harness.runJob({
+      ...request,
+      tools: await answeringLate(request.tools, LATE_MS),
+    });
     const timedOut = expect(answer).rejects.toMatchObject({ kind: "timeout" });
 
     let started: number[] = [];
@@ -144,15 +152,75 @@ describe("the OpenCode adapter", () => {
       )
       .toBeGreaterThanOrEqual(2);
     await timedOut;
+    // It was the model the turn waited on, which never answers.
+    expect(opencode.model.requests).toHaveLength(1);
     // A second is not always enough for them to go when the whole suite runs beside this.
     await expect.poll(() => started.flatMap(argv), { timeout: 8_000 }).toEqual([]);
     expect(readdirSync(opencode.paths.turns)).toEqual([]);
-  });
+  }, 60_000);
 
   const talk = async (message: string, resume?: string) => ({
     ...(await job(message)),
     conversationId: "thread-1",
     resume,
+  });
+
+  test("asks the model only once it has the tools of a server that answers late", async () => {
+    const { access, names } = await toolTurn();
+    opencode.script({ reply: "These." });
+
+    await opencode.harness.runJob({
+      ...(await job("List your tools.")),
+      tools: await answeringLate(access, LATE_MS),
+    });
+
+    expect(opencode.model.requests).toHaveLength(1);
+    expect(opencode.offered().sort()).toEqual(names.sort());
+  });
+
+  test("waits for a late server's tools in a resumed turn too", async () => {
+    const { access, names } = await toolTurn();
+    opencode.script({ reply: "Noted." }, { reply: "These." });
+    const first = await opencode.harness.continueConversation(await talk("remember twine"));
+
+    await opencode.harness.continueConversation({
+      ...(await talk("List your tools.", first.resume)),
+      tools: await answeringLate(access, LATE_MS),
+    });
+
+    expect(opencode.model.requests).toHaveLength(2);
+    expect(opencode.offered().sort()).toEqual(names.sort());
+    // Two turns of the real binary, of which one waits.
+  }, 60_000);
+
+  test("fails within its limit, the model never asked, when the tool server never answers", async () => {
+    const request = await job("List your tools.", 24_000);
+
+    const answer = opencode.harness.runJob({
+      ...request,
+      tools: await answeringLate(request.tools, Number.POSITIVE_INFINITY),
+    });
+
+    await expect(answer).rejects.toMatchObject({
+      kind: "unavailable",
+      message: "OpenCode: Bumbo's tools did not come within 6 s",
+    });
+    expect(opencode.model.requests).toEqual([]);
+  });
+
+  test("fails with the reason, the model never asked, when the tool server refuses", async () => {
+    const request = await job("List your tools.");
+
+    const answer = opencode.harness.runJob({
+      ...request,
+      tools: { ...request.tools, token: "not-the-turn's" },
+    });
+
+    await expect(answer).rejects.toMatchObject({
+      kind: "unavailable",
+      message: expect.stringMatching(/^OpenCode: Bumbo's tools did not come: ./),
+    });
+    expect(opencode.model.requests).toEqual([]);
   });
 
   test("gives a resumed turn what was said before, and this turn's instructions and tools", async () => {
@@ -266,14 +334,17 @@ describe("what OpenCode is given", () => {
 });
 
 describe("what OpenCode's answer means", () => {
-  /** A stand-in `opencode` that says the given lines and ends with `code`. */
-  function saying(lines: (object | string)[], code = 0): OpencodePaths {
+  /**
+   * A stand-in `opencode` that says the given lines and ends with `code`. With `waited` it leaves
+   * the file the plugin does once the tools are there.
+   */
+  function saying(lines: (object | string)[], code = 0, waited = false): OpencodePaths {
     const dir = emptyDir();
     const said = lines.map((line) => (typeof line === "string" ? line : JSON.stringify(line)));
     writeFileSync(join(dir, "said"), said.map((line) => `${line}\n`).join(""));
     writeFileSync(
       join(dir, "opencode"),
-      `#!/bin/sh\ncat > /dev/null\ncat '${join(dir, "said")}'\nexit ${code}\n`,
+      `#!/bin/sh\ncat > /dev/null\n${waited ? ": > tools-wait\n" : ""}cat '${join(dir, "said")}'\nexit ${code}\n`,
       { mode: 0o755 },
     );
     return {
@@ -307,20 +378,32 @@ describe("what OpenCode's answer means", () => {
   test("the host's process groups are told of a turn's as it starts and as it ends", async () => {
     const groups = notedGroups();
 
-    await ask(saying([part("msg_1", "Added.")]), groups);
+    await ask(saying([part("msg_1", "Added.")], 0, true), groups);
 
     expect(groups.told).toEqual(oneProgram(groups));
   });
 
   test("the reply is the words of the last message that has any", async () => {
-    const paths = saying([
+    const lines = [
       part("msg_1", "Let me add it."),
       part("msg_2", "Added."),
       part("msg_2", "Anything else?"),
       { type: "step_finish", sessionID: "ses_1", part: { reason: "stop" } },
-    ]);
+    ];
 
-    expect(await ask(paths)).toEqual({ text: "Added.\n\nAnything else?", resume: "ses_1" });
+    const answer = await ask(saying(lines, 0, true));
+
+    expect(answer).toEqual({ text: "Added.\n\nAnything else?", resume: "ses_1" });
+  });
+
+  // OpenCode only logs a plugin it cannot load, and then asks the model without the wait.
+  test("a reply with no word of the wait for the tools is unavailable", async () => {
+    const paths = saying([part("msg_1", "Added.")]);
+
+    await expect(ask(paths)).rejects.toMatchObject({
+      kind: "unavailable",
+      message: "OpenCode answered without waiting for Bumbo's tools.",
+    });
   });
 
   test.each([
@@ -332,15 +415,28 @@ describe("what OpenCode's answer means", () => {
     ["provider.transport", "unavailable"],
     ["unknown", "unavailable"],
   ])("a %s error is %s", async (type, kind) => {
-    await expect(ask(failed(type))).rejects.toMatchObject({ kind });
+    // The run left no word of the wait: its own error still comes first.
+    const message = `OpenCode: ${type}: no`;
+
+    await expect(ask(failed(type))).rejects.toMatchObject({ kind, message });
   });
 
   test.each([
-    ["no words", () => saying([{ type: "step_start", sessionID: "ses_1" }]), "bad-output"],
-    ["a line that is no event", () => saying(["Welcome!"]), "bad-output"],
-    ["a failing exit", () => saying([], 1), "unavailable"],
-  ])("%s is %s", async (_case, paths, kind) => {
-    await expect(ask(paths())).rejects.toMatchObject({ kind });
+    [
+      "no words",
+      "bad-output",
+      "OpenCode gave no reply.",
+      () => saying([{ type: "step_start", sessionID: "ses_1" }]),
+    ],
+    [
+      "a line that is no event",
+      "bad-output",
+      "OpenCode printed a line that is no event.",
+      () => saying(["Welcome!"]),
+    ],
+    ["a failing exit", "unavailable", "OpenCode exited with 1: ", () => saying([], 1)],
+  ])("%s is %s", async (_case, kind, message, paths) => {
+    await expect(ask(paths())).rejects.toMatchObject({ kind, message });
   });
 
   test("a binary that is not there is unavailable", async () => {

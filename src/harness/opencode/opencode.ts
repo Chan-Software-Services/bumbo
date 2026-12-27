@@ -1,9 +1,10 @@
-// The OpenCode 2 adapter: each turn is one `opencode run` in a turn directory, which holds the
-// configuration that gives the model its instructions and the turn's tools, and nothing else.
-// OpenCode goes on with a session in the directory it began in, so each of a session's turns makes
-// that one again.
+// The OpenCode 2 adapter: each turn is one `opencode run` in a turn directory. It holds the
+// configuration that gives the model its instructions and the turn's tools, and loads the plugin in
+// `await-tools/`, which holds the message back until the tools are there and writes how that ended
+// to the directory's `tools-wait`: nothing, or why they did not come. OpenCode goes on with a session
+// in the directory it began in, so each of a session's turns makes that one again.
 import { realpathSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Settings } from "../../home/settings.ts";
@@ -18,6 +19,7 @@ import {
   type ToolAccess,
 } from "../port.ts";
 import {
+  type Exit,
   executeTurn,
   QUIET,
   removeTurnDirectories,
@@ -25,6 +27,7 @@ import {
   withTurnDirectory,
 } from "../process.ts";
 import { answerOf } from "./answer.ts";
+import type { AwaitToolsOptions } from "./await-tools/index.ts";
 import { weekDatabase } from "./databases.ts";
 
 export interface OpencodePaths {
@@ -40,6 +43,11 @@ export interface OpencodePaths {
 
 const AGENT = "bumbo";
 
+const TOOL_SERVER = "bumbo";
+
+/** The longest a turn waits for its tools: less than the 30 seconds OpenCode gives a connection. */
+const TOOLS_LIMIT_MS = 25_000;
+
 /** The variables OpenCode takes configuration from, any of which would override the turn's own. */
 const CONFIGURES = /^OPENCODE_(CONFIG|DISABLE_PROJECT_CONFIG)/;
 
@@ -49,7 +57,36 @@ function inherited(): NodeJS.ProcessEnv {
   );
 }
 
-function config(instructions: string, tools: ToolAccess) {
+/** The configuration entry of the plugin that has a turn wait for its tools. */
+function toolsWaitEntry(outcome: string, timeoutMs: number) {
+  const options: AwaitToolsOptions = {
+    server: TOOL_SERVER,
+    // A short turn waits at most a quarter of its time, so as to end with the reason, not a timeout.
+    limitMs: Math.min(TOOLS_LIMIT_MS, timeoutMs / 4),
+    outcome,
+  };
+  return { package: join(import.meta.dirname, "await-tools"), options };
+}
+
+/**
+ * The answer of a run whose turn waited for its tools. The plugin's reason comes before anything the
+ * run printed, and a run that failed by itself keeps its own error. An answer with no word of the
+ * wait is none: OpenCode only logs a plugin it cannot load, and asks the model without it.
+ */
+async function answerAfterWait(outcome: string, { code, stdout, stderr }: Exit): Promise<Answer> {
+  const reason = await readFile(outcome, "utf8").catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return undefined;
+    throw error;
+  });
+  if (reason) throw new HarnessError("unavailable", `OpenCode: ${reason}`);
+  const answer = answerOf(code, stdout, stderr);
+  if (reason === undefined) {
+    throw new HarnessError("unavailable", "OpenCode answered without waiting for Bumbo's tools.");
+  }
+  return answer;
+}
+
+function config(instructions: string, tools: ToolAccess, entry: ReturnType<typeof toolsWaitEntry>) {
   return {
     agents: {
       // It would ask the model to name each session, which nothing reads.
@@ -59,13 +96,13 @@ function config(instructions: string, tools: ToolAccess) {
         system: instructions,
         permissions: [
           { action: "*", resource: "*", effect: "deny" },
-          { action: "bumbo_*", resource: "*", effect: "allow" },
+          { action: `${TOOL_SERVER}_*`, resource: "*", effect: "allow" },
         ],
       },
     },
     mcp: {
       servers: {
-        bumbo: {
+        [TOOL_SERVER]: {
           type: "remote",
           url: tools.url,
           headers: { Authorization: "Bearer {env:BUMBO_SESSION_TOKEN}" },
@@ -74,6 +111,7 @@ function config(instructions: string, tools: ToolAccess) {
         },
       },
     },
+    plugins: [entry],
     websearch: false,
     share: "disabled",
   };
@@ -130,7 +168,9 @@ export function opencodeHarness(
       await mkdir(paths.databases, { recursive: true, mode: 0o700 });
 
       const inDirectory = async (directory: string) => {
-        const written = JSON.stringify(config(request.instructions, request.tools));
+        const outcome = join(directory, "tools-wait");
+        const entry = toolsWaitEntry(outcome, request.timeoutMs);
+        const written = JSON.stringify(config(request.instructions, request.tools, entry));
         await writeFile(join(directory, "opencode.jsonc"), written, { mode: 0o600 });
         const exit = await executeTurn(
           "OpenCode",
@@ -161,7 +201,7 @@ export function opencodeHarness(
           },
           groups,
         );
-        return answerOf(exit.code, exit.stdout, exit.stderr);
+        return answerAfterWait(outcome, exit);
       };
       return withTurnDirectory(paths.turns, inDirectory, directoryName);
     }
