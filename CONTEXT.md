@@ -42,7 +42,7 @@ Code, tests, documents and messages use these words, and a new concept is added 
 - **Period**: what a time trigger fires once for, such as one day.
 - **Activity log**: the record of every event and every firing; it drives nothing and is never replayed.
 - **Job**: what waits in the engine's queue for a model session.
-  In the host port and its adapters, and there alone, a job is what the service manager runs: the service, or the supervisor unit.
+  Where the service manager is spoken of, a job is what that runs: the service, or the supervisor unit.
 - **Playbook**: recurring work written once, in prose and as steps, each step gated auto, propose or Daniel's.
 - **Run**: one carrying out of a playbook.
 - **Brief line**: one line a trigger puts in the next brief.
@@ -92,7 +92,7 @@ Code, tests, documents and messages use these words, and a new concept is added 
 
 - **Host**: the one machine Bumbo is installed on: a Mac, or a PC with Linux x64.
 - **Host port**: everything the engine, the updater and the `bumbo` command ask of the kind of system the host is, with an adapter for Linux and one for macOS; nothing else in `src/` names a system.
-- **Service manager**: the host's own program that starts Bumbo's service and the supervisor unit and starts them again when they end: on Linux the systemd of the user `bumbo`, on a Mac launchd.
+- **Service manager**: the host's own program that starts Bumbo's service and the supervisor unit and starts them again when they fail: on Linux the systemd of the user `bumbo`, on a Mac launchd.
 
 ## Releases
 
