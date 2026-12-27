@@ -5,11 +5,11 @@ import { guardDoor } from "../door/wrap.ts";
 import type { HarnessFactory } from "../harness/port.ts";
 import { assertHome, type Home, openHome } from "../home/home.ts";
 import type { SettingsInput } from "../home/settings.ts";
+import type { ServiceController } from "../host/port.ts";
 import { openStore, type Store } from "../store/store.ts";
 import { openTodo } from "../todo/todo.ts";
 import { toolServer } from "../tools/server.ts";
 import type { GitHubApi } from "../updater/github.ts";
-import type { ServiceController } from "../updater/port.ts";
 import { activityLog } from "./activity.ts";
 import { board } from "./board.ts";
 import type { Clock } from "./clock.ts";
@@ -248,7 +248,7 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
   const started = clock.monotonic();
   let sayAt = 0;
 
-  // NTP may still be about to step the clock, and a trigger fired by the old time stays fired.
+  // The host may still be about to step the clock, and a trigger fired by the old time stays fired.
   async function awaitClock(): Promise<void> {
     if (await clock.synchronized()) return sweepOn();
     const waited = clock.monotonic() - started;

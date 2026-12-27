@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { claudeCodeHarness } from "../../src/harness/claude-code/claude-code.ts";
 import { harnessContract } from "../contract/harness.ts";
 import { stubbedClaude } from "../support/claude-code.ts";
+import { notedGroups, oneProgram } from "../support/groups.ts";
 import { toolTurn } from "../support/turn.ts";
 
 harnessContract("Claude Code", stubbedClaude);
@@ -54,6 +55,27 @@ describe("the Claude Code adapter", () => {
     "--system-prompt-snapshot",
     "off",
   ];
+
+  test("tells the host's process groups of each turn's as it starts and as it ends", async () => {
+    const groups = notedGroups();
+    const harness = claudeCodeHarness(claude.paths, groups)(claude.settings);
+    claude.script({ reply: "Added." });
+
+    await harness.runJob(await job("add twine"));
+
+    expect(groups.told).toEqual(oneProgram(groups));
+  });
+
+  test("tells them that a turn which took too long has ended", async () => {
+    const groups = notedGroups();
+    const harness = claudeCodeHarness(claude.paths, groups)(claude.settings);
+    claude.script({ reply: "Added.", held: true });
+
+    const turn = harness.runJob({ ...(await job("add twine")), timeoutMs: 1500 });
+
+    await expect(turn).rejects.toMatchObject({ kind: "timeout" });
+    expect(groups.told).toEqual(oneProgram(groups));
+  });
 
   test("runs claude with the message on its stdin and nothing private on its command line", async () => {
     const request = await job(

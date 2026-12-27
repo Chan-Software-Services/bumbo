@@ -14,6 +14,8 @@ export function pathsOf(root: string) {
     previous: join(root, "app/previous"),
     state,
     turns: join(state, "turns"),
+    /** The process groups that each job of the service manager's has started. */
+    groups: { run: join(state, "groups/run"), supervise: join(state, "groups/supervise") },
     sessions: {
       claudeCode: join(root, ".claude/projects"),
       opencode: join(root, ".local/share/bumbo/opencode"),

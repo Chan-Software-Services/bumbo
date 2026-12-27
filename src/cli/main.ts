@@ -13,14 +13,16 @@ import { opencodeHarness } from "../harness/opencode/opencode.ts";
 import type { HarnessFactory } from "../harness/port.ts";
 import { assertHome, type Home, openHome } from "../home/home.ts";
 import type { Settings } from "../home/settings.ts";
+import type { HostSystem, ProcessGroups, ServiceController } from "../host/port.ts";
+import { programs } from "../host/programs.ts";
+import { thisHost } from "../host/this-host.ts";
 import { openStore, type Store, StoreHeld } from "../store/store.ts";
 import { openTodo } from "../todo/todo.ts";
 import { beginUpdate } from "../updater/begin.ts";
 import { followUpdate } from "../updater/follow.ts";
 import { gitHubApi } from "../updater/github.ts";
-import type { ServiceController } from "../updater/port.ts";
 import { supervise } from "../updater/supervisor.ts";
-import { programs, releaseRepo, systemdService, systemHost } from "../updater/system.ts";
+import { releaseRepo, systemHost } from "../updater/system.ts";
 import { readUpdate, type Update } from "../updater/update.ts";
 import { doctor } from "./doctor.ts";
 import { type Paths, pathsOf } from "./paths.ts";
@@ -42,6 +44,8 @@ export interface Surroundings {
   rest?: string;
   /** The address of GitHub's API, for a test's stand-in. */
   github?: string;
+  /** The kind of system the command runs on, for a test's stand-in. */
+  host?: HostSystem;
   /** The service controller `update` starts the supervisor unit through, for a test's stand-in. */
   service?: ServiceController;
   /** How long `update` waits on the update lock, which a test shortens. */
@@ -77,11 +81,18 @@ function secret(file: string, key: string): string {
   throw new Error(`${file}: ${key}: it is not set`);
 }
 
-/** The harnesses a release pins: its own `claude`, and the OpenCode fetched beside it. */
-export function pinnedHarness({ turns, sessions }: Paths, clock: Clock): HarnessFactory {
+/**
+ * The harnesses a release pins: its own `claude`, and the OpenCode fetched beside it. Both tell
+ * `groups` of the process groups they start.
+ */
+export function pinnedHarness(
+  { turns, sessions }: Paths,
+  clock: Clock,
+  groups: ProcessGroups,
+): HarnessFactory {
   const release = releaseRoot();
   const claude = join(release, "node_modules/.bin/claude");
-  const claudeCode = claudeCodeHarness({ binary: claude, turns });
+  const claudeCode = claudeCodeHarness({ binary: claude, turns }, groups);
   const opencode = opencodeHarness(
     {
       binary: join(release, "vendor/opencode/opencode"),
@@ -90,6 +101,7 @@ export function pinnedHarness({ turns, sessions }: Paths, clock: Clock): Harness
       databases: sessions.opencode,
     },
     () => clock.now(),
+    groups,
   );
   return Object.assign(
     (settings: Settings) => (settings.harness === "opencode" ? opencode : claudeCode)(settings),
@@ -98,7 +110,7 @@ export function pinnedHarness({ turns, sessions }: Paths, clock: Clock): Harness
   );
 }
 
-/** A door whose failure to connect is said as systemd's journal is read for it. */
+/** A door whose failure to connect is said as the service's log is read for it. */
 function loggingIn(door: Door): Door {
   return {
     ...door,
@@ -112,7 +124,7 @@ function loggingIn(door: Door): Door {
   };
 }
 
-/** Resolves when systemd, or a terminal, tells the process to stop. */
+/** Resolves when the service manager, or a terminal, tells the process to stop. */
 function signalled(): Promise<void> {
   return new Promise((resolve) => {
     for (const signal of ["SIGTERM", "SIGINT"] as const) process.once(signal, () => resolve());
@@ -121,6 +133,9 @@ function signalled(): Promise<void> {
 
 async function run(at: Surroundings): Promise<number> {
   const paths = pathsOf(at.root);
+  const system = at.host ?? thisHost();
+  const groups = system.groups(paths.groups.run);
+  groups.endLeft();
   const token = secret(paths.secrets, "DISCORD_TOKEN");
   const bumbo = await startBumbo({
     homeDir: paths.home,
@@ -133,11 +148,11 @@ async function run(at: Surroundings): Promise<number> {
           rest: at.rest,
         }),
       ),
-    harnessFactory: at.harnessFactory ?? pinnedHarness(paths, at.clock),
+    harnessFactory: at.harnessFactory ?? pinnedHarness(paths, at.clock, groups),
     sessions: paths.sessions,
     state: paths.state,
     current: paths.current,
-    service: at.service ?? systemdService(programs(), paths.releases),
+    service: at.service ?? system.service(programs(groups), paths),
     github: (repo) => gitHubApi(repo, { api: at.github }),
     clock: at.clock,
   });
@@ -161,9 +176,7 @@ function withStore<T>(paths: Paths, work: (home: Home) => T): T {
     store = openStore(paths.home);
   } catch (error) {
     if (!(error instanceof StoreHeld)) throw error;
-    throw new Refused(
-      "Bumbo is running; stop it first: sudo systemctl --user -M bumbo@ stop bumbo.service",
-    );
+    throw new Refused("Bumbo is running; stop it first: bumbo service stop");
   }
   try {
     return work(openHome(paths.home));
@@ -233,7 +246,7 @@ async function update(at: Surroundings, tag: string): Promise<number> {
     // One that began while GitHub was asked is followed or refused, as one found at the start.
     if (begun.outcome === "running") underWay(begun.update, tag);
   }
-  const service = at.service ?? systemdService(programs(), paths.releases);
+  const service = at.service ?? (at.host ?? thisHost()).service(programs(), paths);
   const ended = await followUpdate(paths, tag, { service, clock: at.clock, say: at.out });
   if (ended.state === "checked") {
     at.out(`the update to ${tag} is made`);
@@ -243,20 +256,25 @@ async function update(at: Surroundings, tag: string): Promise<number> {
   return 1;
 }
 
-/** The exit status that has systemd start the unit again: it was told to stop, not done. */
+/** The exit status that has the service manager start the job again: it was told to stop, not done. */
 const STOPPED = 75;
 
 /** Makes the update to `tag`, and exits at once when told to stop: every start of it is a resume. */
 async function superviseUpdate(at: Surroundings, tag: string): Promise<number> {
-  const { host, kill } = systemHost(pathsOf(at.root), at.out);
+  const paths = pathsOf(at.root);
+  const system = at.host ?? thisHost();
+  const groups = system.groups(paths.groups.supervise);
+  groups.endLeft();
+  const started = programs(groups);
+  const host = systemHost(paths, at.out, system, started);
   const stopped = () => {
-    kill();
+    started.kill();
     process.exit(STOPPED);
   };
   const signals = ["SIGTERM", "SIGINT", "SIGHUP"] as const;
   for (const signal of signals) process.on(signal, stopped);
   try {
-    return await supervise(tag, pathsOf(at.root), host);
+    return await supervise(tag, paths, host);
   } finally {
     for (const signal of signals) process.off(signal, stopped);
   }
@@ -280,7 +298,9 @@ export async function main(args: string[], given: Partial<Surroundings> = {}): P
       return importTodo(at, rest[1] as string);
     }
     if (command === "invite-url" && rest.length === 0) return await invite(at);
-    if (command === "doctor" && rest.length === 0) return doctor(pathsOf(at.root), at.out);
+    if (command === "doctor" && rest.length === 0) {
+      return doctor(pathsOf(at.root), at.host ?? thisHost(), at.out);
+    }
     if (command === "update" && rest.length === 1) return await update(at, rest[0] as string);
     if (command === "supervise" && rest.length === 1) {
       return await superviseUpdate(at, rest[0] as string);

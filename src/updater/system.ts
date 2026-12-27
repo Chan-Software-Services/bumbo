@@ -1,5 +1,5 @@
-// The supervisor's host as it is: systemd's user manager, git, npm and SQLite.
-import { execFileSync, spawn } from "node:child_process";
+// The supervisor's host as it is: its service manager, git, npm and SQLite.
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   createReadStream,
@@ -17,122 +17,14 @@ import type { Paths } from "../cli/paths.ts";
 import { systemClock } from "../engine/clock.ts";
 import { plainGitEnv } from "../home/git.ts";
 import { parseSettings, SETTINGS_PATH } from "../home/settings.ts";
-import type { Disk, Host, ReleaseSource, ServiceController } from "./port.ts";
+import { sumKey } from "../host/pins.ts";
+import type { HostSystem } from "../host/port.ts";
+import type { Programs } from "../host/programs.ts";
+import { thisHost } from "../host/this-host.ts";
+import type { Disk, Host, ReleaseSource } from "./port.ts";
 
-const UNIT = "bumbo.service";
 /** The key in the database's `meta` under which a rollback marks its copy. */
 const RESTORE_MARKER = "restore_marker";
-
-/** Runs programs, each in a process group of its own so that all it started ends with it. */
-export interface Programs {
-  /** Runs the program to its end and returns what it wrote; rejects unless it exits 0. */
-  run(
-    command: string,
-    args: string[],
-    options: { signal: AbortSignal; cwd?: string; env?: NodeJS.ProcessEnv },
-  ): Promise<string>;
-  /** Ends every program still running. */
-  kill(): void;
-}
-
-export function programs(): Programs {
-  const running = new Set<number>();
-  const end = (pid: number) => {
-    try {
-      process.kill(-pid, "SIGKILL");
-    } catch {
-      // It has ended.
-    }
-  };
-  return {
-    run(command, args, { signal, cwd, env }) {
-      return new Promise((resolve, reject) => {
-        const child = spawn(command, args, {
-          cwd,
-          env,
-          detached: true,
-          stdio: ["ignore", "pipe", "pipe"],
-        });
-        const { pid } = child;
-        const stop = () => pid !== undefined && end(pid);
-        if (pid !== undefined) running.add(pid);
-        signal.addEventListener("abort", stop, { once: true });
-        if (signal.aborted) stop();
-        let out = "";
-        let err = "";
-        child.stdout.setEncoding("utf8").on("data", (chunk) => {
-          out += chunk;
-        });
-        child.stderr.setEncoding("utf8").on("data", (chunk) => {
-          err = (err + chunk).slice(-2000);
-        });
-        const done = (error?: Error) => {
-          if (pid !== undefined) running.delete(pid);
-          signal.removeEventListener("abort", stop);
-          if (error) reject(error);
-          else resolve(out);
-        };
-        child.on("error", (error) => done(new Error(`${command} did not start: ${error.message}`)));
-        child.on("close", (code, killedBy) => {
-          if (code === 0) return done();
-          const how = killedBy ? `was ended by ${killedBy}` : `exited ${code}`;
-          const last = err.trim().split("\n").at(-1);
-          done(new Error(`${command} ${args[0] ?? ""} ${how}${last ? `: ${last}` : ""}`));
-        });
-      });
-    },
-    kill() {
-      for (const pid of running) end(pid);
-    },
-  };
-}
-
-/** The supervisor unit of the update to `tag`, which systemd names with `.service` at its end. */
-const unitOf = (tag: string) => `bumbo-update-${tag}`;
-
-/**
- * `bumbo.service` in the user's systemd, and the supervisor units of its updates, each run by a
- * release in `releases`.
- */
-export function systemdService(programs: Programs, releases: string): ServiceController {
-  const systemctl = (signal: AbortSignal, ...args: string[]) =>
-    programs.run("systemctl", ["--user", ...args], { signal });
-  return {
-    async active(signal) {
-      // `show` fails when systemd cannot be asked, where `is-active` would say "not active".
-      const state = (await systemctl(signal, "show", "-p", "ActiveState", "--value", UNIT)).trim();
-      if (state === "") throw new Error(`systemd did not say what state ${UNIT} is in`);
-      // A unit that is starting or stopping still runs, or is about to.
-      return state !== "inactive" && state !== "failed";
-    },
-    async start(signal) {
-      await systemctl(signal, "start", UNIT);
-    },
-    async stop(signal) {
-      await systemctl(signal, "stop", UNIT);
-    },
-    async restart(signal) {
-      await systemctl(signal, "restart", UNIT);
-    },
-    async kill(signal) {
-      await systemctl(signal, "kill", "--signal=SIGKILL", UNIT);
-    },
-    async unitLoaded(tag, signal) {
-      const unit = unitOf(tag);
-      const state = (await systemctl(signal, "show", "-p", "LoadState", "--value", unit)).trim();
-      if (state === "") throw new Error(`systemd did not say whether ${unit} is loaded`);
-      // True of a unit waiting out its `RestartSec` too; `--collect` unloads one that has ended.
-      return state === "loaded";
-    },
-    async startUnit(tag, from, signal) {
-      // The release the update began on runs it, by its own directory: `current` moves under it.
-      const supervise = [join(releases, from, "bin/bumbo"), "supervise", tag];
-      const restarted = ["-p", "Restart=on-failure", "-p", "RestartSec=10"];
-      const unit = ["--user", `--unit=${unitOf(tag)}`, "--collect"];
-      await programs.run("systemd-run", [...unit, ...restarted, ...supervise], { signal });
-    },
-  };
-}
 
 /** The environment a clone runs in: git's plain one, and never asking for a name or a password. */
 const gitEnv = (): NodeJS.ProcessEnv => ({ ...plainGitEnv(), GIT_TERMINAL_PROMPT: "0" });
@@ -140,10 +32,10 @@ const gitEnv = (): NodeJS.ProcessEnv => ({ ...plainGitEnv(), GIT_TERMINAL_PROMPT
 /** Where Node's releases are fetched from. */
 const NODE_DIST = "https://nodejs.org/dist";
 
-/** The Node a release pins: its version, and the sum of its tarball for this kind of host. */
-function pinnedNode(release: string): { version: string; sha256: string } {
+/** The Node a release pins: its version, and the sum of its tarball for `nodeBuild`. */
+function pinnedNode(release: string, nodeBuild: string): { version: string; sha256: string } {
   const pins = JSON.parse(readFileSync(join(release, "deploy/pins.json"), "utf8"));
-  const { version, sha256 } = pins?.node ?? {};
+  const { version, [sumKey(nodeBuild)]: sha256 } = pins?.node ?? {};
   const pinned = typeof version === "string" && /^\d+\.\d+\.\d+$/.test(version);
   if (!pinned || typeof sha256 !== "string" || !/^[0-9a-f]{64}$/.test(sha256)) {
     throw new Error(`${release}/deploy/pins.json pins no Node`);
@@ -159,24 +51,25 @@ async function sha256Of(file: string): Promise<string> {
 
 /**
  * Releases cloned from the repository at the address `url` gives when a clone is made, and made
- * ready with the Node each pins, which is fetched from `dist` when `runtime` has none of it.
+ * ready with the Node each pins for `nodeBuild`, which is fetched from `dist` when `runtime` has
+ * none of it.
  */
 export function gitSource(
   url: () => string,
   runtime: string,
   programs: Programs,
-  dist: string = NODE_DIST,
+  { dist = NODE_DIST, nodeBuild = thisHost().nodeBuild } = {},
 ): ReleaseSource {
   // As the install lays a Node out.
-  const nodeOf = (version: string) => join(runtime, `node-v${version}-linux-x64`);
+  const nodeOf = (version: string) => join(runtime, `node-v${version}-${nodeBuild}`);
   const withNode = (release: string): NodeJS.ProcessEnv => {
-    const bin = join(nodeOf(pinnedNode(release).version), "bin");
+    const bin = join(nodeOf(pinnedNode(release, nodeBuild).version), "bin");
     if (!existsSync(join(bin, "node"))) throw new Error(`${bin}/node is missing`);
     return { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH ?? ""}` };
   };
   /** Fetches the Node `release` pins, made aside and renamed whole, unless the host has it. */
   const fetchNode = async (release: string, signal: AbortSignal) => {
-    const { version, sha256 } = pinnedNode(release);
+    const { version, sha256 } = pinnedNode(release, nodeBuild);
     const node = nodeOf(version);
     if (existsSync(join(node, "bin/node"))) return;
     const name = basename(node);
@@ -295,17 +188,20 @@ export function systemDisk(): Disk {
 export const releaseRepo = (paths: Paths): string =>
   parseSettings(readFileSync(join(paths.home, SETTINGS_PATH), "utf8")).releaseRepo;
 
-/** The host a supervisor run from the command line works on, and the way to end what it started. */
-export function systemHost(paths: Paths, log: (line: string) => void) {
-  const started = programs();
+/** What a supervisor run from the command line reaches `system` through, running `programs`. */
+export function systemHost(
+  paths: Paths,
+  log: (line: string) => void,
+  system: HostSystem,
+  programs: Programs,
+): Host {
   // Read at the clone, so that settings that cannot be read fail step 1 and not the supervisor.
   const url = () => `https://github.com/${releaseRepo(paths)}.git`;
-  const host: Host = {
-    service: systemdService(started, paths.releases),
-    source: gitSource(url, paths.runtime, started),
+  return {
+    service: system.service(programs, paths),
+    source: gitSource(url, paths.runtime, programs, { nodeBuild: system.nodeBuild }),
     disk: systemDisk(),
     clock: systemClock(),
     log,
   };
-  return { host, kill: () => started.kill() };
 }

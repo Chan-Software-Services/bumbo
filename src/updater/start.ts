@@ -3,7 +3,8 @@ import { readlinkSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { Paths } from "../cli/paths.ts";
 import type { Clock } from "../engine/clock.ts";
-import type { Host, ServiceController } from "./port.ts";
+import type { ServiceController } from "../host/port.ts";
+import type { Host } from "./port.ts";
 import { type Step, type Update, writeUpdate } from "./update.ts";
 
 export const MINUTE = 60_000;
@@ -145,16 +146,16 @@ export async function copyWhole(
   }
 }
 
-/** How long systemd is given to answer one thing asked of it. */
-export const SYSTEMD_ANSWERS_IN = 2 * MINUTE;
+/** How long the service manager is given to answer one thing asked of it. */
+export const MANAGER_ANSWERS_IN = 2 * MINUTE;
 
-/** Asks systemd one thing of the service, `what`, and gives it two minutes to answer. */
+/** Asks one thing of the service, `what`, and gives its manager two minutes to answer. */
 export function ask<T>(
   start: Start,
   what: string,
   of: (service: ServiceController, signal: AbortSignal) => Promise<T>,
 ): Promise<T> {
-  return start.limited(SYSTEMD_ANSWERS_IN, what, (signal) => of(start.host.service, signal));
+  return start.limited(MANAGER_ANSWERS_IN, what, (signal) => of(start.host.service, signal));
 }
 
 /** Stops the service: nothing writes to the database once it has. */

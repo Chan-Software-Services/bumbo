@@ -18,10 +18,12 @@ import { fakeDoor } from "../../src/door/fake.ts";
 import { startBumbo } from "../../src/engine/bumbo.ts";
 import { type OpencodePaths, opencodeHarness } from "../../src/harness/opencode/opencode.ts";
 import { openHome } from "../../src/home/home.ts";
+import type { ProcessGroups } from "../../src/host/port.ts";
 import { harnessContract } from "../contract/harness.ts";
 import { answeringChecks, say, texts } from "../support/bumbo.ts";
 import { fakeClock } from "../support/clock.ts";
 import { DANIEL } from "../support/daniel.ts";
+import { notedGroups, oneProgram } from "../support/groups.ts";
 import { emptyDir, freshHome } from "../support/home.ts";
 import { scriptedOpencode } from "../support/opencode.ts";
 import { toolTurn } from "../support/turn.ts";
@@ -280,8 +282,12 @@ describe("what OpenCode's answer means", () => {
     };
   }
 
-  const ask = (paths: OpencodePaths) =>
-    opencodeHarness(paths)(openHome(freshHome()).settings).runJob({
+  const ask = (paths: OpencodePaths, groups?: ProcessGroups) =>
+    opencodeHarness(
+      paths,
+      undefined,
+      groups,
+    )(openHome(freshHome()).settings).runJob({
       instructions: "You are Bumbo.",
       message: "hello",
       tools: { url: "http://127.0.0.1:9/mcp", token: "made-up" },
@@ -294,6 +300,14 @@ describe("what OpenCode's answer means", () => {
     type: "text",
     sessionID: "ses_1",
     part: { type: "text", messageID, text },
+  });
+
+  test("the host's process groups are told of a turn's as it starts and as it ends", async () => {
+    const groups = notedGroups();
+
+    await ask(saying([part("msg_1", "Added.")]), groups);
+
+    expect(groups.told).toEqual(oneProgram(groups));
   });
 
   test("the reply is the words of the last message that has any", async () => {

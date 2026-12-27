@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { type Paths, pathsOf } from "../../src/cli/paths.ts";
 import { createHome } from "../../src/home/home.ts";
-import type { ServiceController } from "../../src/updater/port.ts";
+import type { ServiceController } from "../../src/host/port.ts";
 import { point } from "../../src/updater/start.ts";
 import { freshUpdate, type Update, writeUpdate } from "../../src/updater/update.ts";
 import { DANIEL } from "./daniel.ts";
@@ -93,6 +93,7 @@ export function fakeUnits(): FakeUnits {
         units.loaded.add(tag);
         units.started.push({ tag, from });
       },
+      ended: async () => {},
     },
   };
   return units;

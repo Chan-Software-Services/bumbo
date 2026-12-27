@@ -17,6 +17,7 @@ import { answeringChecks, start, texts } from "../support/bumbo.ts";
 import { fakeClock } from "../support/clock.ts";
 import { DANIEL } from "../support/daniel.ts";
 import { fakeGitHub } from "../support/github.ts";
+import { notedGroups, notedHost } from "../support/groups.ts";
 import { emptyDir, read, write } from "../support/home.ts";
 import { settled } from "../support/updater.ts";
 import { fakeUnits } from "../support/updates.ts";
@@ -88,7 +89,7 @@ async function bumbo(root: string, args: string[], given: Partial<Surroundings> 
     },
     harnessFactory: answeringChecks(() => fakeHarness()),
     clock: fakeClock(EIGHT),
-    // No test of these reaches the real GitHub or the real systemd.
+    // No test of these reaches the real GitHub or the real service manager.
     github: (await fakeGitHub()).url,
     service: fakeUnits().service,
     // The service is told to stop once its start is over.
@@ -107,7 +108,7 @@ describe("bumbo run", () => {
     const paths = pathsOf(emptyDir());
     mkdirSync(join(paths.turns, "turn-a1B2c3"), { recursive: true });
 
-    await pinnedHarness(paths, fakeClock(EIGHT)).removeTurnDirectories?.();
+    await pinnedHarness(paths, fakeClock(EIGHT), notedGroups()).removeTurnDirectories?.();
 
     expect(readdirSync(paths.turns)).toEqual([]);
   });
@@ -135,7 +136,7 @@ describe("bumbo run", () => {
     expect(door.calls.at(-1)?.name).toBe("close");
   });
 
-  it("says a login that failed, and exits non-zero for systemd to try again", async () => {
+  it("says a login that failed, and exits non-zero for the service manager to try again", async () => {
     const root = installed();
     const door = fakeDoor();
     door.failNext(1);
@@ -201,6 +202,19 @@ describe("bumbo run", () => {
       probe: "skipped",
       detail: "refused",
     });
+  });
+
+  it("kills what an earlier run left before it does anything else", async () => {
+    const root = installed();
+    rmSync(join(root, ".config/bumbo/secrets.env"));
+    const { host, asked } = notedHost();
+
+    const { code } = await bumbo(root, ["run"], { host });
+
+    expect(code).toBe(1);
+    expect(asked).toEqual([
+      { dir: join(root, "app/state/groups/run"), told: [{ said: "endLeft" }] },
+    ]);
   });
 
   it("names the secrets file and the key when the file is missing", async () => {
@@ -320,9 +334,7 @@ describe("bumbo todo import", () => {
 
     const { code, out, err } = await bumbo(root, ["todo", "import", HAND_KEPT]);
 
-    expect(err).toEqual([
-      "Bumbo is running; stop it first: sudo systemctl --user -M bumbo@ stop bumbo.service",
-    ]);
+    expect(err).toEqual(["Bumbo is running; stop it first: bumbo service stop"]);
     expect(out).toEqual([]);
     expect(code).toBe(1);
   });
@@ -359,6 +371,21 @@ describe("bumbo todo import", () => {
 
     expect(err).toEqual([USAGE]);
     expect(code).toBe(2);
+  });
+});
+
+describe("bumbo supervise", () => {
+  it("kills what an earlier start of it left before it does anything else", async () => {
+    const root = installed();
+    const { host, asked } = notedHost();
+
+    const { code } = await bumbo(root, ["supervise", "v0.2.0"], { host });
+
+    // There is no update to make.
+    expect(code).toBe(0);
+    expect(asked).toEqual([
+      { dir: join(root, "app/state/groups/supervise"), told: [{ said: "endLeft" }] },
+    ]);
   });
 });
 

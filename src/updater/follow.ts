@@ -2,7 +2,7 @@
 // said, and the update's supervisor unit is kept running, until it is checked or failed.
 import type { Paths } from "../cli/paths.ts";
 import type { Clock } from "../engine/clock.ts";
-import type { ServiceController } from "./port.ts";
+import type { ServiceController } from "../host/port.ts";
 import { pause, said } from "./start.ts";
 import { startUnlessLoaded, UnitUnseen } from "./unit.ts";
 import { readUpdate, type Step, type Update } from "./update.ts";

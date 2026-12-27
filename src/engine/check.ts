@@ -74,7 +74,7 @@ export async function answerOf(
   }
 }
 
-/** The kind of failure that kept the turn of `check` from answering, which the journal gets in full. */
+/** The kind of failure that kept the turn of `check` from answering, which the log gets in full. */
 export function failureOf(check: string, error: unknown): string {
   console.error(`The ${check}'s turn failed: ${(error as Error).message}`);
   return error instanceof HarnessError ? error.kind : "unavailable";

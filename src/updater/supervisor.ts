@@ -85,7 +85,7 @@ async function startService(start: Start): Promise<void> {
     if (await isActive(start)) return;
     await ask(start, "the start", (service, signal) => service.start(signal));
   } catch (error) {
-    start.host.log(`bumbo.service was not started: ${said(error)}`);
+    start.host.log(`the service was not started: ${said(error)}`);
   }
 }
 
