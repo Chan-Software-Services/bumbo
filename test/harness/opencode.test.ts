@@ -123,11 +123,18 @@ describe("the OpenCode adapter", () => {
     expect(opencode.offered().sort()).toEqual(names.sort());
   });
 
+  // Longer than the two seconds OpenCode itself waits for a tool server.
+  const LATE_MS = 3_000;
+
   test("leaves no process of a turn that takes too long", async () => {
     opencode.script({});
-    const request = await job("hello", 8_000);
+    // A turn waits at most a quarter of its time for its tools, here 6 s: late ones still come.
+    const request = await job("hello", 24_000);
 
-    const answer = opencode.harness.runJob(request);
+    const answer = opencode.harness.runJob({
+      ...request,
+      tools: await answeringLate(request.tools, LATE_MS),
+    });
     const timedOut = expect(answer).rejects.toMatchObject({ kind: "timeout" });
 
     let started: number[] = [];
@@ -141,19 +148,18 @@ describe("the OpenCode adapter", () => {
       )
       .toBeGreaterThanOrEqual(2);
     await timedOut;
+    // It was the model the turn waited on, which never answers.
+    expect(opencode.model.requests).toHaveLength(1);
     // A second is not always enough for them to go when the whole suite runs beside this.
     await expect.poll(() => started.flatMap(argv), { timeout: 8_000 }).toEqual([]);
     expect(readdirSync(opencode.paths.turns)).toEqual([]);
-  });
+  }, 60_000);
 
   const talk = async (message: string, resume?: string) => ({
     ...(await job(message)),
     conversationId: "thread-1",
     resume,
   });
-
-  // Longer than the two seconds OpenCode itself waits for a tool server.
-  const LATE_MS = 3_000;
 
   test("asks the model only once it has the tools of a server that answers late", async () => {
     const { access, names } = await toolTurn();
