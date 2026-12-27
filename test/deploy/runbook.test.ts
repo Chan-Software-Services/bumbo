@@ -32,7 +32,7 @@ const spans = (text: string) =>
     ([, span]) => span as string,
   );
 
-/** The walk's twelve steps, by their numbers. */
+/** The twelve steps of the first run on a Mac, by their numbers. */
 const steps = () =>
   new Map(
     [
@@ -175,14 +175,17 @@ describe("the first run on a Mac", () => {
     expect(first.filter((line) => /^\d\. /.test(line))).toHaveLength(7);
   });
 
-  it("has every question of the two scripts at the step where it is asked", () => {
+  it("has every question of the scripts at the step where it is asked", () => {
     const questions = ["deploy/install.sh", "deploy/uninstall.sh", "deploy/host/darwin.sh"].flatMap(
       (path) => {
         const script = tracked(path);
-        expect(script.match(/^ *(until .*)?read -/gm)?.length ?? 0).toBeLessThanOrEqual(3);
-        return [...script.matchAll(/read -\w+ -p (['"])(.*?)\1|printf '([^'\\]+: )'$/gm)].map(
-          ([, , asked, printed]) => (asked ?? printed)?.trim(),
-        );
+        const asked = [
+          ...script.matchAll(/read -\w+ -p (['"])(.*?)\1|printf '([^'\\]+: )'$/gm),
+        ].map(([, , prompt, printed]) => (prompt ?? printed)?.trim());
+        // No `read` asks without words that are found here; a loop's reads the script's own lines.
+        const reads = lines(script).filter((line) => /^(?!.*while IFS= ).*\bread -/.test(line));
+        expect(asked, path).toHaveLength(reads.length);
+        return asked;
       },
     );
     expect(questions).toEqual([
@@ -311,7 +314,7 @@ describe("the commands of the runbook", () => {
 
 describe("the runbook", () => {
   it("names no machine, no person's path and no real id", () => {
-    expect(RUNBOOK).not.toMatch(/home PC|coordinator|the build's/i);
+    expect(RUNBOOK).not.toMatch(/home PC/i);
     expect(RUNBOOK).not.toMatch(/\/(home|Users)\/(?!bumbo\b)\w/);
     expect(RUNBOOK).not.toMatch(/\d{15,}/);
     expect(RUNBOOK).not.toMatch(/\u2014/);

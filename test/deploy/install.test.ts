@@ -509,8 +509,7 @@ describe("deploy/install.sh --home", () => {
    * Runs step 3 with nobody there to answer, for a user that has a bot token and, if given, a home
    * with these settings.
    */
-  const stepAnswers = (archive: string, settings?: string) => {
-    const userHome = emptyDir();
+  const stepAnswers = (archive: string, settings?: string, userHome = emptyDir()) => {
     writeFileSync(join(userHome, "secrets.env"), "DISCORD_TOKEN=x\n", { mode: 0o600 });
     if (settings !== undefined) {
       mkdirSync(join(userHome, "home/settings"), { recursive: true });
@@ -582,6 +581,22 @@ describe("deploy/install.sh --home", () => {
     expect(readdirSync(home, { recursive: true })).toEqual(["settings", "settings/bumbo.json"]);
     expect(readFileSync(join(home, "settings/bumbo.json"), "utf8")).toBe("made-up settings");
     expect(readdirSync(userHome).sort()).toEqual(["home", "secrets.env"]);
+  });
+
+  it("goes on with the home it put in place when it is run again, and leaves it as it is", () => {
+    const archive = archiveOf();
+    const { userHome, home } = stepAnswers(archive);
+    writeFileSync(join(home, "since.md"), "written since\n");
+
+    const { stdout, stderr, status } = stepAnswers(archive, undefined, userHome);
+
+    expect({ stdout, stderr, status }).toEqual({
+      stdout: `--home was not used: a home is there already.\n${DONE.replace("done", "already done")}`,
+      stderr: "",
+      status: 0,
+    });
+    expect(git(home, "status", "--porcelain")).toBe("?? since.md\n");
+    expect(openHome(home).settings.zone).toBe("Etc/UTC");
   });
 
   it("unpacks none of the `._` files that a Mac's tar puts beside a file", () => {

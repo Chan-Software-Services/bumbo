@@ -71,16 +71,16 @@ This is the way on, where there is one:
 | 12      | A part is `not removed`                                                    | The removal goes on past it; run the same command again.                                                                   |
 | later   | An update by tap fails, does not end, or is rolled back                    | "When an update fails" and "An update that does not end" below.                                                            |
 
-### What this walk is the first to show
+### What this first run is the first to show
 
-Nothing before this walk has run on a Mac, so each of these is shown by it alone, or not even by it:
+Nothing before it has run on a Mac, so each of these is shown by it alone, or not even by it:
 
 - That the pinned Mac builds of Node, Claude Code and OpenCode run: steps 6 and 7 show it.
 - That an update may stop Bumbo hard, by `launchctl kill`, and that Bumbo then ends at its next start what a killed one left: only an update or a crash shows it.
 - That `caffeinate` keeps an idle Mac awake during an update: the first update shows it.
 - That a home moves to or from a real Mac: the first move shows it.
 
-An Intel Mac goes through the same walk; its two builds are pinned and have run nowhere in the team.
+An Intel Mac goes through the same steps; its two builds are pinned and have run nowhere in the team.
 
 ## The install
 
@@ -417,7 +417,8 @@ It switches, runs the self-check on the new harness and says whether it passed.
 `/bumbo status` shows where Bumbo stands at any time.
 
 Both harnesses use the Claude login of the user `bumbo`, so switching does not help when that login has ended.
-This says whether it has.
+On a Mac to which you gave a token of `claude setup-token`, Bumbo uses that token and no login: skip the commands here, and make a new token as "The Claude login on a Mac does not hold" below says.
+Everywhere else, this says whether the login has ended.
 On a Mac:
 
 ```sh
@@ -617,7 +618,9 @@ Let an update end first.
    ```
 
    It asks for the new bot token and for the Claude login, and takes your user id and zone from the archive.
-   When it says `--home was not used: a home is there already.`, a Bumbo has lived on this machine: take that one out as "Take Bumbo out again" below says, and run the command again.
+   When it stops, run the same command again.
+   It then says `--home was not used: a home is there already.` and goes on, since it has the archive's home from the run before.
+   When it says so on the very first run, a Bumbo has lived on this machine, and the install goes on with that one's home: stop it with Control-C, take that Bumbo out as "Take Bumbo out again" below says, and run the command again.
 
 8. Once the new Bumbo has posted its first brief, take the old one out, from a clone on the old machine:
 
