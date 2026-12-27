@@ -32,6 +32,9 @@ import { scriptedOpencode } from "../support/opencode.ts";
 import { toolTurn } from "../support/turn.ts";
 import { fakeUnits } from "../support/updates.ts";
 
+// Each test starts the real OpenCode, some of them more than once, and a turn may take 60 seconds.
+vi.setConfig({ testTimeout: 120_000 });
+
 harnessContract("OpenCode", scriptedOpencode);
 
 /** The processes this one has started, and those they have: no other process is looked into. */
