@@ -9,7 +9,7 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 
 name="bumbo-macos-$$"
-run=/Users/owner/bumbo/test/macos/whole-install.ts
+parts=/Users/owner/bumbo/test/macos/whole-install.ts
 node=/opt/stand-in/node/bin/node
 work="$(mktemp -d)"
 
@@ -32,7 +32,7 @@ mac() {
   shift 2
   docker run --detach --name "$container" "$name" >/dev/null
   if [[ "$part" == home ]]; then docker cp --quiet "$work/home.tar.gz" "$container:/home.tar.gz"; fi
-  if ! docker exec --env "BUMBO_PART=$part" "$container" "$node" "$@" "$run"; then
+  if ! docker exec --env "BUMBO_PART=$part" "$container" "$node" "$@" "$parts"; then
     echo "--- what launchd said, and the end of the service's logs"
     docker logs "$container" 2>&1 | tail -n 40
     docker exec "$container" /bin/sh -c 'tail -n 40 /Library/Logs/Bumbo/*.log' || true

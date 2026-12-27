@@ -22,14 +22,28 @@ interface Ran {
   said: string;
 }
 
+/** How long one program may take, in ms, so that a run that hangs still shows what it said. */
+const LONGEST = 10 * 60_000;
+
 function run(command: string, ...args: string[]): Ran {
   const { status, stdout, error } = spawnSync(
     "/bin/bash",
     ["-c", 'exec "$@" 2>&1', "bash", command, ...args],
-    { cwd: CHECKOUT, encoding: "utf8", maxBuffer: 1 << 28 },
+    {
+      cwd: CHECKOUT,
+      encoding: "utf8",
+      maxBuffer: 1 << 28,
+      timeout: LONGEST,
+      killSignal: "SIGKILL",
+    },
   );
-  if (error) throw error;
+  if (error) throw new Error(`${command} ${args.join(" ")}: ${error.message}\n${stdout}`);
   return { code: status, said: stdout };
+}
+
+/** That an install found each of its five steps with a line of its own already done. */
+function assertAllAlreadyDone(said: string): void {
+  assert.equal(said.match(/^\d\. .*: already done$/gm)?.length, 5, said);
 }
 
 /** Runs a program that has to succeed, and returns what it said. */
@@ -249,11 +263,12 @@ if (process.env.BUMBO_PART === "mac") {
     const { code, said } = deploy("install", "--ci");
     console.log(said);
     assert.equal(code, 0, said);
-    assert.match(ok("/usr/bin/id", "bumbo"), /^uid=6\d\d\(bumbo\) gid=6\d\d\(bumbo\)/);
+    assert.match(ok("/usr/bin/id", "bumbo"), /^uid=600\(bumbo\) gid=600\(bumbo\)/);
     const record = ok("dscl", ".", "-read", "/Users/bumbo");
     assert.match(record, /NFSHomeDirectory: \/Users\/bumbo\n/);
     assert.match(record, /IsHidden: 1\n/);
     assert.match(record, /UserShell: \/bin\/bash\n/);
+    assert.match(record, /Password: \*\n/);
 
     assert.equal(release(), `ci-${short()}`);
     ok(
@@ -300,7 +315,7 @@ if (process.env.BUMBO_PART === "mac") {
     const before = everything({ times: true });
     const { code, said } = deploy("install", "--ci");
     assert.equal(code, 0, said);
-    assert.equal(said.match(/^\d\. .*: already done$/gm)?.length, 5, said);
+    assertAllAlreadyDone(said);
     assert.deepEqual(changes(before, everything({ times: true })), []);
   });
 
@@ -454,11 +469,17 @@ if (process.env.BUMBO_PART === "mac") {
     assert.match(said, /\nBumbo is off this host\.\s*$/);
     const files = ok("tar", "-tzf", "/home.tar.gz").split("\n");
     assert.ok(files.includes("home/.git/HEAD") && files.includes("home/settings/bumbo.json"));
+    assert.match(mode("/home.tar.gz"), /^600 owner:/);
     assert.deepEqual(
       leftBehind(clean).filter((line) => !line.startsWith("+ /home.tar.gz ")),
       [],
     );
-    assert.match(deploy("uninstall", "--yes").said, /already gone/);
+
+    const gone = everything({ times: true });
+    const again = deploy("uninstall", "--yes");
+    assert.equal(again.code, 0, again.said);
+    assert.match(again.said, /already gone/);
+    assert.deepEqual(changes(gone, everything({ times: true })), []);
   });
 
   for (const step of [1, 2, 3, 4, 5, 6, 7]) {
@@ -475,7 +496,7 @@ if (process.env.BUMBO_PART === "mac") {
       bumboOk("doctor");
       const again = deploy("install", "--ci");
       assert.equal(again.code, 0, again.said);
-      assert.equal(again.said.match(/^\d\. .*: already done$/gm)?.length, 5, again.said);
+      assertAllAlreadyDone(again.said);
       const last = deploy("uninstall", "--delete-home", "--yes");
       assert.equal(last.code, 0, last.said);
       assert.deepEqual(leftBehind(before), []);

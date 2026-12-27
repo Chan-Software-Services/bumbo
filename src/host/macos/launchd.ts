@@ -28,7 +28,7 @@ const COMMANDS = {
 
 /** What `launchctl print` exits with for a job that is not loaded. */
 const NOT_LOADED = 113;
-/** What `sudo` exits with for a command that it does not run. */
+/** What `sudo` exits with for a command that it does not run, and `launchctl` for one that is not permitted. */
 const REFUSED = 1;
 const LOOK_EVERY_MS = 500;
 /** 10 seconds of looks. */

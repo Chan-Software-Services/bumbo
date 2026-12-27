@@ -6,7 +6,14 @@ if [ "$*" = +%s ]; then exec "$real" +%s; fi
 [ $# = 5 ] && [ "$1 $2" = '-j -f' ] || exit 64
 case "$3" in
   %s) given="@$4" ;;
-  '%a %b %e %H:%M:%S %Y') given="$4" ;;
+  '%a %b %e %H:%M:%S %Y')
+    given="$4"
+    # The real one here reads a time in any form, and a Mac's only in the format.
+    if [ "$("$real" -d "$given" "+$3")" != "$given" ]; then
+      echo "Failed conversion of \`\`$given'' using format \`\`$3''" >&2
+      exit 1
+    fi
+    ;;
   *) exit 64 ;;
 esac
 case "$5" in

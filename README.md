@@ -26,7 +26,7 @@ npm run check
 `check` runs the typecheck (`npm run typecheck`), Biome (`npm run lint`), the no-records check (`npm run check:no-records`), the check on names (`npm run check:ports`) and the tests (`npm test`).
 `check:ports` refuses the name of a system, such as `systemd` or `launchctl`, in `src/`, `bin/`, `scripts/` or either deploy script, in a comment too: what is one system's own belongs in its adapter under `src/host/`, or in its file of `deploy/host/` ([ADR 0010](docs/adr/0010-host-and-door-are-ports.md)).
 CI runs the same on every push and pull request, with `shellcheck deploy/install.sh deploy/uninstall.sh deploy/host/*.sh test/macos/*.sh` before it, and in a second job it runs the install itself on the runner, as `sudo ./deploy/install.sh --ci`, and then the removal.
-In a third job it runs [`test/macos/run.sh`](test/macos/run.sh): the install, the service, two updates and the removal of a Mac, in a Linux container whose programs answer as Apple's manual pages say, since no job runs on macOS.
+In a third job it runs [`test/macos/run.sh`](test/macos/run.sh): the install, the service, its updates and the removal of a Mac, in a Linux container whose programs answer as Apple's manual pages say, since no job runs on macOS.
 It needs only Docker, so it runs the same way on your machine, and says what the manuals say, not what a Mac does.
 The tests download the OpenCode release pinned in [`deploy/pins.json`](deploy/pins.json) into `~/.cache/bumbo/` when it is not there yet, or when the binary there is no longer the one that was unpacked.
 

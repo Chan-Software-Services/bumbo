@@ -1,6 +1,6 @@
 #!/bin/sh
 # Makes a repository of the files that were copied in, as `owner`: a commit whose pins hold the sum
-# of the Mac's Node that this container has, and the two made-up releases that it is updated to.
+# of the Mac's Node that this container has, and a tag for each made-up release that it is updated to.
 set -eu
 
 if [ "$(id -u)" = 0 ]; then
