@@ -94,7 +94,7 @@ function secret(file: string, key: string): string {
 /**
  * Puts what the secrets file sets into this process's environment, where a harness finds a login of
  * its own. What the environment has already stays, and of a name set twice the last value counts, as
- * with systemd, which may have read the file before.
+ * with the service manager, which may have read the file before.
  */
 function takeSecrets(file: string): void {
   const values = Object.fromEntries(assignments(file) ?? []);
