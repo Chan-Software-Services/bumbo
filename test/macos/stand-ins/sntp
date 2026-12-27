@@ -1,0 +1,7 @@
+#!/bin/sh
+# sntp(1): the forms `<server>` and `-t <seconds> <server>`. It asks no server, and says what one
+# says to a Mac whose clock is right.
+case "$*" in
+  time.apple.com | '-t 4 time.apple.com') echo '+0.012345 +/- 0.004000 time.apple.com 17.253.4.125' ;;
+  *) exit 64 ;;
+esac

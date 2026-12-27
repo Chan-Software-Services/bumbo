@@ -1,0 +1,4 @@
+#!/bin/sh
+# sysctl(8): the form `-n <name>`, for the name that says whether the processor is Apple's.
+[ "$*" = '-n hw.optional.arm64' ] || exit 64
+echo 1

@@ -1,0 +1,15 @@
+#!/bin/sh
+# date(1), in its BSD forms: `+%s`, and `-j -f <format> <time> +<format>`, which reads a time and
+# sets no clock.
+real=/opt/stand-in/ubuntu/date
+if [ "$*" = +%s ]; then exec "$real" +%s; fi
+[ $# = 5 ] && [ "$1 $2" = '-j -f' ] || exit 64
+case "$3" in
+  %s) given="@$4" ;;
+  '%a %b %e %H:%M:%S %Y') given="$4" ;;
+  *) exit 64 ;;
+esac
+case "$5" in
+  +%s | +%Y-%m-%dT%H:%M:%S) exec "$real" -d "$given" "$5" ;;
+  *) exit 64 ;;
+esac

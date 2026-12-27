@@ -1,0 +1,140 @@
+#!/usr/bin/python3 -IB
+"""dscl(1): the forms `. -list <path> [<key>]`, `. -read <path>`, `. -create <path> [<key> <value>]`
+and `. -delete <path>`, for the users and the groups of this Mac.
+
+A record that has its ids is a real user or group of the container's. One that does not have them
+yet, as a run that was cut short leaves it, is kept in a file of this program's own.
+"""
+
+import json
+import os
+import re
+import sys
+
+KEPT = "/var/db/dslocal/records.json"
+FILES = {"Users": "/etc/passwd", "Groups": "/etc/group"}
+KEYS = {
+    "Users": {"UniqueID", "PrimaryGroupID", "UserShell", "NFSHomeDirectory", "IsHidden", "Password", "RealName"},
+    "Groups": {"PrimaryGroupID", "Password", "RealName"},
+}
+LISTED = {"UniqueID", "PrimaryGroupID"}
+
+
+def fail(code, words):
+    print(words, file=sys.stderr)
+    sys.exit(code)
+
+
+def replace(path, text):
+    with open(f"{path}.new", "w") as file:
+        file.write(text)
+    os.chmod(f"{path}.new", 0o644)
+    os.rename(f"{path}.new", path)
+
+
+def kept():
+    try:
+        with open(KEPT) as file:
+            return json.load(file)
+    except FileNotFoundError:
+        return {"Users": {}, "Groups": {}}
+
+
+def system(kind):
+    """The records that the container's own file has."""
+    records = {}
+    with open(FILES[kind]) as file:
+        for line in file.read().splitlines():
+            parts = line.split(":")
+            if kind == "Users":
+                name, _, uid, gid, real, home, shell = parts
+                records[name] = {
+                    "UniqueID": uid, "PrimaryGroupID": gid, "RealName": real or name,
+                    "NFSHomeDirectory": home, "UserShell": shell,
+                }
+            else:
+                records[parts[0]] = {"PrimaryGroupID": parts[2]}
+    return records
+
+
+def as_line(kind, name, record):
+    if kind == "Groups":
+        return f"{name}:*:{record['PrimaryGroupID']}:" if "PrimaryGroupID" in record else None
+    if "UniqueID" not in record or "PrimaryGroupID" not in record:
+        return None
+    home = record.get("NFSHomeDirectory", "/var/empty")
+    shell = record.get("UserShell", "/usr/bin/false")
+    return f"{name}:*:{record['UniqueID']}:{record['PrimaryGroupID']}::{home}:{shell}"
+
+
+def keep(records, kind, name):
+    """Writes the records, and the one that changed to the container's own file."""
+    with open(FILES[kind]) as file:
+        lines = [line for line in file.read().splitlines() if not line.startswith(f"{name}:")]
+    line = as_line(kind, name, records[kind].get(name, {}))
+    if line:
+        lines.append(line)
+    replace(FILES[kind], "".join(f"{line}\n" for line in lines))
+    if records["Users"] or records["Groups"]:
+        replace(KEPT, json.dumps(records))
+    elif os.path.exists(KEPT):
+        os.remove(KEPT)
+
+
+def shown(kind, name, record):
+    said = {
+        "AppleMetaNodeLocation": "/Local/Default",
+        "RecordName": name,
+        "RecordType": f"dsRecTypeStandard:{kind}",
+        **record,
+    }
+    for key, value in sorted(said.items()):
+        # An attribute that is not one of the standard ones is told with its kind before it.
+        key = f"dsAttrTypeNative:{key}" if key == "IsHidden" else key
+        print(f"{key}:\n {value}" if " " in value else f"{key}: {value}")
+
+
+def main(args):
+    if len(args) < 3 or args[0] != ".":
+        sys.exit(64)
+    form, path, rest = args[1], args[2], args[3:]
+    match = re.fullmatch(r"/(Users|Groups)(?:/([A-Za-z0-9._-]+))?", path)
+    if not match or (form == "-list") != (match[2] is None):
+        sys.exit(64)
+    kind, name = match[1], match[2]
+    own = kept()
+    records = {**system(kind), **own[kind]}
+
+    if form == "-list" and len(rest) <= 1:
+        if rest and rest[0] not in LISTED & KEYS[kind]:
+            sys.exit(64)
+        for each, record in records.items():
+            if not rest:
+                print(each)
+            elif rest[0] in record:
+                print(f"{each:<24} {record[rest[0]]}")
+    elif form == "-read" and not rest:
+        if name not in records:
+            fail(56, "<dscl_cmd> DS Error: -14136 (eDSRecordNotFound)")
+        shown(kind, name, records[name])
+    elif form == "-create" and len(rest) in (0, 2):
+        if rest and rest[0] not in KEYS[kind]:
+            sys.exit(64)
+        if os.geteuid() != 0:
+            fail(40, "<main> attribute status: eDSPermissionError\n<dscl_cmd> DS Error: -14120 (eDSPermissionError)")
+        record = own[kind].setdefault(name, dict(records.get(name, {})))
+        if rest:
+            record[rest[0]] = rest[1]
+        keep(own, kind, name)
+    elif form == "-delete" and not rest:
+        if os.geteuid() != 0:
+            fail(40, "<main> delete status: eDSPermissionError\n<dscl_cmd> DS Error: -14120 (eDSPermissionError)")
+        if name not in records:
+            fail(56, "<main> delete status: eDSRecordNotFound\n<dscl_cmd> DS Error: -14136 (eDSRecordNotFound)")
+        own[kind].pop(name, None)
+        keep(own, kind, name)
+    else:
+        sys.exit(64)
+
+
+main(sys.argv[1:])

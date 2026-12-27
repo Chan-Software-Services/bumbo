@@ -1,0 +1,248 @@
+#!/usr/bin/python3 -IB
+"""launchd(8), as launchd.plist(5) and launchctl(1) say it keeps the jobs of its system domain.
+
+It is the container's first process, so a job is its child, as on a Mac, and it ends the wait of
+every process that has lost its parent. Of a job's file it takes only the keys below: another one
+is refused, so that nothing here is left out in silence.
+"""
+
+import json
+import os
+import plistlib
+import pwd
+import selectors
+import signal
+import socket
+import stat
+import struct
+import sys
+import time
+
+SOCKET = "/run/launchd.sock"
+KEYS = {
+    "Label": str, "ProgramArguments": list, "UserName": str, "WorkingDirectory": str,
+    "EnvironmentVariables": dict, "KeepAlive": bool, "ThrottleInterval": int, "ExitTimeOut": int,
+    "StandardOutPath": str, "StandardErrorPath": str,
+}
+# How long `bootout` waits for the job before it says that the job is still on its way out.
+PATIENCE = 2
+REFUSED = (5, "Bootstrap failed: 5: Input/output error")
+
+jobs = {}
+
+
+def note(words):
+    print(f"launchd: {words}", file=sys.stderr, flush=True)
+
+
+class Job:
+    def __init__(self, plist):
+        self.plist = plist
+        self.label = plist["Label"]
+        self.pid = None
+        self.runs = 0
+        self.start_at = time.monotonic()
+        self.kill_at = None
+        self.leaving = False
+        self.waiting = []
+
+    def start(self):
+        now = time.monotonic()
+        self.start_at = None
+        self.next_start = now + self.plist["ThrottleInterval"]
+        self.runs += 1
+        self.pid = os.fork()
+        if self.pid == 0:
+            try:
+                self.become()
+            except BaseException as error:
+                os.write(2, f"launchd: {self.label} cannot start: {error}\n".encode())
+            os._exit(78)
+        note(f"{self.label} started as {self.pid}")
+
+    def become(self):
+        signal.set_wakeup_fd(-1)
+        for each in (signal.SIGCHLD, signal.SIGTERM, signal.SIGINT, signal.SIGPIPE):
+            signal.signal(each, signal.SIG_DFL)
+        os.setsid()
+        user = pwd.getpwnam(self.plist["UserName"])
+        os.initgroups(user.pw_name, user.pw_gid)
+        os.setgid(user.pw_gid)
+        os.setuid(user.pw_uid)
+        os.umask(0o022)
+        os.chdir(self.plist["WorkingDirectory"])
+        append = os.O_WRONLY | os.O_CREAT | os.O_APPEND
+        given = os.open("/dev/null", os.O_RDONLY)
+        out = os.open(self.plist["StandardOutPath"], append, 0o644)
+        err = os.open(self.plist["StandardErrorPath"], append, 0o644)
+        for number, file in enumerate((given, out, err)):
+            os.dup2(file, number)
+        program = self.plist["ProgramArguments"]
+        os.execve(program[0], program, self.plist["EnvironmentVariables"])
+
+    def ended(self, status):
+        note(f"{self.label} ended with {os.waitstatus_to_exitcode(status)}")
+        # What is left of the job's own process group goes with it. A group that a program of the
+        # job's made for itself is no longer the job's, and stays.
+        try:
+            os.killpg(self.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        self.pid = None
+        self.kill_at = None
+        if self.leaving:
+            self.leave()
+        else:
+            self.start_at = max(time.monotonic(), self.next_start)
+
+    def leave(self):
+        del jobs[self.label]
+        for reply, _ in self.waiting:
+            reply(0)
+        note(f"{self.label} is unloaded")
+
+    def boot_out(self, reply):
+        now = time.monotonic()
+        self.waiting.append((reply, now + PATIENCE))
+        if self.leaving:
+            return
+        self.leaving = True
+        self.start_at = None
+        if self.pid is None:
+            self.leave()
+        else:
+            self.kill_at = now + self.plist["ExitTimeOut"]
+            os.kill(self.pid, signal.SIGTERM)
+
+    def next_look(self):
+        times = [self.start_at, self.kill_at, *(until for _, until in self.waiting)]
+        return min((at for at in times if at is not None), default=None)
+
+    def look(self):
+        now = time.monotonic()
+        if self.start_at is not None and self.start_at <= now:
+            self.start()
+        if self.kill_at is not None and self.kill_at <= now:
+            self.kill_at = None
+            os.kill(self.pid, signal.SIGKILL)
+        for waiter in [each for each in self.waiting if each[1] <= now]:
+            self.waiting.remove(waiter)
+            waiter[0](36, "Boot-out failed: 36: Operation now in progress")
+
+
+def read_plist(path):
+    """The job of a file, or None with the reason in the log, as a Mac's launchctl gives none."""
+    try:
+        found = os.lstat(path)
+        if not stat.S_ISREG(found.st_mode) or found.st_uid != 0 or found.st_mode & 0o022:
+            raise ValueError("it is not a file that only root may write")
+        with open(path, "rb") as file:
+            plist = plistlib.load(file)
+        if set(plist) != set(KEYS):
+            raise ValueError(f"its keys are not the known ones: {set(plist) ^ set(KEYS)}")
+        for key, kind in KEYS.items():
+            if type(plist[key]) is not kind:
+                raise ValueError(f"{key} is no {kind.__name__}")
+        if plist["KeepAlive"] is not True:
+            raise ValueError("KeepAlive is not true")
+        pwd.getpwnam(plist["UserName"])
+        return plist
+    except Exception as error:
+        note(f"{path} is refused: {error}")
+        return None
+
+
+def answer(args, uid, reply):
+    form, target = args[0], args[-1]
+    label = target.removeprefix("system/")
+    job = jobs.get(label)
+    if form == "print":
+        if target == "system":
+            reply(0, "system = {\n" + "".join(f"\t{each}\n" for each in jobs) + "}")
+        elif job:
+            state = "running" if job.pid else "spawn scheduled"
+            reply(0, f"{target} = {{\n\tstate = {state}\n\truns = {job.runs}\n\tpid = {job.pid or 0}\n}}")
+        else:
+            reply(113, f'Bad request.\nCould not find service "{label}" in domain for system')
+    elif uid != 0:
+        reply(1, "Operation not permitted")
+    elif form == "enable":
+        reply(0)
+    elif form == "bootstrap":
+        plist = read_plist(target)
+        if plist is None or plist["Label"] in jobs:
+            reply(*REFUSED)
+        else:
+            jobs[plist["Label"]] = Job(plist)
+            note(f"{plist['Label']} is loaded")
+            reply(0)
+    elif form == "bootout":
+        job.boot_out(reply) if job else reply(3, "Boot-out failed: 3: No such process")
+    elif form == "kill":
+        if job and job.pid:
+            os.kill(job.pid, signal.SIGKILL)
+            reply(0)
+        else:
+            reply(3, "Could not kill service: 3: No such process")
+
+
+def serve(connection):
+    connection.settimeout(2)
+    args = json.loads(connection.makefile().readline())
+    size = struct.calcsize("3i")
+    _, uid, _ = struct.unpack("3i", connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, size))
+
+    def reply(code, says=""):
+        try:
+            connection.sendall(json.dumps({"code": code, "says": says}).encode() + b"\n")
+        except OSError:
+            pass  # Whoever asked has ended: the job's own program may ask for its end.
+        connection.close()
+
+    answer(args, uid, reply)
+
+
+def reap():
+    while True:
+        try:
+            pid, status = os.waitpid(-1, os.WNOHANG)
+        except ChildProcessError:
+            return
+        if pid == 0:
+            return
+        for job in list(jobs.values()):
+            if job.pid == pid:
+                job.ended(status)
+
+
+def main():
+    woken, waker = os.pipe()
+    os.set_blocking(woken, False)
+    os.set_blocking(waker, False)
+    signal.set_wakeup_fd(waker)
+    signal.signal(signal.SIGCHLD, lambda *_: None)
+    for each in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(each, lambda *_: sys.exit(0))
+    listener = socket.socket(socket.AF_UNIX)
+    listener.bind(SOCKET)
+    os.chmod(SOCKET, 0o666)
+    listener.listen()
+    selector = selectors.DefaultSelector()
+    selector.register(listener, selectors.EVENT_READ)
+    selector.register(woken, selectors.EVENT_READ)
+    while True:
+        looks = [at for job in jobs.values() if (at := job.next_look()) is not None]
+        for key, _ in selector.select(max(0, min(looks) - time.monotonic()) if looks else None):
+            if key.fileobj is listener:
+                try:
+                    serve(listener.accept()[0])
+                except (OSError, ValueError) as error:
+                    note(f"a question was not understood: {error}")
+            else:
+                os.read(woken, 512)
+        reap()
+        for job in list(jobs.values()):
+            job.look()
+
+
+main()
