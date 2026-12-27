@@ -5,11 +5,12 @@ import {
   readdirSync,
   readFileSync,
   readlinkSync,
+  rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { commit, git } from "../../src/home/git.ts";
@@ -35,6 +36,9 @@ function untaggedCheckout(): string {
   commit(dir, "a made-up commit", ["deploy/install.sh", ".nvmrc"]);
   return dir;
 }
+
+const USAGE =
+  "Usage: sudo ./deploy/install.sh [--import <file> | --home <archive>] [--ci] [--check]\n";
 
 // Nothing of a git hook's is in the environment of what runs here.
 const env = Object.fromEntries(
@@ -467,7 +471,7 @@ describe("deploy/install.sh on a failure", () => {
     const answers = scriptFunctions().find((body) => body.startsWith("step_answers()")) ?? "";
     const { stdout, stderr, status } = stopIn(
       [
-        `SECRETS='${join(emptyDir(), "secrets.env")}' SETTINGS=/dev/null ci=false`,
+        `SECRETS='${join(emptyDir(), "secrets.env")}' SETTINGS=/dev/null ci=false archive=`,
         "TOKEN_PROMPT='Bot token:'",
         "as_bumbo() { cat >/dev/null; return 4; }",
         answers,
@@ -486,6 +490,120 @@ describe("deploy/install.sh on a failure", () => {
     const { stderr } = stopIn(`source '${host}'\nstep_answers() { in_host; }`);
 
     expect(stderr).toBe("Stopped at step 3, line 2 of plan9.sh: false\nThe way on.\n");
+  });
+});
+
+describe("deploy/install.sh --home", () => {
+  /** An archive of a made-up home, once `change` was made to it. */
+  const archiveOf = (change: (home: string) => void = () => {}) => {
+    const old = emptyDir();
+    const home = join(old, "home");
+    createHome(home, { soul: "You are Bumbo, a made-up voice.\n", settings: { zone: "Etc/UTC" } });
+    change(home);
+    const archive = join(old, "a-home.tar.gz");
+    execFileSync("tar", ["-czf", archive, "-C", old, "home"]);
+    return archive;
+  };
+
+  /**
+   * Runs step 3 with nobody there to answer, for a user that has a bot token and, if given, a home
+   * with these settings.
+   */
+  const stepAnswers = (archive: string, settings?: string) => {
+    const userHome = emptyDir();
+    writeFileSync(join(userHome, "secrets.env"), "DISCORD_TOKEN=x\n", { mode: 0o600 });
+    if (settings !== undefined) {
+      mkdirSync(join(userHome, "home/settings"), { recursive: true });
+      writeFileSync(join(userHome, "home/settings/bumbo.json"), settings);
+    }
+    const ran = shell(
+      [
+        SOURCE_LINUX,
+        ...scriptFunctions(),
+        'as_bumbo() { HOME="$user_home" bash -eu -o pipefail -c "$(declare -f "$1")"$\'\\n\'\'"$@"\' "$1" "$@"; }',
+        'BUMBO_HOME="$user_home"',
+        "step_answers",
+      ],
+      {
+        user_home: userHome,
+        SECRETS: join(userHome, "secrets.env"),
+        SETTINGS: join(userHome, "home/settings/bumbo.json"),
+        ci: "false",
+        archive,
+      },
+    );
+    return { ...ran, userHome, home: join(userHome, "home") };
+  };
+  const DONE = "3. The bot token, Daniel's user id and the zone: done\n";
+
+  it("puts the archive's home in place, and asks for nothing that its settings hold", () => {
+    const { stdout, stderr, status, userHome, home } = stepAnswers(archiveOf());
+
+    expect({ stdout, stderr, status }).toEqual({ stdout: DONE, stderr: "", status: 0 });
+    expect(openHome(home).settings.zone).toBe("Etc/UTC");
+    expect(git(home, "log", "--format=%s").trim()).toBe("home: create");
+    expect(git(home, "status", "--porcelain")).toBe("");
+    expect(readdirSync(userHome).sort()).toEqual(["home", "secrets.env"]);
+  });
+
+  it.each([
+    [".git", "home/.git"],
+    ["settings/bumbo.json", "home/settings/bumbo.json"],
+  ])("puts nothing in place of an archive whose home has no %s, and says so", (path, missing) => {
+    const archive = archiveOf((home) => rmSync(join(home, path), { recursive: true }));
+
+    const { stdout, stderr, status, userHome } = stepAnswers(archive);
+
+    expect({ stdout, status }).toEqual({ stdout: "", status: 1 });
+    expect(stderr).toBe(
+      `The archive holds no ${missing}.\n--home: ${archive} is no archive of a home, and nothing of it was put in place.\n`,
+    );
+    expect(readdirSync(userHome)).toEqual(["secrets.env"]);
+  });
+
+  it("puts nothing in place of an archive that was cut short", () => {
+    const archive = archiveOf();
+    writeFileSync(archive, readFileSync(archive).subarray(0, -200));
+
+    const { stderr, status, userHome } = stepAnswers(archive);
+
+    expect(stderr).toContain(`--home: ${archive} is no archive of a home`);
+    expect(status).toBe(1);
+    expect(readdirSync(userHome)).toEqual(["secrets.env"]);
+  });
+
+  it("leaves a home alone that is there already, and says that the archive was not used", () => {
+    const { stdout, status, home, userHome } = stepAnswers(archiveOf(), "made-up settings");
+
+    expect(stdout).toBe(
+      `--home was not used: a home is there already.\n${DONE.replace("done", "already done")}`,
+    );
+    expect(status).toBe(0);
+    expect(readdirSync(home, { recursive: true })).toEqual(["settings", "settings/bumbo.json"]);
+    expect(readFileSync(join(home, "settings/bumbo.json"), "utf8")).toBe("made-up settings");
+    expect(readdirSync(userHome).sort()).toEqual(["home", "secrets.env"]);
+  });
+
+  it("unpacks none of the `._` files that a Mac's tar puts beside a file", () => {
+    const beside = [
+      "._INDEX.md",
+      "settings/._bumbo.json",
+      ".git/._HEAD",
+      ".git/refs/heads/._main",
+      ".git/objects/._pack",
+    ];
+    const archive = archiveOf((home) => {
+      for (const path of beside) writeFileSync(join(home, path), "a made-up attribute");
+    });
+
+    const { stderr, status, home } = stepAnswers(archive);
+
+    expect({ stderr, status }).toEqual({ stderr: "", status: 0 });
+    const names = readdirSync(home, { recursive: true, encoding: "utf8" });
+    expect(names.filter((name) => basename(name).startsWith("._"))).toEqual([]);
+    expect(names).toContain(".git/refs/heads/main");
+    execFileSync("git", ["-C", home, "fsck", "--strict"], { env, stdio: "pipe" });
+    expect(git(home, "status", "--porcelain")).toBe("");
   });
 });
 
@@ -800,8 +918,21 @@ describe.skipIf(process.getuid?.() === 0)("deploy/install.sh", () => {
   it("answers an option it does not know with its usage", () => {
     const { status, stderr } = install(untaggedCheckout(), ["--force"]);
 
-    expect(stderr).toContain("Usage: sudo ./deploy/install.sh [--import <file>] [--ci]");
+    expect(stderr).toBe(USAGE);
     expect(status).toBe(2);
+  });
+
+  it.each([
+    [["--home"]],
+    [["--home", ""]],
+    [["--home", "a-home.tar.gz", "--import", "a-list.md"]],
+    [["--import", "a-list.md", "--home", "a-home.tar.gz"]],
+  ])("answers %j with its usage", (args) => {
+    expect(install(untaggedCheckout(), args)).toMatchObject({
+      stdout: "",
+      stderr: USAGE,
+      status: 2,
+    });
   });
 });
 

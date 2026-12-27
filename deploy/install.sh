@@ -10,6 +10,7 @@
 # it points `current` at it. An update to HEAD's own tag that begins while the install builds uses
 # the same `releases/<name>.partial`, so either build can break the other.
 #
+# With `--home` it takes the home of another host from an archive, where this one has none yet.
 # With `--check` it says of each thing it needs of the host whether it is there, and changes nothing.
 #
 # It is the same on every system it installs on, and names none: what is one system's own is in that
@@ -25,7 +26,7 @@
 # script but its arguments and its stdin.
 set -euo pipefail
 
-USAGE='Usage: sudo ./deploy/install.sh [--import <file>] [--ci] [--check]'
+USAGE='Usage: sudo ./deploy/install.sh [--import <file> | --home <archive>] [--ci] [--check]'
 
 fail() {
   echo "$1" >&2
@@ -35,6 +36,7 @@ fail() {
 ci=false
 check=false
 import=''
+archive=''
 while (($# > 0)); do
   case "$1" in
     --ci)
@@ -45,12 +47,12 @@ while (($# > 0)); do
       check=true
       shift
       ;;
-    --import)
-      if (($# < 2)); then
+    --import | --home)
+      if [[ -z "${2:-}" ]]; then
         echo "$USAGE" >&2
         exit 2
       fi
-      import="$2"
+      if [[ "$1" == --home ]]; then archive="$2"; else import="$2"; fi
       shift 2
       ;;
     *)
@@ -59,6 +61,11 @@ while (($# > 0)); do
       ;;
   esac
 done
+# An import fills a list that nothing has filled yet, and a home that comes from an archive has its own.
+if [[ -n "$import" && -n "$archive" ]]; then
+  echo "$USAGE" >&2
+  exit 2
+fi
 
 # Prints where this system's own file is, or would be.
 host_file() {
@@ -172,6 +179,10 @@ need_ready_host
 if [[ -n "$import" ]]; then
   [[ -f "$import" ]] || fail "--import: $import is no file."
   import="$(realpath "$import")"
+fi
+if [[ -n "$archive" ]]; then
+  [[ -f "$archive" ]] || fail "--home: $archive is no file."
+  archive="$(realpath "$archive")"
 fi
 
 # The Node every release runs on: `.nvmrc` names it, and `deploy/pins.json` holds its tarball's sum.
@@ -305,6 +316,26 @@ bumbo_point() {
   chmod 700 "$app/state"
 }
 
+# Puts the home of the archive on its stdin in place, once it is seen to be one. No name that starts
+# with `._` is unpacked: some `tar`s put a file's attributes into such a file beside it, and
+# one among the refs of `.git` would harm the records' history.
+bumbo_fill_home() {
+  local part whole=true
+  work="$HOME/home.partial"
+  rm -rf "$work"
+  trap 'rm -rf "$work"' EXIT
+  mkdir "$work"
+  tar -xzf - -C "$work" --exclude '._*'
+  for part in home/.git home/settings/bumbo.json; do
+    if [[ ! -e "$work/$part" ]]; then
+      echo "The archive holds no $part." >&2
+      whole=false
+    fi
+  done
+  "$whole"
+  mv "$work/home" "$HOME/home"
+}
+
 # Makes the home, or leaves the one that is there, and says which: "written" or "already there".
 bumbo_home() {
   local release="$HOME/app/releases/$1" node_bin="$2"
@@ -385,6 +416,16 @@ step_release() {
 answers=()
 step_answers() {
   local changed=false token='' user_id='' zone=''
+  if [[ -n "$archive" ]]; then
+    if [[ -e "$BUMBO_HOME/home" ]]; then
+      echo '--home was not used: a home is there already.'
+    else
+      # Root opens the archive, which `bumbo` may not read.
+      as_bumbo bumbo_fill_home <"$archive" ||
+        fail "--home: $archive is no archive of a home, and nothing of it was put in place."
+      changed=true
+    fi
+  fi
   if ! grep -qs '^DISCORD_TOKEN=.' "$SECRETS"; then
     if "$ci"; then
       token="$CI_TOKEN"
