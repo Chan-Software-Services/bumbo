@@ -2,7 +2,9 @@ import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { main } from "../../src/cli/main.ts";
+import { main, type Surroundings } from "../../src/cli/main.ts";
+import { jobsInPlace } from "../../src/host/macos/launchd.ts";
+import { macosHost } from "../../src/host/macos/macos.ts";
 import { emptyDir, write } from "../support/home.ts";
 
 const PINNED = readFileSync(fileURLToPath(new URL("../../.nvmrc", import.meta.url)), "utf8").trim();
@@ -18,15 +20,15 @@ function script(path: string, lines: string[]): void {
 }
 
 /** Where the host's pinned Node is under `root`. */
-function nodeIn(root: string): string {
-  return join(root, `app/runtime/node-v${PINNED}-linux-x64/bin/node`);
+function nodeIn(root: string, build = "linux-x64"): string {
+  return join(root, `app/runtime/node-v${PINNED}-${build}/bin/node`);
 }
 
 /** What the install leaves under the `bumbo` user's home directory, as far as `doctor` looks. */
-function installed(): string {
+function installed(build?: string): string {
   const root = emptyDir();
   chmodSync(root, 0o700);
-  script(nodeIn(root), [`[ "$*" = "--version" ] && echo "v${PINNED}"`]);
+  script(nodeIn(root, build), [`[ "$*" = "--version" ] && echo "v${PINNED}"`]);
   mkdirSync(join(root, ".config/bumbo"), { recursive: true });
   writeFileSync(join(root, ".config/bumbo/secrets.env"), "DISCORD_TOKEN=made-up-token\n", {
     mode: 0o600,
@@ -67,13 +69,14 @@ function stubSystemctl() {
 }
 
 /** Runs `bumbo doctor` in `root`. */
-async function doctor(root: string) {
+async function doctor(root: string, given: Partial<Surroundings> = {}) {
   const out: string[] = [];
   const err: string[] = [];
   const code = await main(["doctor"], {
     root,
     out: (line) => out.push(line),
     err: (line) => err.push(line),
+    ...given,
   });
   expect(err).toEqual([]);
   return { code, out };
@@ -255,5 +258,100 @@ describe("bumbo doctor", () => {
       ),
     );
     expect(code).toBe(1);
+  });
+});
+
+describe("bumbo doctor on a Mac", () => {
+  const PRINT = "print system/com.chan-software-services.bumbo";
+
+  /**
+   * A Mac as the install leaves it, but for its two files being this user's, with a `sudo` and a
+   * `launchctl` first on the PATH. `sudo` only ever says what it would allow.
+   */
+  function mac({ sudo = "exit 0", launchctl = "exit 0" } = {}) {
+    const bin = emptyDir();
+    script(join(bin, "sudo"), ['[ "$1 $2" = "-n -l" ] || exit 64', sudo]);
+    script(join(bin, "launchctl"), [`[ "$*" = "${PRINT}" ] || exit 64`, launchctl]);
+    vi.stubEnv("PATH", `${bin}:${process.env.PATH}`);
+    const root = installed("darwin-arm64");
+    const jobs = ["service", "supervisor"].map((name) => join(root, `${name}.plist`));
+    for (const job of jobs) writeFileSync(job, "<plist/>\n", { mode: 0o644 });
+    const adapter = macosHost("arm64");
+    const host = {
+      ...adapter,
+      checks: (paths: Parameters<typeof adapter.checks>[0]) => [
+        jobsInPlace(jobs, process.getuid?.()),
+        ...adapter.checks(paths).slice(1),
+      ],
+    };
+    return { root, jobs, doctor: () => doctor(root, { host }) };
+  }
+
+  const allRightOnMac = (root: string) => [
+    `ok    Node ${PINNED} runs`,
+    "ok    Bumbo's launchd jobs are in place",
+    "ok    Bumbo may start and stop its own jobs",
+    "ok    launchd answers (Bumbo is loaded)",
+    `ok    ${root} has mode 700`,
+    `ok    ${root}/.config/bumbo/secrets.env has mode 600`,
+    `ok    ${root}/app/state has mode 700`,
+  ];
+
+  it("says one line for each check and exits 0 when all of them pass", async () => {
+    const { root, doctor } = mac();
+
+    expect(await doctor()).toEqual({ code: 0, out: allRightOnMac(root) });
+  });
+
+  it("says that Bumbo is not loaded, which is no failure", async () => {
+    const { root, doctor } = mac({ launchctl: "exit 113" });
+
+    const loaded = "ok    launchd answers (Bumbo is not loaded)";
+    expect(await doctor()).toEqual({
+      code: 0,
+      out: but(allRightOnMac(root), "launchd answers", loaded),
+    });
+  });
+
+  it("fails when the file of a job is missing", async () => {
+    const { root, jobs, doctor } = mac();
+    rmSync(jobs[1] as string);
+
+    const missing = `FAIL  Bumbo's launchd job ${jobs[1]} is missing`;
+    expect(await doctor()).toEqual({
+      code: 1,
+      out: but(allRightOnMac(root), "Bumbo's launchd jobs", missing),
+    });
+  });
+
+  it("fails when sudo does not let Bumbo do one of its five things", async () => {
+    const refusal =
+      'case "$*" in *SIGKILL*) echo "sudo: a password is required" >&2; exit 1;; esac';
+    const { root, doctor } = mac({ sudo: refusal });
+
+    const refused = "FAIL  Bumbo may not start and stop its own jobs: sudo: a password is required";
+    expect(await doctor()).toEqual({
+      code: 1,
+      out: but(allRightOnMac(root), "Bumbo may", refused),
+    });
+  });
+
+  it("fails when launchd does not answer", async () => {
+    const { root, doctor } = mac({ launchctl: 'echo "Input/output error" >&2; exit 5' });
+
+    const silent = "FAIL  launchd does not answer: Input/output error";
+    expect(await doctor()).toEqual({
+      code: 1,
+      out: but(allRightOnMac(root), "launchd answers", silent),
+    });
+  });
+
+  it("fails when the Node of a Mac is not there", async () => {
+    const { root, doctor } = mac();
+    const node = nodeIn(root, "darwin-arm64");
+    rmSync(node);
+
+    const gone = `FAIL  Node ${PINNED} does not run: ${node} did not run: ENOENT`;
+    expect(await doctor()).toEqual({ code: 1, out: but(allRightOnMac(root), "Node", gone) });
   });
 });

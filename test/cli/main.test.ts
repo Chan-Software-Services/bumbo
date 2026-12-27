@@ -2,17 +2,27 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { format } from "node:util";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { main, pinnedHarness, type Surroundings } from "../../src/cli/main.ts";
 import { pathsOf } from "../../src/cli/paths.ts";
+import { stampConsole } from "../../src/cli/stamp.ts";
 import type { DiscordDoorOptions } from "../../src/door/discord/discord.ts";
 import { type FakeDoor, fakeDoor } from "../../src/door/fake.ts";
 import { claudeCodeHarness } from "../../src/harness/claude-code/claude-code.ts";
 import { fakeHarness } from "../../src/harness/fake.ts";
 import { HarnessError } from "../../src/harness/port.ts";
 import { createHome } from "../../src/home/home.ts";
+import { macosHost } from "../../src/host/macos/macos.ts";
+import type { HostSystem } from "../../src/host/port.ts";
 import { openStore } from "../../src/store/store.ts";
-import { freshUpdate, type Step, type Update, writeUpdate } from "../../src/updater/update.ts";
+import {
+  freshUpdate,
+  readUpdate,
+  type Step,
+  type Update,
+  writeUpdate,
+} from "../../src/updater/update.ts";
 import { type FakeDiscord, fakeDiscord } from "../discord/fake-discord.ts";
 import { answeringChecks, start, texts } from "../support/bumbo.ts";
 import { fakeClock } from "../support/clock.ts";
@@ -32,7 +42,7 @@ const USAGE = `Usage:
   bumbo invite-url                           prints the link that invites the bot to a server
   bumbo doctor                               checks that the host is as the install leaves it
   bumbo update <tag>                         updates Bumbo to the release <tag>, saying the steps it sees
-  bumbo supervise <tag>                      makes the update to <tag> that is under way, as its unit does`;
+  bumbo supervise [<tag>]                    makes the update that is under way, to <tag> if given, as its unit does`;
 
 const HAND_KEPT = fileURLToPath(new URL("../fixtures/hand-kept-today.md", import.meta.url));
 
@@ -535,6 +545,208 @@ describe("bumbo supervise", () => {
     expect(asked).toEqual([
       { dir: join(root, "app/state/groups/supervise"), told: [{ said: "endLeft" }] },
     ]);
+  });
+
+  /** A host that notes each time it is kept awake. */
+  function wakeful() {
+    const { host } = notedHost();
+    const kept = { awake: 0 };
+    const keepAwake = () => {
+      kept.awake++;
+    };
+    return { host: { ...host, keepAwake }, kept };
+  }
+
+  it("makes the update that is recorded when it is given no tag", async () => {
+    const root = installed();
+    // All that is left of this one is to say that it failed.
+    updateIs(root, "running", "5-end");
+
+    const { code, out } = await bumbo(root, ["supervise"], { host: notedHost().host });
+
+    expect(code).toBe(0);
+    expect(out).toEqual([expect.stringContaining("the update to v0.2.0 failed")]);
+    expect(readUpdate(join(root, "app/state"))).toMatchObject({ state: "failed", runs: 1 });
+  });
+
+  it("says that no update is recorded, and ends its job", async () => {
+    const root = installed();
+    const { service } = fakeUnits();
+    const ended = vi.spyOn(service, "ended");
+
+    const { code, out } = await bumbo(root, ["supervise"], { host: notedHost().host, service });
+
+    expect(code).toBe(0);
+    expect(out).toEqual([`${join(root, "app/state")} records no update`]);
+    expect(ended).toHaveBeenCalledOnce();
+  });
+
+  it("refuses two tags", async () => {
+    const { code, err } = await bumbo(installed(), ["supervise", "v0.2.0", "v0.3.0"]);
+
+    expect(code).toBe(2);
+    expect(err).toEqual([USAGE]);
+  });
+
+  it("ends its job once the update has ended, when a signal ends it as any process", async () => {
+    const root = installed();
+    updateIs(root, "checked");
+    const { service } = fakeUnits();
+    const before = process.listenerCount("SIGTERM");
+    let during: number | undefined;
+    service.ended = async () => {
+      during = process.listenerCount("SIGTERM");
+    };
+
+    const { code } = await bumbo(root, ["supervise"], { host: notedHost().host, service });
+
+    expect(code).toBe(0);
+    expect(during).toBe(before);
+  });
+
+  it("exits 75 when its job is not ended, and its next start tries only that again", async () => {
+    const root = installed();
+    updateIs(root, "checked");
+    const before = readUpdate(join(root, "app/state"));
+    const { service } = fakeUnits();
+    const ended = vi
+      .spyOn(service, "ended")
+      .mockRejectedValueOnce(new Error("sudo -n exited 1: a password is required"));
+    const given = { host: notedHost().host, service };
+
+    const first = await bumbo(root, ["supervise"], given);
+    const next = await bumbo(root, ["supervise"], given);
+
+    expect(first.code).toBe(75);
+    expect(first.err).toEqual([
+      "the supervisor's job was not ended, and is tried again: sudo -n exited 1: a password is required",
+    ]);
+    expect(next).toMatchObject({ code: 0, err: [] });
+    expect(ended).toHaveBeenCalledTimes(2);
+    expect(readUpdate(join(root, "app/state"))).toEqual(before);
+  });
+
+  it("keeps the host awake, which no other command does", async () => {
+    const root = installed();
+    const { host, kept } = wakeful();
+
+    await bumbo(root, ["run"], { host });
+    await bumbo(root, ["doctor"], { host });
+    await bumbo(root, ["update", "v0.2.0"], { host });
+    expect(kept.awake).toBe(0);
+
+    await bumbo(root, ["supervise"], { host });
+    expect(kept.awake).toBe(1);
+  });
+});
+
+describe("a command on a Mac", () => {
+  /** A process that leads a group which the live job of `dir` has recorded, as another run of it. */
+  function left(dir: string): { alive(): boolean } {
+    const child = spawn("sleep", ["60"], { detached: true, stdio: "ignore" });
+    onTestFinished(() => {
+      child.kill("SIGKILL");
+    });
+    macosHost("arm64", true)
+      .groups(dir)
+      .started(child.pid as number);
+    return { alive: () => child.exitCode === null && child.signalCode === null };
+  }
+
+  it.each([
+    ["run", "run"],
+    ["supervise", "supervise"],
+  ] as const)(
+    "ends what an earlier start of `bumbo %s` left when launchd starts it, and nothing from a terminal",
+    async (command, dir) => {
+      const root = installed();
+      // Neither command has anything to do.
+      if (command === "run") rmSync(join(root, ".config/bumbo/secrets.env"));
+      const child = left(pathsOf(root).groups[dir]);
+      const host = (managed: boolean): HostSystem => ({
+        ...macosHost("arm64", managed),
+        keepAwake: () => {},
+      });
+
+      await bumbo(root, [command], { host: host(false) });
+      // A kill would have been heard of by then.
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(child.alive()).toBe(true);
+
+      await bumbo(root, [command], { host: host(true) });
+      await vi.waitFor(() => expect(child.alive()).toBe(false));
+    },
+  );
+});
+
+describe("the time before each line of the log", () => {
+  const AT = "2026-12-18T00:00:00.000Z";
+
+  /** `bumbo <args>` in `root`, whose lines go to the console; what the console was given. */
+  async function written(root: string, args: string[], stampsLog: boolean) {
+    const lines: string[] = [];
+    for (const word of ["log", "error"] as const) {
+      vi.spyOn(console, word).mockImplementation((...said) => {
+        lines.push(...format(...said).split("\n"));
+      });
+    }
+    const host = { ...notedHost().host, stampsLog };
+    await bumbo(root, args, {
+      host,
+      out: (line) => console.log(line),
+      err: (line) => console.error(line),
+    });
+    // What comes after the command is not its log.
+    console.log("after");
+    expect(lines.pop()).toBe("after");
+    return lines;
+  }
+
+  it.each([["run"], ["supervise"]])("is put there by `bumbo %s`, its errors too", async (word) => {
+    const root = installed();
+    rmSync(join(root, ".config/bumbo/secrets.env"));
+    if (word === "supervise") {
+      updateIs(root, "running");
+      write(root, "app/state/update.json", "not an update");
+    }
+
+    const lines = await written(root, [word], false);
+
+    expect(lines.length).toBeGreaterThan(0);
+    for (const line of lines) expect(line).toMatch(new RegExp(`^${AT} \\S`));
+  });
+
+  it("is put before every line of a message of several, with what it is given in place", async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, "error").mockImplementation((...said) => {
+      lines.push(...format(...said).split("\n"));
+    });
+
+    const undo = stampConsole(() => new Date(AT));
+    console.error("%s of 100%\nnext", 5);
+    undo();
+    console.error("plain");
+
+    expect(lines).toEqual([`${AT} 5 of 100%`, `${AT} next`, "plain"]);
+  });
+
+  it.each([["run"], ["supervise"]])(
+    "is not put there by `bumbo %s` on a host whose log has it",
+    async (word) => {
+      const root = installed();
+      rmSync(join(root, ".config/bumbo/secrets.env"));
+
+      const lines = await written(root, [word], true);
+
+      expect(lines.length).toBeGreaterThan(0);
+      for (const line of lines) expect(line).not.toContain(AT);
+    },
+  );
+
+  it("is not put there by a command that is typed", async () => {
+    const lines = await written(installed(), ["nothing"], false);
+
+    expect(lines).toEqual(USAGE.split("\n"));
   });
 });
 

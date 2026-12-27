@@ -21,12 +21,13 @@ import { openTodo } from "../todo/todo.ts";
 import { beginUpdate } from "../updater/begin.ts";
 import { followUpdate } from "../updater/follow.ts";
 import { gitHubApi } from "../updater/github.ts";
-import { limited, MANAGER_ANSWERS_IN } from "../updater/start.ts";
+import { limited, MANAGER_ANSWERS_IN, said } from "../updater/start.ts";
 import { supervise } from "../updater/supervisor.ts";
 import { releaseRepo, systemHost } from "../updater/system.ts";
 import { readUpdate, type Update } from "../updater/update.ts";
 import { doctor } from "./doctor.ts";
 import { type Paths, pathsOf } from "./paths.ts";
+import { stampConsole } from "./stamp.ts";
 
 /** What a command is run in: the host's, unless a test gives its own. */
 export interface Surroundings {
@@ -60,7 +61,7 @@ const USAGE = `Usage:
   bumbo invite-url                           prints the link that invites the bot to a server
   bumbo doctor                               checks that the host is as the install leaves it
   bumbo update <tag>                         updates Bumbo to the release <tag>, saying the steps it sees
-  bumbo supervise <tag>                      makes the update to <tag> that is under way, as its unit does`;
+  bumbo supervise [<tag>]                    makes the update that is under way, to <tag> if given, as its unit does`;
 
 /** A line of `KEY=value`, whose value may be in quotes. */
 const ASSIGNMENT = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/;
@@ -341,15 +342,20 @@ async function update(at: Surroundings, tag: string): Promise<number> {
 /** The exit status that has the service manager start the job again: it was told to stop, not done. */
 const STOPPED = 75;
 
-/** Makes the update to `tag`, and exits at once when told to stop: every start of it is a resume. */
-async function superviseUpdate(at: Surroundings, tag: string): Promise<number> {
+/**
+ * Makes the update under way, which is to `tag` when one is given, and exits at once when told to
+ * stop: every start of it is a resume. Its work done, it has the service manager not start it again.
+ */
+async function superviseUpdate(at: Surroundings, tag?: string): Promise<number> {
   const paths = pathsOf(at.root);
   const system = at.host ?? thisHost();
   const groups = system.groups(paths.groups.supervise);
   groups.endLeft();
+  system.keepAwake();
   const started = programs(groups);
-  const host = systemHost(paths, at.out, system, started);
-  return endedBy(
+  const own = systemHost(paths, at.out, system, started);
+  const host = { ...own, service: at.service ?? own.service };
+  const code = await endedBy(
     ["SIGTERM", "SIGINT", "SIGHUP"],
     () => {
       started.kill();
@@ -357,6 +363,16 @@ async function superviseUpdate(at: Surroundings, tag: string): Promise<number> {
     },
     () => supervise(tag, paths, host),
   );
+  try {
+    // The service manager may end this process with its job, so nothing listens for that any more.
+    await limited(at.clock, MANAGER_ANSWERS_IN, "the end of the supervisor's job", (signal) =>
+      host.service.ended(signal),
+    );
+  } catch (error) {
+    at.err(`the supervisor's job was not ended, and is tried again: ${said(error)}`);
+    return STOPPED;
+  }
+  return code;
 }
 
 /** Runs `bumbo <args>` and returns its exit status. */
@@ -370,8 +386,13 @@ export async function main(args: string[], given: Partial<Surroundings> = {}): P
     stop: signalled,
     ...given,
   };
+  const [command, ...rest] = args;
+  let unstamped: (() => void) | undefined;
   try {
-    const [command, ...rest] = args;
+    // What these two write is the log of a job, which some hosts keep without its time.
+    if ((command === "run" || command === "supervise") && !(at.host ?? thisHost()).stampsLog) {
+      unstamped = stampConsole(() => at.clock.now());
+    }
     if (command === "run" && rest.length === 0) return await run(at);
     if (command === "todo" && rest[0] === "import" && rest.length === 2) {
       return importTodo(at, rest[1] as string);
@@ -388,14 +409,14 @@ export async function main(args: string[], given: Partial<Surroundings> = {}): P
       if (word === "status") return await serviceStatus(at);
     }
     if (command === "update" && rest.length === 1) return await update(at, rest[0] as string);
-    if (command === "supervise" && rest.length === 1) {
-      return await superviseUpdate(at, rest[0] as string);
-    }
+    if (command === "supervise" && rest.length <= 1) return await superviseUpdate(at, rest[0]);
     at.err(USAGE);
     return 2;
   } catch (error) {
     at.err((error as Error).message);
     return 1;
+  } finally {
+    unstamped?.();
   }
 }
 
