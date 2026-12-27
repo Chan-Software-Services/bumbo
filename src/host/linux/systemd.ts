@@ -79,7 +79,7 @@ export function userBus(): Check {
  * The service's unit. How the service is right now is said and is never a fault: one that cannot
  * start is left to its unit's restarts, and is not running while it is installed or updated.
  */
-export function unit(): Check {
+export function serviceUnit(): Check {
   const asked = ["--user", "show", UNIT, "-p", "LoadState,UnitFileState,ActiveState,SubState"];
   const { stdout, fault } = ran("systemctl", asked, { env: withBus() });
   if (fault) return { passed: "", failed: `${UNIT} could not be asked about`, fault };

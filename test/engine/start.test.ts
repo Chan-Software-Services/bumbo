@@ -6,7 +6,7 @@ import { fakeDoor } from "../../src/door/fake.ts";
 import { systemClock } from "../../src/engine/clock.ts";
 import { claudeCodeHarness } from "../../src/harness/claude-code/claude-code.ts";
 import { opencodeHarness } from "../../src/harness/opencode/opencode.ts";
-import { ntpSynchronized } from "../../src/host/linux/clock.ts";
+import { linuxHost } from "../../src/host/linux/linux.ts";
 import { activity, addAt, start, texts } from "../support/bumbo.ts";
 import { fakeClock } from "../support/clock.ts";
 import { command, home, receipt, said } from "../support/daniel.ts";
@@ -126,7 +126,7 @@ describe("the wait for the clock", () => {
   it("holds the sweep until timedatectl says yes", async () => {
     const answer = stubTimedatectl();
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
-    const clock = fakeClock(EIGHT, ntpSynchronized);
+    const clock = fakeClock(EIGHT, linuxHost().clockConfirmed);
     const { door } = await start(freshHome(), clock);
 
     await clock.advance(150_000);
@@ -145,7 +145,7 @@ describe("the wait for the clock", () => {
     const answer = stubTimedatectl();
     vi.spyOn(console, "log").mockImplementation(() => {});
     const dir = freshHome();
-    const clock = fakeClock(EIGHT, ntpSynchronized);
+    const clock = fakeClock(EIGHT, linuxHost().clockConfirmed);
     const { door } = await start(dir, clock);
 
     expect(existsSync(join(`${dir}-state`, "selfcheck-dev.json"))).toBe(true);
@@ -161,7 +161,7 @@ describe("the wait for the clock", () => {
     stubTimedatectl();
     vi.spyOn(console, "log").mockImplementation(() => {});
     const home = freshHome();
-    const clock = fakeClock(EIGHT, ntpSynchronized);
+    const clock = fakeClock(EIGHT, linuxHost().clockConfirmed);
     const { bumbo, door } = await start(home, clock);
 
     await clock.advance(595_000);
@@ -195,7 +195,7 @@ describe("the wait for the clock", () => {
   it("takes a timedatectl that cannot run for a no", async () => {
     vi.stubEnv("PATH", emptyDir());
 
-    expect(await ntpSynchronized()).toBe(false);
+    expect(await linuxHost().clockConfirmed()).toBe(false);
   });
 });
 

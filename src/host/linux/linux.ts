@@ -2,7 +2,7 @@
 import type { HostSystem } from "../port.ts";
 import { ntpSynchronized } from "./clock.ts";
 import { commandLinesUnder } from "./processes.ts";
-import { systemdService, unit, userBus } from "./systemd.ts";
+import { serviceUnit, systemdService, userBus } from "./systemd.ts";
 
 export function linuxHost(): HostSystem {
   return {
@@ -13,7 +13,7 @@ export function linuxHost(): HostSystem {
     service: (programs, { releases }) => systemdService(programs, releases),
     commandLinesUnder,
     clockConfirmed: ntpSynchronized,
-    checks: () => [userBus(), unit()],
+    checks: () => [userBus(), serviceUnit()],
     // A server does not go to sleep by itself.
     keepAwake() {},
     // systemd ends every process of a unit with it, whichever group each is in.
