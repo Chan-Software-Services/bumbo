@@ -10,20 +10,22 @@
 # it points `current` at it. An update to HEAD's own tag that begins while the install builds uses
 # the same `releases/<name>.partial`, so either build can break the other.
 #
+# With `--check` it says of each thing it needs of the host whether it is there, and changes nothing.
+#
 # It is the same on every system it installs on, and names none: what is one system's own is in that
 # system's file of `deploy/host/`, which says of each of its functions what this may expect of it.
 # So this keeps to bash 3.2 and to what every such system's tools know. The manual pages that have
 # the options used here: bash(1), curl(1), date(1), git(1), grep(1), ln(1), mkdir(1), mktemp(1),
 # rm(1), sort(1), sudo(8), tail(1), tar(1), tr(1) and uname(1).
 #
-# Under the home of `bumbo`, root changes that directory's own mode and nothing else, and what it
-# reads there it only compares: none of it goes on to a file or to the terminal. Every other write
+# Under the home of `bumbo`, root makes or changes that directory itself and nothing else, and what
+# it reads there it only compares: none of it goes on to a file or to the terminal. Every other write
 # there, and every program run from there, is `bumbo`'s own: `as_bumbo` runs one of the functions
 # named `bumbo_*` as that user, in a shell of its own, so such a function uses nothing of this
 # script but its arguments and its stdin.
 set -euo pipefail
 
-USAGE='Usage: sudo ./deploy/install.sh [--import <file>] [--ci]'
+USAGE='Usage: sudo ./deploy/install.sh [--import <file>] [--ci] [--check]'
 
 fail() {
   echo "$1" >&2
@@ -31,11 +33,16 @@ fail() {
 }
 
 ci=false
+check=false
 import=''
 while (($# > 0)); do
   case "$1" in
     --ci)
       ci=true
+      shift
+      ;;
+    --check)
+      check=true
       shift
       ;;
     --import)
@@ -64,6 +71,71 @@ need_host() {
     fail "Bumbo does not install on this host: deploy/host/ has no file for $(uname -s)."
 }
 
+# What the host's checks say. A check that passed, or that only warns, is told with `--check` alone,
+# and one that failed always, with what to do about it.
+failed_checks=0
+
+ok() {
+  if "${check:-false}"; then echo "ok    $1"; fi
+}
+
+warn() {
+  if "$check"; then echo "warn  $1"; fi
+}
+
+bad() {
+  failed_checks=$((failed_checks + 1))
+  if "$check"; then echo "FAIL  $1: $2"; else echo "FAIL  $1: $2" >&2; fi
+}
+
+# Runs every check of the host. With `--check` that is all this script does; else a failed one ends
+# it here, before step 1.
+check_host() {
+  host_checks
+  if "$check"; then
+    if ((failed_checks > 0)); then
+      echo "This host is not ready: $failed_checks checks failed. Nothing was changed."
+      exit 1
+    fi
+    echo 'This host is ready. Nothing was changed.'
+    exit 0
+  fi
+  ((failed_checks == 0)) || exit 1
+}
+
+# Says where the script was when a command failed that it has no words for. The command is printed
+# as the script has it, with no variable's value in it, so nothing secret is. A subshell leaves it to
+# the shell that waits for it, which fails too.
+unplanned() {
+  local where="line $1"
+  if ((BASH_SUBSHELL > 0)); then return; fi
+  if [[ "$2" != "${BASH_SOURCE[0]}" ]]; then where="$where of ${2##*/}"; fi
+  if ((at > 0)); then where="at step $at, $where"; else where="before step 1, $where"; fi
+  echo "Stopped $where: $3" >&2
+}
+
+ended() {
+  if (($1 != 0 && at > 0)); then way_on; fi
+}
+
+# The trap calls one function, with all it needs as arguments: in bash 3.2 what is said of the
+# failed command is gone once the trap has run a command. That bash also has another line than the
+# failed command's in the trap, so there each command's line is kept, of which the last is the call
+# of `unplanned` itself. `at` is the step that is being taken, or 0 before the first.
+watch_failures() {
+  at=0
+  set -E
+  if ((BASH_VERSINFO[0] < 4)); then
+    line_before=0 line_now=0
+    set -T
+    trap 'line_before=$line_now line_now=$LINENO' DEBUG
+    trap 'unplanned "$line_before" "${BASH_SOURCE[0]}" "$BASH_COMMAND"' ERR
+  else
+    trap 'unplanned "$LINENO" "${BASH_SOURCE[0]}" "$BASH_COMMAND"' ERR
+  fi
+  trap 'ended "$?"' EXIT
+}
+
 # The host's file comes before any other program is run, since it may say where programs are looked
 # for. Until then that is only where a system keeps its own.
 checkout="$(cd "$(PATH=/usr/bin:/bin dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -86,7 +158,8 @@ fi
 ((EUID == 0)) || fail 'Run it as root: sudo ./deploy/install.sh'
 
 need_host
-host_checks
+watch_failures
+check_host
 
 if [[ -n "$import" ]]; then
   [[ -f "$import" ]] || fail "--import: $import is no file."
@@ -257,13 +330,18 @@ later() {
     "$(printf '%s\n' "$1" "$2" | sort -V | tail -n 1)" == "$1" ]]
 }
 
+# Whether an update is recorded as one that has not ended.
+updating() {
+  local record="$APP/state/update.json"
+  [[ -f "$record" && "$(tr -d ' \n' <"$record")" == *'"state":"running"'* ]]
+}
+
 # Stops the install where step 2 may not move `current`, and reads into step_release's `current`
 # what it names. An update moves it itself, so the install moves it neither under one nor back past
 # one.
 look_at_current() {
-  local record="$APP/state/update.json"
-  if [[ -f "$record" && "$(tr -d ' \n' <"$record")" == *'"state":"running"'* ]]; then
-    fail "An update of Bumbo has not ended: $record names its tag, and \`sudo -iu bumbo $BUMBO update <tag>\` follows it to its end. Run this again after it."
+  if updating; then
+    fail "An update of Bumbo has not ended: $APP/state/update.json names its tag, and \`sudo -iu bumbo $BUMBO update <tag>\` follows it to its end. Run this again after it."
   fi
   current="$(readlink "$APP/current" 2>/dev/null || true)"
   if later "${current##*/}" "$name"; then
@@ -346,8 +424,15 @@ step_home() {
 
 step_login() {
   local changed=false
+  # A token that is not empty, with or without quotes, as Bumbo reads `secrets.env`.
+  local token='^[[:space:]]*CLAUDE_CODE_OAUTH_TOKEN[[:space:]]*=[[:space:]]*["'"'"']?[^"'"'"'[:space:]]'
   if "$ci"; then
     step 5 'The Claude login' 'skipped with --ci'
+    return
+  fi
+  # Claude Code uses such a token before any login of its own.
+  if grep -Eqs "$token" "$SECRETS"; then
+    step 5 'The Claude login' 'already done'
     return
   fi
   if ! as_bumbo bumbo_claude status >/dev/null 2>&1; then
@@ -442,13 +527,16 @@ step_start() {
   echo "$said"
   passed "$said" ||
     fail "The self-check of $name did not pass: see it above, and $(log_name)"
+  try_supervisor
   step 7 "$STARTED_WORDS" "$(outcome "$changed")"
 }
 
-step_user
-step_release
-step_answers
-step_home
-step_login
-step_import
-step_start
+take_steps() {
+  local name
+  for name in user release answers home login import start; do
+    at=$((at + 1))
+    "step_$name"
+  done
+}
+
+take_steps

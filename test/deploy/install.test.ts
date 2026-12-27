@@ -79,6 +79,8 @@ const HOST_FUNCTIONS = [
   "service_started_at",
   "log_since",
   "log_name",
+  "try_supervisor",
+  "way_on",
 ];
 
 /** The script's functions, as a shell takes them. */
@@ -286,6 +288,195 @@ describe("deploy/host/linux.sh", () => {
       stderr: "",
       status: 0,
     });
+  });
+});
+
+describe("deploy/install.sh --check", () => {
+  /** Runs the checks of a made-up host, with step 1 to follow. */
+  const checkHost = (checks: string, check: boolean) =>
+    shell([...scriptFunctions(), `host_checks() { ${checks}; }`, "check_host", "echo step 1"], {
+      check: String(check),
+      failed_checks: "0",
+    });
+  const good = "ok 'The system is new enough'; warn 'The clock was not timed'";
+  const faults = "ok One; bad Two 'do this'; ok Three; bad Four 'do that'";
+
+  it("prints a line for each check, and ends before step 1 with a last line and exit 0", () => {
+    expect(checkHost(good, true)).toMatchObject({
+      stdout: [
+        "ok    The system is new enough",
+        "warn  The clock was not timed",
+        "This host is ready. Nothing was changed.",
+        "",
+      ].join("\n"),
+      stderr: "",
+      status: 0,
+    });
+  });
+
+  it("runs the checks that follow a failed one, counts them, and exits 1", () => {
+    expect(checkHost(faults, true)).toMatchObject({
+      stdout: [
+        "ok    One",
+        "FAIL  Two: do this",
+        "ok    Three",
+        "FAIL  Four: do that",
+        "This host is not ready: 2 checks failed. Nothing was changed.",
+        "",
+      ].join("\n"),
+      stderr: "",
+      status: 1,
+    });
+  });
+
+  it("is run by an install too, which prints nothing of what passed and goes on", () => {
+    expect(checkHost(good, false)).toMatchObject({ stdout: "step 1\n", stderr: "", status: 0 });
+  });
+
+  it("stops an install before step 1, with the failed checks alone", () => {
+    expect(checkHost(faults, false)).toMatchObject({
+      stdout: "",
+      stderr: "FAIL  Two: do this\nFAIL  Four: do that\n",
+      status: 1,
+    });
+  });
+
+  it("names each program that a Linux host has or lacks", () => {
+    const bin = emptyDir();
+    const needed = "curl git journalctl loginctl sha256sum sudo systemctl tar".split(" ");
+    for (const program of needed) {
+      writeFileSync(join(bin, program), "#!/bin/sh\n", { mode: 0o755 });
+    }
+    const { stdout, status } = shell(
+      [SOURCE_LINUX, ...scriptFunctions(), `PATH='${bin}'`, "check_host"],
+      { check: "true", failed_checks: "0" },
+    );
+
+    expect(stdout.split("\n")).toEqual([
+      ...needed.map((program) => `ok    The program ${program}`),
+      "FAIL  The program useradd: install it, and run this again",
+      "This host is not ready: 1 checks failed. Nothing was changed.",
+      "",
+    ]);
+    expect(status).toBe(1);
+  });
+});
+
+describe("deploy/install.sh on a failure", () => {
+  /** Takes the seven steps, each of them made up, of which the third is `third`. */
+  const stopIn = (third: string, input = "") => {
+    const steps = "user release answers home login import start".split(" ");
+    const script = [
+      "#!/bin/bash",
+      "set -euo pipefail",
+      ...scriptFunctions(),
+      "way_on() { echo 'The way on.' >&2; }",
+      ...steps.map((name, at) => `step_${name}() { echo ${at + 1}; }`),
+      third,
+      "watch_failures",
+      "take_steps",
+      "",
+    ].join("\n");
+    const file = join(emptyDir(), "install.sh");
+    writeFileSync(file, script);
+    const run = spawnSync("bash", [file], { env, encoding: "utf8", input });
+    return { ...run, script: script.split("\n") };
+  };
+
+  it("names the step, the line and the command of one that it has no words for", () => {
+    const { stdout, stderr, status, script } = stopIn(
+      'step_answers() {\n  local x=made-up\n  false "$x"\n}',
+    );
+    const line = script.indexOf('  false "$x"') + 1;
+
+    expect(stdout).toBe("1\n2\n");
+    expect(stderr).toBe(`Stopped at step 3, line ${line}: false "$x"\nThe way on.\n`);
+    expect(status).toBe(1);
+  });
+
+  it("says nothing more than its words of one that it has words for, but for the way on", () => {
+    const { stderr, status } = stopIn("step_answers() { fail 'No bot token was given.'; }");
+
+    expect(stderr).toBe("No bot token was given.\nThe way on.\n");
+    expect(status).toBe(1);
+  });
+
+  it("says nothing of a command that may fail, nor of a way on after the seventh step", () => {
+    const { stdout, stderr, status } = stopIn(
+      "step_answers() { if ! false; then echo 3; fi; false || true; }",
+    );
+
+    expect(stdout).toBe("1\n2\n3\n4\n5\n6\n7\n");
+    expect(stderr).toBe("");
+    expect(status).toBe(0);
+  });
+
+  it("prints no token, whichever command of step 3 fails", () => {
+    const token = "a-made-up.token_1";
+    const answers = scriptFunctions().find((body) => body.startsWith("step_answers()")) ?? "";
+    const { stdout, stderr, status } = stopIn(
+      [
+        `SECRETS='${join(emptyDir(), "secrets.env")}' SETTINGS=/dev/null ci=false`,
+        "TOKEN_PROMPT='Bot token:'",
+        "as_bumbo() { cat >/dev/null; return 4; }",
+        answers,
+      ].join("\n"),
+      `${token}\n`,
+    );
+
+    expect(stderr).toMatch(/^Stopped at step 3, line \d+: .*as_bumbo bumbo_write/m);
+    expect(stdout + stderr).not.toContain(token);
+    expect(status).toBe(4);
+  });
+
+  it("names the host's file when the line is one of its", () => {
+    const host = join(emptyDir(), "plan9.sh");
+    writeFileSync(host, "in_host() {\n  false\n}\n");
+    const { stderr } = stopIn(`source '${host}'\nstep_answers() { in_host; }`);
+
+    expect(stderr).toBe("Stopped at step 3, line 2 of plan9.sh: false\nThe way on.\n");
+  });
+});
+
+describe("deploy/install.sh's step 5", () => {
+  /** Runs step 5 with these lines in `secrets.env`, and lists what `bumbo` is asked to run. */
+  const stepLogin = (secrets: string) => {
+    const file = join(emptyDir(), "secrets.env");
+    writeFileSync(file, secrets);
+    return shell(
+      [
+        ...scriptFunctions(),
+        'as_bumbo() { echo "$*" >>"$ran"; if [[ "$2" == login ]]; then echo in >"$ran.in"; fi; [[ -f "$ran.in" ]]; }',
+        "step_login",
+        'if [[ -f "$ran" ]]; then cat "$ran"; fi',
+      ],
+      { SECRETS: file, ci: "false", ran: join(emptyDir(), "ran") },
+    );
+  };
+  const login = ["bumbo_claude status", "bumbo_claude login", "bumbo_claude status"];
+
+  it.each([
+    "CLAUDE_CODE_OAUTH_TOKEN=made-up-token",
+    'CLAUDE_CODE_OAUTH_TOKEN="made-up-token"',
+    " CLAUDE_CODE_OAUTH_TOKEN = 'made-up-token' ",
+  ])("takes the line %j for the login, and prints no part of it", (line) => {
+    expect(stepLogin(`DISCORD_TOKEN=x\n${line}\n`)).toMatchObject({
+      stdout: "5. The Claude login: already done\n",
+      stderr: "",
+      status: 0,
+    });
+  });
+
+  it.each([
+    "",
+    "CLAUDE_CODE_OAUTH_TOKEN=",
+    'CLAUDE_CODE_OAUTH_TOKEN=""',
+    "CLAUDE_CODE_OAUTH_TOKEN=  ",
+    "# CLAUDE_CODE_OAUTH_TOKEN=made-up-token",
+  ])("logs in with the line %j", (line) => {
+    const { stdout } = stepLogin(`DISCORD_TOKEN=x\n${line}\n`);
+
+    expect(stdout.trim().split("\n")).toEqual(["5. The Claude login: done", ...login]);
   });
 });
 

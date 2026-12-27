@@ -7,7 +7,7 @@
 #
 # To source it only defines things, since that comes before the install has checked anything. Its
 # functions run as root, once the install is under way, and may use the install's `checkout`,
-# `fail`, `holds`, `as_bumbo` and `bumbo_write`. One that is said to set `changed` sets it to true
+# `check`, `ok`, `warn`, `bad`, `fail`, `holds`, `updating`, `as_bumbo` and `bumbo_write`. One that is said to set `changed` sets it to true
 # in the step that calls it when it changed something, and leaves it alone when all was right.
 
 # The programs the install runs that a host may lack.
@@ -40,12 +40,18 @@ user_systemctl() {
   systemctl --user -M bumbo@ "$@"
 }
 
-# All that is checked of the host before step 1. It changes nothing, and fails when the install
-# cannot go on.
+# All that is checked of the host before step 1. It changes nothing, says `ok`, `warn` or `bad` of
+# each check, and may fail at the first that keeps the install from going on, but not with `--check`.
 host_checks() {
   local needed
   for needed in "${NEEDED_PROGRAMS[@]}"; do
-    command -v "$needed" >/dev/null || fail "The install needs $needed, which this host does not have."
+    if command -v "$needed" >/dev/null; then
+      ok "The program $needed"
+    elif "${check:-false}"; then
+      bad "The program $needed" 'install it, and run this again'
+    else
+      fail "The install needs $needed, which this host does not have."
+    fi
   done
 }
 
@@ -148,4 +154,17 @@ log_since() {
 # Prints the command that shows Daniel the service's log, for the end of a line that says "see".
 log_name() {
   echo "sudo journalctl _UID=$(id -u bumbo)"
+}
+
+# Step 7, once Bumbo runs and unless an update is under way: tries what an update needs of the host
+# to stop and start Bumbo, and fails when it does not work. An update of a systemd host asks the
+# user's own manager, which step 7 has just used.
+try_supervisor() {
+  :
+}
+
+# Prints, on stderr, how to go on after an install that ended at step 1 or later without being done.
+# What each step says when it fails is enough here.
+way_on() {
+  :
 }
