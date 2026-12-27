@@ -142,6 +142,18 @@ describe("the service's controller", () => {
     await refused;
   });
 
+  it("rejects a stop that sudo refuses at once, with what sudo said", async () => {
+    await service().start(never());
+    launchd.refuseStop();
+
+    const stop = service().stop(never());
+    const refused = expect(stop).rejects.toThrow("sudo: a password is required");
+
+    expect(await timed(stop)).toBe(0);
+    await refused;
+    expect(launchd.loaded("service")).toBe(true);
+  });
+
   it("tries a start three times, a second apart, while launchd lets go of the job", async () => {
     await service().start(never());
     launchd.letGoLate({ refusals: 2 });

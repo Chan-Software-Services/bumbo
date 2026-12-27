@@ -28,6 +28,8 @@ const COMMANDS = {
 
 /** What `launchctl print` exits with for a job that is not loaded. */
 const NOT_LOADED = 113;
+/** What `sudo` exits with for a command that it does not run. */
+const REFUSED = 1;
 const LOOK_EVERY_MS = 500;
 /** 10 seconds of looks. */
 const KILL_LOOKS = 20;
@@ -110,6 +112,7 @@ export function launchdService(
       try {
         await sudo(COMMANDS.stopService, signal);
       } catch (error) {
+        if ((error as { exitCode?: number }).exitCode === REFUSED) throw error;
         // It fails too when launchd is only slow to let go, so the looks decide.
         refused = error as Error;
       }
