@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,7 +12,7 @@ import { HarnessError } from "../../src/harness/port.ts";
 import { createHome } from "../../src/home/home.ts";
 import { openStore } from "../../src/store/store.ts";
 import { freshUpdate, type Step, type Update, writeUpdate } from "../../src/updater/update.ts";
-import { fakeDiscord } from "../discord/fake-discord.ts";
+import { type FakeDiscord, fakeDiscord } from "../discord/fake-discord.ts";
 import { answeringChecks, start, texts } from "../support/bumbo.ts";
 import { fakeClock } from "../support/clock.ts";
 import { DANIEL } from "../support/daniel.ts";
@@ -36,6 +36,7 @@ const USAGE = `Usage:
 const HAND_KEPT = fileURLToPath(new URL("../fixtures/hand-kept-today.md", import.meta.url));
 
 const MAIN = new URL("../../src/cli/main.ts", import.meta.url).href;
+const CLOCK = new URL("../../src/engine/clock.ts", import.meta.url).href;
 
 const doors: FakeDoor[] = [];
 
@@ -45,14 +46,14 @@ afterEach(() => {
 });
 
 /** What the `bumbo` user's home directory holds once Bumbo is installed: a home and the secrets. */
-function installed(): string {
+function installed(token = TOKEN): string {
   const root = emptyDir();
   createHome(join(root, "home"), {
     soul: "You are Bumbo, a made-up voice.\n",
     settings: { danielUserId: DANIEL },
   });
   mkdirSync(join(root, ".config/bumbo"), { recursive: true });
-  writeFileSync(join(root, ".config/bumbo/secrets.env"), `DISCORD_TOKEN=${TOKEN}\n`, {
+  writeFileSync(join(root, ".config/bumbo/secrets.env"), `DISCORD_TOKEN=${token}\n`, {
     mode: 0o600,
   });
   return root;
@@ -101,6 +102,34 @@ async function bumbo(root: string, args: string[], given: Partial<Surroundings> 
     ...given,
   });
   return { code, out, err, door, opened };
+}
+
+/**
+ * `bumbo run` as a process of its own, as `bin/bumbo` runs it but for the address of Discord and
+ * what `given` puts in its surroundings, after the lines of `before`.
+ */
+function runProcess(root: string, discord: FakeDiscord, { before = "", given = "" } = {}) {
+  const script =
+    `import { main } from ${JSON.stringify(MAIN)};\n${before}\n` +
+    `process.exitCode = await main(["run"], ` +
+    `{ root: ${JSON.stringify(root)}, rest: ${JSON.stringify(discord.api)}, ${given} });\n`;
+  const child = spawn(process.execPath, ["--input-type=module", "--eval", script], {
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: 60_000,
+    killSignal: "SIGKILL",
+  });
+  let stdout = "";
+  let stderr = "";
+  child.stdout.on("data", (chunk) => {
+    stdout += chunk;
+  });
+  child.stderr.on("data", (chunk) => {
+    stderr += chunk;
+  });
+  const ended = new Promise<{ status: number | string | null; stderr: string }>((resolve) => {
+    child.on("close", (code, signal) => resolve({ status: code ?? signal, stderr }));
+  });
+  return { child, ended, said: () => stdout };
 }
 
 describe("bumbo run", () => {
@@ -153,26 +182,80 @@ describe("bumbo run", () => {
     const discord = await fakeDiscord();
     try {
       discord.server();
-      // The command as `bin/bumbo` runs it, but for the address of Discord.
-      const script =
-        `import { main } from ${JSON.stringify(MAIN)};\n` +
-        `process.exitCode = await main(["run"], ` +
-        `{ root: ${JSON.stringify(root)}, rest: ${JSON.stringify(discord.api)} });\n`;
-
-      const ran = await new Promise<{ status: unknown; stderr: string }>((resolve) => {
-        execFile(
-          process.execPath,
-          ["--input-type=module", "--eval", script],
-          { timeout: 60_000 },
-          (error, _stdout, stderr) =>
-            resolve({ status: error?.code ?? error?.signal ?? 0, stderr }),
-        );
-      });
+      const ran = await runProcess(root, discord).ended;
 
       expect(ran.stderr.trimEnd().split("\n")).toEqual([
         "Discord login failed: An invalid token was provided.",
       ]);
       expect(ran.status).toBe(1);
+    } finally {
+      await discord.close();
+    }
+  }, 90_000);
+
+  it.each(["SIGTERM", "SIGINT"] as const)(
+    "ends at once with status 0 on a %s that comes while it waits for Discord to let it in",
+    async (signal) => {
+      const discord = await fakeDiscord();
+      try {
+        discord.server();
+        const gateway = /^\/gateway\/bot$/;
+        // Never answered, so the login neither ends nor fails.
+        discord.hold("GET", gateway);
+        const { child, ended } = runProcess(installed(discord.token), discord);
+        await expect
+          .poll(() => discord.requests.some(({ path }) => gateway.test(path)), { timeout: 30_000 })
+          .toBe(true);
+
+        child.kill(signal);
+
+        expect(await ended).toEqual({ status: 0, stderr: "" });
+      } finally {
+        await discord.close();
+      }
+    },
+    90_000,
+  );
+
+  it("lets the turn that is under way end on a SIGTERM that comes after its start", async () => {
+    const discord = await fakeDiscord();
+    try {
+      const { channels } = discord.server();
+      const { child, ended, said } = runProcess(installed(discord.token), discord, {
+        before: `
+          import { systemClock } from ${JSON.stringify(CLOCK)};
+          const clock = systemClock();
+          // The last thing a start does, once the clock is confirmed, is to set the timer for the
+          // second sweep.
+          let confirmed = false;
+          const synchronized = async () => {
+            confirmed = true;
+            return true;
+          };
+          const after = (ms, run) => {
+            if (confirmed && ms === 60_000) console.log("started");
+            return clock.after(ms, run);
+          };
+          // The first turn ends only some time after the process was told to stop.
+          const told = new Promise((resolve) => {
+            process.once("SIGTERM", () => setTimeout(resolve, 200));
+          });
+          const runJob = async ({ message }) => {
+            await told;
+            return { text: message.startsWith("Reply") ? "OK" : "NONE", resume: "" };
+          };`,
+        // No update runs, so the service manager is asked nothing.
+        given: `clock: { ...clock, after, synchronized }, harnessFactory: () => ({ runJob }),
+          github: ${JSON.stringify((await fakeGitHub()).url)}, service: {}`,
+      });
+      await expect.poll(said, { timeout: 30_000 }).toMatch(/^started$/m);
+
+      child.kill("SIGTERM");
+
+      expect(await ended).toEqual({ status: 0, stderr: "" });
+      expect(discord.messages(channels.activity).map(({ content }) => content)).toContainEqual(
+        expect.stringContaining("Self-check passed."),
+      );
     } finally {
       await discord.close();
     }

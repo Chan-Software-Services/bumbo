@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { type DiscordDoorOptions, discordDoor } from "../door/discord/discord.ts";
 import { inviteUrl } from "../door/discord/invite.ts";
 import type { Door } from "../door/port.ts";
-import { startBumbo } from "../engine/bumbo.ts";
+import { type Bumbo, startBumbo } from "../engine/bumbo.ts";
 import { type Clock, systemClock } from "../engine/clock.ts";
 import { releaseRoot } from "../engine/release.ts";
 import { claudeCodeHarness } from "../harness/claude-code/claude-code.ts";
@@ -47,7 +47,7 @@ export interface Surroundings {
   github?: string;
   /** The kind of system the command runs on, for a test's stand-in. */
   host?: HostSystem;
-  /** The service controller `update` starts the supervisor unit through, for a test's stand-in. */
+  /** The service controller the commands work through, for a test's stand-in. */
   service?: ServiceController;
   /** How long `update` waits on the update lock, which a test shortens. */
   lockWaitMs?: number;
@@ -133,13 +133,40 @@ function signalled(): Promise<void> {
   });
 }
 
+/** Does `work`, during which any of `signals` ends the process at once, by `end`. */
+async function endedBy<T>(
+  signals: readonly NodeJS.Signals[],
+  end: () => never,
+  work: () => Promise<T>,
+): Promise<T> {
+  for (const signal of signals) process.on(signal, end);
+  try {
+    return await work();
+  } finally {
+    for (const signal of signals) process.off(signal, end);
+  }
+}
+
+/** Starts Bumbo, and lets what is under way end when told to stop once it has started. */
 async function run(at: Surroundings): Promise<number> {
+  // A start may wait for as long as Discord cannot be reached, and has nothing to let end.
+  const bumbo = await endedBy(
+    ["SIGTERM", "SIGINT"],
+    () => process.exit(0),
+    () => starting(at),
+  );
+  const restart = await Promise.race([bumbo.restart.then(() => true), at.stop().then(() => false)]);
+  await bumbo.close();
+  return restart ? STOPPED : 0;
+}
+
+async function starting(at: Surroundings): Promise<Bumbo> {
   const paths = pathsOf(at.root);
   const system = at.host ?? thisHost();
   const groups = system.groups(paths.groups.run);
   groups.endLeft();
   const token = secret(paths.secrets, "DISCORD_TOKEN");
-  const bumbo = await startBumbo({
+  return startBumbo({
     homeDir: paths.home,
     door: (home) =>
       loggingIn(
@@ -158,9 +185,6 @@ async function run(at: Surroundings): Promise<number> {
     github: (repo) => gitHubApi(repo, { api: at.github }),
     clock: at.clock,
   });
-  const restart = await Promise.race([bumbo.restart.then(() => true), at.stop().then(() => false)]);
-  await bumbo.close();
-  return restart ? STOPPED : 0;
 }
 
 /** Thrown with words for the one who ran the command, which exits 1 saying them. */
@@ -303,17 +327,14 @@ async function superviseUpdate(at: Surroundings, tag: string): Promise<number> {
   groups.endLeft();
   const started = programs(groups);
   const host = systemHost(paths, at.out, system, started);
-  const stopped = () => {
-    started.kill();
-    process.exit(STOPPED);
-  };
-  const signals = ["SIGTERM", "SIGINT", "SIGHUP"] as const;
-  for (const signal of signals) process.on(signal, stopped);
-  try {
-    return await supervise(tag, paths, host);
-  } finally {
-    for (const signal of signals) process.off(signal, stopped);
-  }
+  return endedBy(
+    ["SIGTERM", "SIGINT", "SIGHUP"],
+    () => {
+      started.kill();
+      process.exit(STOPPED);
+    },
+    () => supervise(tag, paths, host),
+  );
 }
 
 /** Runs `bumbo <args>` and returns its exit status. */
