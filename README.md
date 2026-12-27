@@ -39,6 +39,7 @@ Bumbo installs on a Mac or on Linux x64, for a user `bumbo` of its own whose hom
 `sudo ./deploy/install.sh`, from a checkout whose HEAD is a release tag, installs that release for the user `bumbo`, which it creates: the Node and the OpenCode pinned in [`deploy/pins.json`](deploy/pins.json), the release under `~bumbo/app/releases/`, the home, the bot token it asks for, the Claude login, and the service, which it enables and starts.
 The service is a launchd daemon on a Mac, and the `bumbo.service` unit of that user's own systemd on Linux ([ADR 0011](docs/adr/0011-own-os-user-and-home-on-either-host.md)).
 `--import <file>` also fills the empty list from one kept by hand.
+`--home <archive>` fills a host that has no home yet with the one that `uninstall.sh --save-home` saved on another, as a move does; not with `--import`.
 A rerun changes nothing that is already right, and says "already done" for each step it finds so.
 It ends with a failure, and a line saying why, when the installed Bumbo's self-check does not pass.
 On a Mac it needs macOS 13.5 or later and the Command Line Tools, and on Linux systemd, `curl`, `git` and `sudo`.
