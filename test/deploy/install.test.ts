@@ -53,7 +53,7 @@ function install(checkout: string, args: string[]) {
 const HOSTS = join(CHECKOUT, "deploy/host");
 const HOST_FILES = readdirSync(HOSTS);
 
-/** What a file of `deploy/host/` gives the install, which names no system itself. */
+/** What a file of `deploy/host/` gives the install and the removal, which name no system. */
 const HOST_CONSTANTS = [
   "NEEDED_PROGRAMS",
   "BUMBO_HOME",
@@ -64,6 +64,7 @@ const HOST_CONSTANTS = [
   "HOME_WORDS",
   "ENABLED_WORDS",
   "STARTED_WORDS",
+  "JOBS_WORDS",
 ];
 const HOST_FUNCTIONS = [
   "host_checks",
@@ -81,7 +82,17 @@ const HOST_FUNCTIONS = [
   "log_name",
   "try_supervisor",
   "way_on",
+  "owner_of",
+  "strange_user",
+  "removed_paths",
+  "stop_jobs",
+  "user_processes",
+  "remove_own_parts",
+  "remove_user",
+  "left_by_hand",
 ];
+/** The two scripts that Daniel runs, and that name no system. */
+const SCRIPTS = ["deploy/install.sh", "deploy/uninstall.sh"];
 
 /** The script's functions, as a shell takes them. */
 function scriptFunctions(): string[] {
@@ -221,7 +232,7 @@ describe("deploy/install.sh's words", () => {
 });
 
 describe.each(HOST_FILES)("deploy/host/%s", (file) => {
-  it("says nothing when it is read, and defines all that the install asks of it", () => {
+  it("says nothing when it is read, and defines all that the two scripts ask of it", () => {
     const { stdout, stderr, status } = shell(
       [
         'source "$host_file"',
@@ -238,7 +249,7 @@ describe.each(HOST_FILES)("deploy/host/%s", (file) => {
 });
 
 describe("deploy/host/linux.sh", () => {
-  it("defines nothing that the install uses beyond what every host's file defines", () => {
+  it("defines nothing that the two scripts use beyond what every host's file defines", () => {
     const { stdout } = shell([
       "before=$(compgen -A function; compgen -v)",
       SOURCE_LINUX,
@@ -249,8 +260,18 @@ describe("deploy/host/linux.sh", () => {
       .filter((name) => /^(\w*[a-z]\w*|[A-Z][A-Z_]+)$/.test(name) && name !== "before")
       .filter((name) => !HOST_CONSTANTS.includes(name) && !HOST_FUNCTIONS.includes(name));
 
-    expect(own).toEqual(["UNIT", "user_systemctl"]);
-    expect(tracked("deploy/install.sh")).not.toMatch(/\bUNIT\b|\buser_systemctl\b/);
+    expect(own.sort()).toEqual([
+      "UNIT",
+      "delete_user",
+      "linger_off",
+      "live_units",
+      "manager_runs",
+      "user_systemctl",
+    ]);
+    for (const script of SCRIPTS) {
+      const words = tracked(script).split(/\W+/);
+      expect(own.filter((name) => words.includes(name))).toEqual([]);
+    }
   });
 
   /** Runs its checks on a host that has only these programs. */
@@ -540,10 +561,10 @@ describe("deploy/install.sh and the system it runs on", () => {
     });
   });
 
-  it("names no system, and calls no program that only some of them have", () => {
-    const script = tracked("deploy/install.sh");
+  it.each(SCRIPTS)("%s names no system, and calls no program only some of them have", (name) => {
+    const script = tracked(name);
     const words =
-      /\b(linux|darwin|macos|systemd|systemctl|journalctl|loginctl|timedatectl|launchd|launchctl|dscl|mac|macbook|useradd|getent|sha256sum|shasum)\b|\/proc\/|\bstat -|\bmv -T/gi;
+      /\b(linux|darwin|macos|systemd|systemctl|journalctl|loginctl|timedatectl|launchd|launchctl|dscl|mac|macbook|useradd|userdel|groupdel|getent|sha256sum|shasum)\b|\/proc\/|\bstat -|\bmv -T/gi;
 
     expect(script.match(words) ?? []).toEqual([]);
     expect(script.split("\n")[0]).toBe("#!/bin/bash");

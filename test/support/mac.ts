@@ -41,6 +41,11 @@ const STAND_INS: Record<string, string> = {
         if [[ $key == IsHidden ]]; then key="dsAttrTypeNative:$key"; fi
         others="$(grep -v "^$key:" "$kept")"
         printf '%s\\n%s: %s\\n' "$others" "$key" "$5" >"$kept" ;;
+      -delete)
+        (($# == 3)) || exit 64
+        [[ -z "\${dscl_refuses:-}" ]] || { echo '<main> delete status: eDSPermissionError' >&2; exit 40; }
+        [[ -f "$kept" ]] || exit 56
+        /bin/rm "$kept" ;;
       *) exit 64 ;;
     esac`,
   id: `
@@ -76,7 +81,7 @@ const STAND_INS: Record<string, string> = {
         [[ -f "$job" ]] || exit "\${not_loaded_says:-113}"
         # A job that is on its way out is so for some looks more.
         left="$(cat "$job")"
-        if [[ "$left" == 0 ]]; then rm "$job"; elif [[ -n "$left" ]]; then echo $((left - 1)) >"$job"; fi
+        if [[ "$left" == 0 ]]; then /bin/rm "$job"; elif [[ -n "$left" ]]; then echo $((left - 1)) >"$job"; fi
         exit 0 ;;
       "enable system/"*) ;;
       "bootstrap system")
@@ -91,12 +96,17 @@ const STAND_INS: Record<string, string> = {
         echo "$left" >"$MAC/loaded/$label" ;;
       "bootout system/"*)
         [[ -f "$MAC/loaded/\${2#system/}" ]] || exit 3
+        if [[ -n "\${stays:-}" && $2 == *"$stays" ]]; then exit 0; fi
+        # The supervisor starts Bumbo again in its last moments.
+        if [[ $2 == *.supervisor && -n "\${starts_the_other:-}" ]]; then
+          echo >"$MAC/loaded/$(basename "$2" .supervisor | sed 's/^system.//')"
+        fi
         echo "\${bootout_takes:-0}" >"$MAC/loaded/\${2#system/}" ;;
       *) exit 64 ;;
     esac`,
   ps: `
     case "$*" in
-      "-axww -o user= -o ppid= -o pid= -o command=") cat "$MAC/ps" ;;
+      "-axww -o user= -o ppid= -o pid= -o command=") [[ -z "\${ps_broken:-}" ]] || exit 1; cat "$MAC/ps" ;;
       "-o lstart= -p "*) grep -q " $4 " "$MAC/ps" && echo "\${ps_started:-Tue Dec 29 11:00:00 2026}    " ;;
       *) exit 64 ;;
     esac`,
@@ -182,6 +192,7 @@ export function standInMac() {
   const at = (path: string) => join(mac, path);
   return {
     paths,
+    host: { dir: mac, file: "darwin.sh", paths, bin: join(mac, "bin"), pidsBefore: 1 },
     at,
     write,
     read: (path: string) => readFileSync(at(path), "utf8"),

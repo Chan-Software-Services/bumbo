@@ -2,9 +2,9 @@
 # shellcheck disable=SC2034,SC2154 # The install uses what this sets, and sets what this uses.
 # shellcheck disable=SC2016 # Backticks quote a command for Daniel to read; nothing is to expand.
 #
-# What the install needs of a Mac. `deploy/host/linux.sh` says what each constant and function that
-# the two files share is for, and what those may use of the install; here is only what is a Mac's.
-# It also uses the install's `name` and `NODE_BIN`.
+# What the install and its removal need of a Mac. `deploy/host/linux.sh` says what each constant and
+# function that the two files share is for, and what those may use of the two scripts; here is only
+# what is a Mac's. It also uses the install's `name` and `NODE_BIN`.
 #
 # macOS has bash 3.2 and BSD's tools, and the manual pages that have the options used here are:
 # awk(1), chmod(1), chown(8), curl(1), date(1), df(1), dscl(1), git(1), grep(1), id(1), install(1),
@@ -42,6 +42,8 @@ HOME_WORDS="The home, OpenCode's config, the launchd jobs and their logs"
 ENABLED_WORDS='Bumbo enabled in launchd, and bumbo doctor'
 STARTED_WORDS='Bumbo enabled and started, and its self-check'
 
+JOBS_WORDS='The launchd jobs of Bumbo and of its updates'
+
 # This file's own, down to `host_checks`: launchd's names of the two jobs, and where the install puts
 # their files, their logs and the `sudo` rule. `src/host/macos/` and `deploy/macos/` have the same.
 SERVICE=com.chan-software-services.bumbo
@@ -51,6 +53,9 @@ SUPERVISOR_PLIST="/Library/Bumbo/$SUPERVISOR.plist"
 LOGS=/Library/Logs/Bumbo
 SUDOERS=/etc/sudoers
 SUDO_RULE=/etc/sudoers.d/bumbo
+
+# What to do when macOS does not let `dscl` make or delete a record.
+FULL_DISK_ACCESS='allow Terminal under System Settings, Privacy & Security, Full Disk Access, and run this again.'
 
 # Prints one attribute of a record as `dscl . -read` prints it, and nothing of one it does not have.
 # A value with a space in it has a line of its own, after the attribute's name.
@@ -210,7 +215,6 @@ written_at() {
   stat -f %m "$1"
 }
 
-# This file's own.
 owner_of() {
   stat -f %Su "$1"
 }
@@ -245,7 +249,7 @@ there_is() {
 # Makes a record, or sets one attribute of it.
 create() {
   dscl . -create "$@" ||
-    fail "macOS did not let the install make the user bumbo: allow Terminal under System Settings, Privacy & Security, Full Disk Access, and run this again."
+    fail "macOS did not let the install make the user bumbo: $FULL_DISK_ACCESS"
   changed=true
 }
 
@@ -525,4 +529,62 @@ try_supervisor() {
 
 way_on() {
   echo 'You may run this again, and it goes on from here. Or `sudo ./deploy/uninstall.sh` takes out what it did.' >&2
+}
+
+# The removal.
+
+# A run of the install that was cut short may have left a draft beside a file.
+removed_paths() {
+  printf '%s\n' "$SERVICE_PLIST" "$SERVICE_PLIST.new" "${SUPERVISOR_PLIST%/*}" \
+    "$SUDO_RULE" "$SUDO_RULE.new" "$LOGS" "$BUMBO_HOME"
+}
+
+strange_user() {
+  local record
+  if ! there_is Users; then return; fi
+  record="$(dscl . -read /Users/bumbo)" ||
+    fail 'The Mac did not say what its user bumbo is: restart it, and run this again.'
+  not_ours "$record"
+}
+
+stop_jobs() {
+  local found=false label
+  for label in "$SERVICE" "$SUPERVISOR"; do
+    if loaded "$label"; then found=true; fi
+  done
+  "$found" || already_gone
+  for label in "$SERVICE" "$SUPERVISOR" "$SERVICE"; do
+    unload "$label"
+  done
+  for label in "$SERVICE" "$SUPERVISOR"; do
+    if loaded "$label"; then fail "launchd has $label again: run this again."; fi
+  done
+}
+
+# launchd itself, which is root's, has the jobs, so there is no manager to leave out.
+user_processes() {
+  LC_ALL=C ps -axww -o user= -o ppid= -o pid= -o command= | awk '$1 == "bumbo" { print $3 }'
+}
+
+remove_own_parts() {
+  part "$SERVICE_PLIST" delete_paths "$SERVICE_PLIST" "$SERVICE_PLIST.new"
+  part "$SUPERVISOR_PLIST" delete_paths "$SUPERVISOR_PLIST" "$SUPERVISOR_PLIST.new"
+  part "${SUPERVISOR_PLIST%/*}" delete_paths "${SUPERVISOR_PLIST%/*}"
+  part "$SUDO_RULE" delete_paths "$SUDO_RULE" "$SUDO_RULE.new"
+  part "$LOGS" delete_paths "$LOGS"
+}
+
+# This file's own.
+delete_record() {
+  there_is "$1" || already_gone
+  dscl . -delete "/$1/bumbo" || fail "macOS did not let the removal delete /$1/bumbo: $FULL_DISK_ACCESS"
+}
+
+remove_user() {
+  part 'The user bumbo' delete_record Users
+  part 'The group bumbo' delete_record Groups
+}
+
+left_by_hand() {
+  echo '  the Command Line Tools, which other programs of this Mac may use'
 }

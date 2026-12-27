@@ -18,7 +18,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
-      - run: shellcheck deploy/install.sh deploy/host/*.sh
+      - run: shellcheck deploy/install.sh deploy/uninstall.sh deploy/host/*.sh
       - run: npm ci
       - run: npm run check
 
@@ -83,6 +83,19 @@ jobs:
             exit 1
           fi
           test "$(grep -c ': already done$' "$RUNNER_TEMP/second-run.txt")" = 5
+      - name: The removal takes all of it out, and a second one finds nothing
+        run: |
+          sudo ./deploy/uninstall.sh --delete-home --yes | tee "$RUNNER_TEMP/removal.txt"
+          for part in 'Linger for the user bumbo' /home/bumbo 'The user bumbo with its group'; do
+            grep -E "^[0-9]\. $part: removed$" "$RUNNER_TEMP/removal.txt"
+          done
+          test "$(tail -n 1 "$RUNNER_TEMP/removal.txt")" = 'Bumbo is off this host.'
+          if id bumbo || getent group bumbo || sudo test -e /home/bumbo; then
+            echo 'The removal left something.'
+            exit 1
+          fi
+          sudo ./deploy/uninstall.sh --yes | tee "$RUNNER_TEMP/second-removal.txt"
+          test "$(grep -cE '^[0-9]\. .*: already gone$' "$RUNNER_TEMP/second-removal.txt")" = 5
       # The runner is the only place a test runs the whole install, so a failure shows what it left there.
       - name: What the install left
         if: failure()
