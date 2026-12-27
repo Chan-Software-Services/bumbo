@@ -24,7 +24,7 @@ npm run check
 ```
 
 `check` runs the typecheck (`npm run typecheck`), Biome (`npm run lint`), the no-records check (`npm run check:no-records`) and the tests (`npm test`).
-CI runs the same on every push and pull request, with `shellcheck deploy/install.sh deploy/host/*.sh` before it, and in a second job it runs the install itself on the runner, as `sudo ./deploy/install.sh --ci`.
+CI runs the same on every push and pull request, with `shellcheck deploy/install.sh deploy/uninstall.sh deploy/host/*.sh` before it, and in a second job it runs the install itself on the runner, as `sudo ./deploy/install.sh --ci`, and then the removal.
 The tests download the OpenCode release pinned in [`deploy/pins.json`](deploy/pins.json) into `~/.cache/bumbo/` when it is not there yet, or when the binary there is no longer the one that was unpacked.
 
 `npm run test:live-discord` is not part of `check`: it is for the real Discord, which is reached only before the install ([ADR 0008](docs/adr/0008-live-discord-only-before-the-install.md)), and when it may not run it fails with a line saying why.
@@ -38,6 +38,10 @@ So is `node test/discord/dev-run.ts`, the dev run: a whole Bumbo on a temporary 
 A rerun changes nothing that is already right, and says "already done" for each step it finds so.
 It ends with a failure, and a line saying why, when the installed Bumbo's self-check does not pass.
 It needs `curl`, `git` and `sudo` on a Linux x64 host with systemd.
+
+`sudo ./deploy/uninstall.sh` takes all of that out again, after an install that stopped at any step too.
+With a home there it needs `--save-home <file>`, which saves the records in an archive first, or `--delete-home`, and changes nothing without one of them.
+It lists what it will delete and goes on only on the word `remove`, or with `--yes`.
 
 `bin/bumbo` is the command, installed as `/home/bumbo/.local/bin/bumbo`: `bumbo run` is the service, `bumbo todo import <file>` fills an empty list from one kept by hand, `bumbo invite-url` prints the link that invites the bot to a server, `bumbo doctor` checks that the host is as the install leaves it, `bumbo update <tag>` updates Bumbo to the release `<tag>` and, looking every 5 seconds, says the step it finds when that has changed, until the update is checked or has failed, and `bumbo supervise [<tag>]` makes the update that `app/state/update.json` records, to `<tag>` if one is given, which the update's own unit runs and nobody runs by hand.
 While an update runs, `bumbo update` for its tag follows it and for another tag refuses, as does `bumbo todo import`.

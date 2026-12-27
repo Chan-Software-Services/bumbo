@@ -83,7 +83,7 @@ const HOST_FUNCTIONS = [
   "try_supervisor",
   "way_on",
   "owner_of",
-  "strange_user",
+  "why_not_ours",
   "removed_paths",
   "stop_jobs",
   "user_processes",

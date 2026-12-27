@@ -83,9 +83,16 @@ jobs:
             exit 1
           fi
           test "$(grep -c ': already done$' "$RUNNER_TEMP/second-run.txt")" = 5
-      - name: The removal takes all of it out, and a second one finds nothing
+      - name: The removal saves the records and takes all of it out, and a second one finds nothing
         run: |
-          sudo ./deploy/uninstall.sh --delete-home --yes | tee "$RUNNER_TEMP/removal.txt"
+          # In `/tmp`, where Linux lets not even root write again to a file that was given to another.
+          records=/tmp/bumbo-records.tar.gz
+          sudo ./deploy/uninstall.sh --save-home "$records" --yes | tee "$RUNNER_TEMP/removal.txt"
+          test "$(stat -c '%a %U' "$records")" = "600 $(id -un)"
+          tar -tzf "$records" >"$RUNNER_TEMP/records.txt"
+          for kept in .git/HEAD settings/bumbo.json; do
+            grep -qxF "home/$kept" "$RUNNER_TEMP/records.txt"
+          done
           for part in 'Linger for the user bumbo' /home/bumbo 'The user bumbo with its group'; do
             grep -E "^[0-9]\. $part: removed$" "$RUNNER_TEMP/removal.txt"
           done

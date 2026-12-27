@@ -23,10 +23,12 @@ const STAND_INS: Record<string, string> = {
     [[ -e $3 ]] || exit 1
     cat "$HOST/owners/\${3//\\//_}" 2>/dev/null || echo root`,
   loginctl: `
+    [[ -z "\${logind_is_down:-}" ]] || { echo 'Failed to connect to bus: No such file or directory' >&2; exit 1; }
     case "$*" in
       "show-user bumbo --property=Linger --value")
         grep -q . "$HOST/linger" || { echo 'Failed to get user: User ID 999 is not logged in or lingering' >&2; exit 1; }
         echo yes ;;
+      list-users) echo '1000 daniel' ;;
       "disable-linger bumbo")
         [[ -z "\${linger_stays:-}" ]] || exit 1
         : >"$HOST/linger" ;;
@@ -61,7 +63,7 @@ const STAND_INS: Record<string, string> = {
   ps: `[[ "$*" == "-e -o user= -o pid= -o comm=" ]] || exit 64; [[ -z "\${ps_broken:-}" ]] || exit 1; cat "$HOST/ps"`,
   userdel: `
     [[ "$*" == bumbo ]] || exit 64
-    [[ -z "\${user_stays:-}" ]] || { echo 'userdel: user bumbo is currently used by process 1' >&2; exit 8; }
+    [[ -z "\${user_stays:-}" ]] && ! grep -q '^bumbo ' "$HOST/ps" || { echo 'userdel: user bumbo is currently used by process 1' >&2; exit 8; }
     : >"$HOST/passwd"
     [[ -n "\${keeps_group:-}" ]] || : >"$HOST/group"`,
   groupdel: `[[ "$*" == bumbo ]] || exit 64; : >"$HOST/group"`,

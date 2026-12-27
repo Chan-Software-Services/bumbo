@@ -7,10 +7,10 @@
 # said to be this file's own.
 #
 # To source it only defines things, since that comes before the install has checked anything. Its
-# functions run as root, once the install is under way, and may use the install's `checkout`,
-# `check`, `ok`, `warn`, `bad`, `fail`, `holds`, `updating`, `as_bumbo` and `bumbo_write`. One that
-# is said to set `changed` sets it to true in the step that calls it when it changed something, and
-# leaves it alone when all was right.
+# functions run as root, once the install or the removal is under way, and may use the install's
+# `checkout`, `check`, `ok`, `warn`, `bad`, `fail`, `holds`, `updating`, `as_bumbo` and
+# `bumbo_write`. One that is said to set `changed` sets it to true in the step that calls it when it
+# changed something, and leaves it alone when all was right.
 #
 # Those under "The removal" at the end are for `deploy/uninstall.sh` alone, and may use its `part`,
 # `already_gone`, `delete_paths` and `fail`.
@@ -80,7 +80,7 @@ owner_of() {
 
 # Prints what keeps a user `bumbo` that is there from being the install's, in words that start with
 # "the user bumbo", or nothing.
-strange_user() {
+why_not_ours() {
   local record
   record="$(getent passwd bumbo)" || return 0
   if [[ "$(cut -d: -f6 <<<"$record")" != "$BUMBO_HOME" ]]; then
@@ -99,7 +99,7 @@ make_user() {
     useradd -m -s /bin/bash bumbo
     changed=true
   fi
-  wrong="$(strange_user)"
+  wrong="$(why_not_ours)"
   if [[ -n "$wrong" ]]; then fail "The ${wrong#the }."; fi
   if [[ "$(mode_of "$BUMBO_HOME")" != 700 ]]; then
     chmod 700 "$BUMBO_HOME"
@@ -241,9 +241,12 @@ user_processes() {
   '
 }
 
-# This file's own.
+# This file's own. `show-user` fails too for a user who neither lingers nor is logged in, so
+# whether logind answers at all is asked by itself.
 linger_off() {
   if [[ "$(loginctl show-user bumbo --property=Linger --value 2>/dev/null || true)" != yes ]]; then
+    loginctl list-users >/dev/null 2>&1 ||
+      fail 'The host did not say whether bumbo lingers: restart it, and run this again.'
     already_gone
   fi
   loginctl disable-linger bumbo || fail 'Linger could not be turned off: run this again.'

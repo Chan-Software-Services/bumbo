@@ -539,7 +539,7 @@ removed_paths() {
     "$SUDO_RULE" "$SUDO_RULE.new" "$LOGS" "$BUMBO_HOME"
 }
 
-strange_user() {
+why_not_ours() {
   local record
   if ! there_is Users; then return; fi
   record="$(dscl . -read /Users/bumbo)" ||
@@ -574,9 +574,14 @@ remove_own_parts() {
   part "$LOGS" delete_paths "$LOGS"
 }
 
-# This file's own.
+# This file's own. `dscl` deletes a user whose processes still run, and the next run would then not
+# know them for Bumbo's.
 delete_record() {
+  local left
   there_is "$1" || already_gone
+  left="$(list_processes all)"
+  [[ -z "$left" ]] ||
+    fail "kept, since the user bumbo still has processes: restart this Mac, and run this again."
   dscl . -delete "/$1/bumbo" || fail "macOS did not let the removal delete /$1/bumbo: $FULL_DISK_ACCESS"
 }
 

@@ -7,6 +7,7 @@ import {
   readdirSync,
   readFileSync,
   readlinkSync,
+  rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -42,12 +43,17 @@ const madeMac = () => {
   return { ...mac, own };
 };
 
-/** Bumbo's app, as steps 2 and 3 leave it in the user's home. */
-const app = ({ host }: Made) => {
+/** The release, as step 2 leaves it in the user's home. */
+const release = ({ host }: Made) => {
   const home = host.paths.BUMBO_HOME as string;
   mkdirSync(join(home, "app/releases/v0.2.0"), { recursive: true });
   mkdirSync(join(home, "app/state"));
   symlinkSync(join(home, "app/releases/v0.2.0"), join(home, "app/current"));
+};
+
+/** The secrets of step 3. */
+const secrets = ({ host }: Made) => {
+  const home = host.paths.BUMBO_HOME as string;
   mkdirSync(join(home, ".config/bumbo"), { recursive: true });
   writeFileSync(join(home, ".config/bumbo/secrets.env"), "DISCORD_TOKEN=a-made-up-token\n");
 };
@@ -62,6 +68,20 @@ const records = ({ host }: Made) => {
   writeFileSync(join(home, "soul.md"), "You are Bumbo, a made-up voice.\n");
 };
 
+/** The login that step 5 has Claude Code write. */
+const login = ({ host }: Made) => {
+  const claude = join(host.paths.BUMBO_HOME as string, ".claude");
+  mkdirSync(claude);
+  writeFileSync(join(claude, ".credentials.json"), "{}\n");
+};
+
+/** A to-do that step 6 brings into the records. */
+const todos = ({ host }: Made) => {
+  const imported = join(host.paths.BUMBO_HOME as string, "home/todos");
+  mkdirSync(imported);
+  writeFileSync(join(imported, "a-made-up-one.md"), "A made-up to-do.\n");
+};
+
 type Step<T extends Made> = [what: string, does: (made: T) => void];
 
 const MAC_STEPS: Step<ReturnType<typeof madeMac>>[] = [
@@ -72,10 +92,13 @@ const MAC_STEPS: Step<ReturnType<typeof madeMac>>[] = [
   ["the home of the user", (mac) => mac.run(["make_home"])],
   ["a draft of the sudo rule", (mac) => mac.write("etc/sudoers.d/bumbo.new", "a draft\n")],
   ["step 1", (mac) => mac.run(["make_user"])],
-  ["step 3", app],
+  ["step 2", release],
+  ["step 3", secrets],
   ["the records", records],
   ["a draft of a plist", (mac) => writeFileSync(`${mac.paths.SERVICE_PLIST}.new`, "a draft\n")],
   ["step 4", (mac) => mac.run(["write_service"])],
+  ["step 5", login],
+  ["step 6", todos],
   [
     "step 7",
     (mac) => {
@@ -113,8 +136,11 @@ const LINUX_STEPS: Step<ReturnType<typeof standInLinux>>[] = [
       linux.write("ps", `${linux.read("ps")}bumbo 900 systemd\nbumbo 901 (sd-pam)\n`);
     },
   ],
-  ["step 3", app],
+  ["step 2", release],
+  ["step 3", secrets],
   ["step 4", records],
+  ["step 5", login],
+  ["step 6", todos],
   [
     "step 7",
     (linux) => {
@@ -167,7 +193,7 @@ const SYSTEMS = [
       return [
         ...[SERVICE, SUPERVISOR].map((label) => `launchctl bootout system/${label}`),
         "kill -s TERM 4242 4243 4300",
-        "tar -czf <file> -C Users/bumbo home",
+        "tar -czf - -C Users/bumbo home",
         `rm -rf ${moved(paths.SERVICE_PLIST)}`,
         `rm -rf ${moved(paths.SUPERVISOR_PLIST)}`,
         `rm -rf ${moved(dirname(paths.SUPERVISOR_PLIST as string))}`,
@@ -204,7 +230,7 @@ const SYSTEMS = [
         (unit) => `systemctl --user -M bumbo@ stop ${unit}`,
       ),
       "kill -s TERM 4242 4243 4300",
-      "tar -czf <file> -C home/bumbo home",
+      "tar -czf - -C home/bumbo home",
       "loginctl disable-linger bumbo",
       "kill -s TERM 900 901",
       "rm -rf home/bumbo",
@@ -371,7 +397,7 @@ describe.each(SYSTEMS)("deploy/uninstall.sh on $system", (system) => {
 
       expect(stderr).toBe("");
       expect(status).toBe(0);
-      expect(stdout).toContain(`\nThe records are saved in ${file}.\n`);
+      expect(stdout).toContain(`\nThe records are saved in ${file}.\n2. `);
       expect(mode(file)).toBe("600");
       expect(made.read(`owners/${file.replaceAll("/", "_")}`)).toBe("501:20\n");
       const list = spawnSync("tar", ["-tzf", file], { encoding: "utf8" }).stdout.split("\n");
@@ -387,6 +413,34 @@ describe.each(SYSTEMS)("deploy/uninstall.sh on $system", (system) => {
       ).toEqual([]);
       expect(did).not.toContain("the manager was started");
       expect(existsSync(RECORDS(made))).toBe(false);
+    });
+
+    it.each([".git/HEAD", "settings/bumbo.json"])(
+      "says that the records were not whole when they had no %s, and saves what is there",
+      (lost) => {
+        const made = installed();
+        rmSync(join(RECORDS(made), lost));
+        const file = join(emptyDir(), "saved.tar.gz");
+        const { stdout, status } = save(made, file);
+        expect(stdout).toContain(
+          `\nThe records are saved in ${file}.\nThey were not whole before that: ${RECORDS(made)}/${lost} was not there. The file has all that was.\n`,
+        );
+        expect(status).toBe(0);
+        const { stdout: list } = spawnSync("tar", ["-tzf", file], { encoding: "utf8" });
+        expect(list).toContain("home/soul.md\n");
+      },
+    );
+
+    it("deletes nothing when the file cannot be made", () => {
+      const made = installed();
+      const directory = emptyDir();
+      const file = join(directory, "saved.tar.gz");
+      // The file is there by the time that it is made.
+      const { stderr, status } = save(made, file, { vars: { on_kill: `: >'${file}'` } });
+      expect(stderr).toContain(`${file} could not be made`);
+      expect(stderr.endsWith(AGAIN)).toBe(true);
+      expect([status, readFileSync(file, "utf8")]).toEqual([1, ""]);
+      expect(existsSync(RECORDS(made))).toBe(true);
     });
 
     it("takes a file by its name alone, in the directory it is run from", () => {
@@ -537,9 +591,9 @@ describe.each(SYSTEMS)("deploy/uninstall.sh on $system", (system) => {
     asked(made);
     const file = join(emptyDir(), "saved.tar.gz");
     expect(uninstall(made.host, ["--save-home", file, "--yes"]).status).toBe(0);
-    const did = changed(made).map((line) =>
-      line.replaceAll(`${made.host.dir}/`, "").replace(file, "<file>"),
-    );
+    // The archive goes to a file that is open already. Linux refuses to let root open one again to
+    // write that was given to another in a directory like `/tmp`.
+    const did = changed(made).map((line) => line.replaceAll(`${made.host.dir}/`, ""));
     expect(did).toEqual(system.order(made));
   });
 
@@ -603,9 +657,23 @@ describe.each(SYSTEMS)("deploy/uninstall.sh on $system", (system) => {
       ),
     );
     expect(stderr).toContain("Bumbo is not wholly off this host: do what the lines above say.\n");
-    expect(numbered(stdout)).toEqual(lines(made, "removed").toSpliced(n - 1, 1));
+    // The user stays with its processes, since without it the next run would not know them.
+    const home = parts(made).indexOf(made.host.paths.BUMBO_HOME as string);
+    expect(numbered(stdout)).toEqual(
+      lines(made, "removed")
+        .slice(0, home + 1)
+        .toSpliced(n - 1, 1),
+    );
+    for (const kept of parts(made).slice(home + 1)) {
+      expect(stderr).toContain(`. ${kept}: not removed: `);
+    }
     expect(stdout).not.toContain(LAST);
     expect(status).toBe(1);
+
+    const again = uninstall(made.host, ["--yes"], { vars });
+    expect(again.stderr).toContain(`${n}. ${PROCESSES}: not removed: `);
+    expect([again.status, again.stdout.includes(LAST)]).toEqual([1, false]);
+    expect(uninstall(made.host, ["--yes"])).toMatchObject({ stderr: "", status: 0 });
   });
 
   it("keeps the user and the group while the home is there in part, and then takes out all three", () => {
@@ -730,6 +798,13 @@ describe("deploy/uninstall.sh on Linux", () => {
     const linux = install(standInLinux, LINUX_STEPS);
     expect(remove(linux, { keeps_group: "1" }).status).toBe(0);
     expect([linux.read("passwd"), linux.read("group")]).toEqual(["", ""]);
+  });
+
+  it("does not say that linger is gone when nothing said so", () => {
+    const linux = install(standInLinux, LINUX_STEPS);
+    const { stderr, status } = remove(linux, { logind_is_down: "1" });
+    expect(stderr).toMatch(/^2\. Linger for the user bumbo: not removed: .*run this again\.\n/);
+    expect(status).toBe(1);
   });
 
   it("names linger when it stays, and tries the rest", () => {

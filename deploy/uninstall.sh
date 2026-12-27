@@ -122,11 +122,15 @@ delete_paths() {
   "$found" || already_gone
 }
 
+list_processes() {
+  user_processes "$1" || fail 'The processes of this host were not listed: run this again.'
+}
+
 # Ends the processes of the user `bumbo`, by force those that have not ended after 10 seconds: `all`
 # of them, or those `but-the-manager` that `user_processes` then leaves out.
 end_processes() {
   local waited=0 signal=TERM left
-  left="$(user_processes "$1")" || fail 'The processes of this host were not listed: run this again.'
+  left="$(list_processes "$1")"
   if [[ -z "$left" ]]; then already_gone; fi
   while [[ -n "$left" ]]; do
     ((waited < 20)) ||
@@ -136,14 +140,14 @@ end_processes() {
     if ((waited == 0 || waited >= 10)); then xargs kill -s "$signal" <<<"$left" 2>/dev/null || true; fi
     sleep 1
     waited=$((waited + 1))
-    left="$(user_processes "$1")" || fail 'The processes of this host were not listed: run this again.'
+    left="$(list_processes "$1")"
   done
 }
 
 # The same once some were ended before the records were saved, so there may be none now.
 end_later_processes() {
   local left
-  left="$(user_processes all)" || fail 'The processes of this host were not listed: run this again.'
+  left="$(list_processes all)"
   if [[ -n "$left" ]]; then end_processes all; fi
 }
 
@@ -208,22 +212,29 @@ check_save() {
   fi
 }
 
+# What records that are whole have, whichever step made them.
+WHOLE=(.git/HEAD settings/bumbo.json)
+
 # Writes the archive that the install takes with `--home`, for the one who ran `sudo` and nobody
 # else, and reads its list back.
 save_home() {
   local list kept
-  (umask 077 && set -C && : >"$save") ||
+  # It is opened only here, and refused when it is there. One host does not let root open a file again
+  # to write that was given to another in a directory like `/tmp`.
+  umask 077
+  set -C
+  exec 3>"$save" ||
     fail "$save could not be made: name a file that can, and run this again."
   if [[ -n "${SUDO_UID:-}" ]]; then
     chown "$SUDO_UID:${SUDO_GID:-}" "$save" ||
       fail "$save could not be given to you: delete it, and run this again with a file on another disk."
   fi
   # Without this variable the tar of some systems adds a file `._<name>` beside many a file.
-  COPYFILE_DISABLE=1 tar -czf "$save" -C "$BUMBO_HOME" home ||
+  COPYFILE_DISABLE=1 tar -czf - -C "$BUMBO_HOME" home >&3 ||
     fail "The records were not saved, and $save is not whole: delete it, and run this again with a file on a disk that has room."
   list="$(tar -tzf "$save")" ||
     fail "$save could not be read back, so it is not whole: delete it, and run this again with a file on another disk."
-  for kept in .git/HEAD settings/bumbo.json; do
+  for kept in "${WHOLE[@]}"; do
     if is_there "$HOME_THERE/$kept" && ! grep -qxF "home/$kept" <<<"$list"; then
       fail "$save does not have home/$kept, so it is not whole: delete it, and run this again."
     fi
@@ -240,8 +251,9 @@ before_deleting() {
 
 # Saves the records once nothing of Bumbo's can write to them.
 save_records() {
+  local kept
   before_deleting end_processes but-the-manager
-  if ((outcome == 0)); then ended=true; fi
+  if ((outcome == 0)); then processes_ended=true; fi
   # Such a process may have started a job, or an update, before it ended.
   before_deleting stop_jobs
   if updating; then
@@ -249,6 +261,11 @@ save_records() {
   fi
   before_deleting save_home
   echo "The records are saved in $save."
+  for kept in "${WHOLE[@]}"; do
+    if ! is_there "$HOME_THERE/$kept"; then
+      echo "They were not whole before that: $HOME_THERE/$kept was not there. The file has all that was."
+    fi
+  done
 }
 
 # Lists what is to go, and goes on only when Daniel says so.
@@ -282,7 +299,7 @@ HOME_THERE="$BUMBO_HOME/home"
 
 ((EUID == 0)) || fail 'Run it as root: sudo ./deploy/uninstall.sh'
 
-strange="$(strange_user)" || exit 1
+strange="$(why_not_ours)" || exit 1
 if [[ -n "$strange" ]]; then
   fail "The ${strange#the }, so it is not the install's. Nothing was changed."
 fi
@@ -301,11 +318,11 @@ cd /
 
 part "$JOBS_WORDS" stop_jobs
 ((failures == 0)) || fail 'Nothing was saved or deleted.'
-ended=false
+processes_ended=false
 if [[ -n "$save" ]]; then save_records; fi
 
 remove_own_parts
-if "$ended"; then
+if "$processes_ended"; then
   part 'The processes of the user bumbo' end_later_processes
 else
   part 'The processes of the user bumbo' end_processes all
