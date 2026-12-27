@@ -475,7 +475,6 @@ describe("the host's sleep", () => {
 });
 
 describe("the checks of `bumbo doctor`", () => {
-  /** The lines doctor makes of a check. */
   const uid = process.getuid?.() as number;
 
   function plists() {

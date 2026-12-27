@@ -11,10 +11,10 @@ export const SUPERVISOR = `${SERVICE}.supervisor`;
 
 /**
  * What a Mac's programs answer, as Apple's manual pages have their forms. Each notes what it was
- * asked, and ends with 64 on a form it does not know. Their state is files under `$MAC`: a user's
- * or a group's attributes in `ds/`, the jobs that are loaded in `loaded/`, and the owner of a file
- * that is not root's in `owners/`, since the tests are no root. A variable of the same spelling as
- * one read here makes one of them fail.
+ * asked, and all but `chown`, `git` and `sleep` end with 64 on a form they do not know. Their state
+ * is files under `$MAC`: a user's or a group's attributes in `ds/`, the jobs that are loaded in
+ * `loaded/`, and the owner of a file that is not root's in `owners/`, since the tests are no root.
+ * A variable of the same spelling as one read here makes one of them fail.
  */
 const STAND_INS: Record<string, string> = {
   dscl: `

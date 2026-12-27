@@ -49,7 +49,7 @@ On a Mac it needs macOS 13.5 or later and the Command Line Tools, and on Linux s
 
 `sudo ./deploy/uninstall.sh` takes all of that out again, after an install that stopped at any step too.
 With a home there it needs `--save-home <file>`, which saves the records in an archive first, or `--delete-home`, and changes nothing without one of them.
-It lists what it will delete and goes on only on the word `remove`, or with `--yes`.
+It lists what it will delete and goes on only on the word `remove`; `--yes` leaves out the list and the question.
 
 `bin/bumbo` is the command, installed as `~bumbo/.local/bin/bumbo`: `bumbo run` is the service, `bumbo service <start|stop|restart|status>` starts, stops or restarts it, or says whether it runs, `bumbo todo import <file>` fills an empty list from one kept by hand, `bumbo invite-url` prints the link that invites the bot to a server, `bumbo doctor` checks that the host is as the install leaves it, `bumbo update <tag>` updates Bumbo to the release `<tag>` and, looking every 5 seconds, says the step it finds when that has changed, until the update is checked or has failed, and `bumbo supervise [<tag>]` makes the update that `app/state/update.json` records, to `<tag>` if one is given, which the supervisor unit runs and nobody runs by hand.
 While an update runs, `bumbo update` for its tag follows it and for another tag refuses, as does `bumbo todo import`.

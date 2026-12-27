@@ -68,7 +68,7 @@ This is the way on, where there is one:
 | 7 or 8  | `bumbo doctor` or `bumbo service` fails, as when `sudo` refuses            | "Start and stop it by hand" below.                                                                                         |
 | 10      | No answer once the Mac is awake                                            | `sudo -iu bumbo /Users/bumbo/.local/bin/bumbo service restart`                                                             |
 | 11      | No start line                                                              | `sudo -iu bumbo /Users/bumbo/.local/bin/bumbo service start`, and wait for a fix.                                          |
-| 12      | A part is `not removed`                                                    | The removal goes on past it; run the same command again.                                                                   |
+| 12      | A part is `not removed`                                                    | Run the same command again: it takes up what is left.                                                                      |
 | later   | An update by tap fails, does not end, or is rolled back                    | "When an update fails" and "An update that does not end" below.                                                            |
 
 ### What this first run is the first to show
@@ -322,9 +322,10 @@ On Linux it is `deploy/bumbo.service`, and you then restart Bumbo as "Restart, s
 
 ### When an update fails
 
-The card says that it failed and why, and the old release still runs.
-It has the button "Try again".
-On a Mac whose lid was closed during the update, that is all it takes: the wait for the self-check ran out while the Mac slept, and the release was rolled back whole.
+The card says that it failed and why, and which release runs, which is mostly the old one.
+It has the button "Try again", or "Install anyway" when only the model check failed.
+A card without a button says that the new release runs all the same: `bumbo doctor` then says what is wrong.
+On a Mac whose lid was closed during the update, Try again is all it takes: the wait for the self-check ran out while the Mac slept, and the release was rolled back whole.
 
 When the card says that the new release did not pass its self-check, and the lid was open, the release itself is what failed.
 Send the team the card's words, and install nothing over the release that runs.
@@ -684,7 +685,8 @@ sudo ./deploy/uninstall.sh --delete-home
 
 It lists what it will delete and asks `Type remove and press Enter to go on:`, and any other answer changes nothing.
 Then it prints one line per part, and last `Bumbo is off this host.`
-It goes on past a part that it could not remove, and can be run again.
+It goes on past a part that it could not remove, but for the first, which stops Bumbo: when that fails, nothing is saved or deleted.
+Either way it can be run again.
 
 On either system it ends every process of the user `bumbo`, and deletes that user with its group and its home: the releases, the bot token, the Claude login, the harness's sessions and the records.
 On a Mac it also deletes the two launchd jobs with their files, `/Library/Bumbo`, the `sudo` rule and the logs in `/Library/Logs/Bumbo`.

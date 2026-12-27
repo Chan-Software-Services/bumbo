@@ -91,8 +91,9 @@ try() {
   set -e
 }
 
-# Takes out one part with this function, and says on one line what became of it. A part that fails
-# leaves the others to be tried.
+# Takes out one part with this function, and says on one line what became of it. It counts a part
+# that failed in `failures` and returns, so that the others are tried: only the first ends the
+# removal.
 at=0
 failures=0
 part() {

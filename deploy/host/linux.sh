@@ -13,7 +13,7 @@
 # changed something, and leaves it alone when all was right.
 #
 # Those under "The removal" at the end are for `deploy/uninstall.sh` alone, and may use its `part`,
-# `already_gone`, `delete_paths` and `fail`.
+# `already_gone`, `delete_paths`, `list_processes` and `fail`.
 
 # The programs the install runs that a host may lack.
 NEEDED_PROGRAMS=(curl git journalctl loginctl sha256sum sudo systemctl tar useradd)
