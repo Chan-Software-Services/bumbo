@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { emptyDir } from "./home.ts";
@@ -125,6 +125,21 @@ const STAND_INS: Record<string, string> = {
   sntp: `[[ "$*" == "-t 4 time.apple.com" ]] || exit 64; echo "\${sntp_says-+0.012345 +/- 0.004 time.apple.com 17.253.4.125}"`,
   sleep: ":",
 };
+
+export type Mac = ReturnType<typeof standInMac>;
+
+export const mode = (path: string) => (statSync(path).mode & 0o777).toString(8);
+
+/** A file of `deploy/macos/` as HEAD has it, which is what the install writes. */
+export const fromHead = (file: string) =>
+  spawnSync("git", ["show", `HEAD:deploy/macos/${file}`], { cwd: CHECKOUT, encoding: "utf8" })
+    .stdout;
+
+const CHANGES =
+  /^(chown|mv|install|dscl \. -(?!list|read)|launchctl (?!print)|visudo|sudo|xcode-select --install)/;
+
+/** What was asked of the stand-ins that would have changed something of the Mac. */
+export const changes = (mac: Mac) => mac.asked().filter((line) => CHANGES.test(line));
 
 /** A made-up Mac: its programs, its files under one directory, and a user Daniel beside the system's. */
 export function standInMac() {

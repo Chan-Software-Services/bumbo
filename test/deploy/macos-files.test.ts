@@ -1,13 +1,11 @@
 // What `deploy/macos/` tells launchd and sudo, held to what the macOS adapter asks of them.
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mayControl, PLISTS } from "../../src/host/macos/launchd.ts";
 import { emptyDir } from "../support/home.ts";
-
-const SERVICE = "com.chan-software-services.bumbo";
-const SUPERVISOR = `${SERVICE}.supervisor`;
+import { SERVICE, SUPERVISOR } from "../support/mac.ts";
 
 const file = (name: string) => readFileSync(`deploy/macos/${name}`, "utf8");
 
@@ -67,6 +65,45 @@ describe("the files of a Mac", () => {
       StandardOutPath: "/Library/Logs/Bumbo/supervisor.log",
       StandardErrorPath: "/Library/Logs/Bumbo/supervisor.log",
     });
+  });
+
+  /** What these words of the shell stand for once the install's file for a Mac is read. */
+  const ofInstall = (words: string) =>
+    spawnSync("bash", ["-eu", "-c", `. deploy/host/darwin.sh; printf '%s\\n' ${words}`], {
+      encoding: "utf8",
+    })
+      .stdout.trimEnd()
+      .split("\n");
+
+  it("have the labels and paths that the install has", () => {
+    const [service, supervisor, servicePlist, supervisorPlist, logs, home, rule] = ofInstall(
+      '"$SERVICE" "$SUPERVISOR" "$SERVICE_PLIST" "$SUPERVISOR_PLIST" "$LOGS" "$BUMBO_HOME" "$SUDO_RULE"',
+    );
+    expect([servicePlist, supervisorPlist]).toEqual([PLISTS.service, PLISTS.supervisor]);
+    expect(rule).toBe("/etc/sudoers.d/bumbo");
+    for (const [label, log] of [
+      [service, "service"],
+      [supervisor, "supervisor"],
+    ]) {
+      expect(plist(`${label}.plist`)).toMatchObject({
+        Label: label,
+        WorkingDirectory: home,
+        StandardOutPath: `${logs}/${log}.log`,
+      });
+    }
+  });
+
+  it("run no program by its path that the install does not look for", () => {
+    const run = readdirSync("src/host/macos").flatMap(
+      (name) =>
+        readFileSync(`src/host/macos/${name}`, "utf8").match(
+          /(?<=")\/(usr\/)?s?bin\/[\w-]+(?=")/g,
+        ) ?? [],
+    );
+    expect(run).toContain("/bin/launchctl");
+    expect(ofInstall(`"\${NEEDED_PROGRAMS[@]}"`)).toEqual(
+      expect.arrayContaining([...new Set(run)]),
+    );
   });
 
   it("have the names that the adapter looks for", () => {
