@@ -7,7 +7,8 @@ const DOORS = { discord: DISCORD } satisfies Record<string, DoorKind>;
 
 /**
  * The door that is chosen. It is no setting: v0.1.0 refuses a settings file with a key it does not
- * know, and an update may be rolled back to it.
+ * know, and an update may be rolled back to it. The install reads the same word from
+ * `deploy/door/chosen`.
  */
 export const CHOSEN: keyof typeof DOORS = "discord";
 

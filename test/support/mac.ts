@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { CHOSEN } from "../../src/door/doors.ts";
 import { emptyDir } from "./home.ts";
 
 const CHECKOUT = fileURLToPath(new URL("../..", import.meta.url));
@@ -209,14 +210,16 @@ export function standInMac() {
       return lines;
     },
     /**
-     * Runs these lines after `deploy/host/darwin.sh` and the install's own functions, in a shell as
-     * strict as the install's, with the stand-ins first on its `PATH` and the Mac's paths here.
+     * Runs these lines after `deploy/host/darwin.sh`, the door's file and the install's own
+     * functions, in a shell as strict as the install's, with the stand-ins first on its `PATH` and
+     * the Mac's paths here.
      * Without `--norc` bash would read this machine's startup files: its stdin is a socket.
      */
     run(lines: string[], vars: Record<string, string> = {}) {
       const install = readFileSync(join(CHECKOUT, "deploy/install.sh"), "utf8");
       const script = [
         `source '${join(CHECKOUT, "deploy/host/darwin.sh")}'`,
+        `source '${join(CHECKOUT, `deploy/door/${CHOSEN}.sh`)}'`,
         ...(install.match(/^\w+\(\) \{$[\s\S]*?^\}$/gm) ?? []),
         ...Object.entries(paths).map(([name, path]) => `${name}='${path}'`),
         "NEEDED_PROGRAMS=(/bin/sh)",

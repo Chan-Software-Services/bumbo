@@ -234,7 +234,6 @@ describe("step 7 on a Mac", () => {
       [
         `ci=${ci} name=v1.0.0 NODE_BIN='${dirname(process.execPath)}' BUMBO=bumbo CHECK_WAIT_MINUTES=1`,
         'CHECK="$APP/state/selfcheck-$name.json" waits=0',
-        "NO_SERVER='The bot is in no server'",
         'run_bumbo() { echo "bumbo $*"; }',
         "sleep() {",
         `  [[ -f "$MAC/loaded/${SERVICE}" ]] || return 0`,

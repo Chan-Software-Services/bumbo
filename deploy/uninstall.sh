@@ -11,10 +11,11 @@
 # `--delete-home`. Bumbo is stopped before anything is saved or deleted, and the records are saved
 # before anything is deleted. When either fails, nothing is deleted.
 #
-# Like the install it names no system: what is one system's own, each path it deletes included, is a
-# constant or a function of that system's file of `deploy/host/`. So this too keeps to bash 3.2 and
-# to what every such system's tools know. The manual pages that have the options used here: bash(1),
-# grep(1), kill(1), rm(1), tail(1), tar(1), tr(1) and uname(1).
+# Like the install it names no system and no door: what is one system's own, each path it deletes
+# included, is a constant or a function of that system's file of `deploy/host/`, and what is left of
+# the door is a constant of the file of `deploy/door/` that `deploy/door/chosen` names. So this too
+# keeps to bash 3.2 and to what every such system's tools know. The manual pages that have the
+# options used here: bash(1), grep(1), kill(1), rm(1), tail(1), tar(1), tr(1) and uname(1).
 set -euo pipefail
 
 USAGE='Usage: sudo ./deploy/uninstall.sh [--save-home <file> | --delete-home] [--yes]'
@@ -295,6 +296,8 @@ HOST_FILE="$(host_file)"
 need_host
 # shellcheck source=/dev/null # Which file it is depends on the host, and each is checked by itself.
 source "$HOST_FILE"
+# shellcheck source=/dev/null # Which file it is, `chosen` says, and each is checked by itself.
+source "$checkout/deploy/door/$(<"$checkout/deploy/door/chosen").sh"
 APP="$BUMBO_HOME/app"
 HOME_THERE="$BUMBO_HOME/home"
 
@@ -337,7 +340,7 @@ fi
 
 echo 'Not taken out, and yours to delete by hand:'
 echo "  this clone, $checkout"
-echo '  the bot in the Discord developer portal, and its token with it'
+echo "  $DOOR_LEFT"
 left_by_hand
 ((failures == 0)) ||
   fail 'Bumbo is not wholly off this host: do what the lines above say.'
