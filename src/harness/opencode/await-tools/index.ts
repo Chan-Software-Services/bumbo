@@ -9,8 +9,11 @@ export interface AwaitToolsOptions {
   server: string;
   /** How long the message is held back at most. */
   limitMs: number;
-  /** The file that gets the reason when the tools did not come. OpenCode reports none. */
-  failure: string;
+  /**
+   * The file that says how the wait ended, which OpenCode does not report: empty when the tools
+   * came, else why they did not.
+   */
+  outcome: string;
 }
 
 /** The part of OpenCode's plugin API used here. */
@@ -27,8 +30,8 @@ const POLL_MS = 50;
 export default {
   id: "bumbo-await-tools",
   setup: async ({ options, mcp, session }: PluginContext): Promise<void> => {
-    /** Why the tools did not come, or undefined once they are there. */
-    async function missing(): Promise<string | undefined> {
+    /** Waits for the tools: undefined once they are there, else why they did not come. */
+    async function waitForTools(): Promise<string | undefined> {
       const deadline = Date.now() + options.limitMs;
       while (Date.now() < deadline) {
         const { data } = await mcp.list();
@@ -46,10 +49,9 @@ export default {
     // It runs before OpenCode takes the message in, so a throw here ends the run with the model
     // never asked.
     await session.hook("prompt", async () => {
-      const reason = await missing();
-      if (reason === undefined) return;
-      await writeFile(options.failure, reason, { mode: 0o600 });
-      throw new Error(reason);
+      const reason = await waitForTools();
+      await writeFile(options.outcome, reason ?? "", { mode: 0o600 });
+      if (reason !== undefined) throw new Error(reason);
     });
   },
 };

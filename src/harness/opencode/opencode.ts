@@ -1,7 +1,8 @@
-// The OpenCode 2 adapter: each turn is one `opencode run` in a turn directory, which holds the
-// configuration that gives the model its instructions and the turn's tools, and nothing else.
-// OpenCode goes on with a session in the directory it began in, so each of a session's turns makes
-// that one again.
+// The OpenCode 2 adapter: each turn is one `opencode run` in a turn directory. It holds the
+// configuration that gives the model its instructions and the turn's tools, and loads the plugin in
+// `await-tools/`, which holds the message back until the tools are there and writes how that ended
+// to the directory's `tools-wait`: nothing, or why they did not come. OpenCode goes on with a session
+// in the directory it began in, so each of a session's turns makes that one again.
 import { realpathSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
@@ -17,6 +18,7 @@ import {
   type ToolAccess,
 } from "../port.ts";
 import {
+  type Exit,
   executeTurn,
   QUIET,
   removeTurnDirectories,
@@ -55,26 +57,35 @@ function inherited(): NodeJS.ProcessEnv {
 }
 
 /** The configuration entry of the plugin that has a turn wait for its tools. */
-function awaitTools(failure: string, timeoutMs: number) {
+function toolsWaitEntry(outcome: string, timeoutMs: number) {
   const options: AwaitToolsOptions = {
     server: TOOL_SERVER,
     // A short turn waits at most a quarter of its time, so as to end with the reason, not a timeout.
     limitMs: Math.min(TOOLS_LIMIT_MS, timeoutMs / 4),
-    failure,
+    outcome,
   };
   return { package: join(import.meta.dirname, "await-tools"), options };
 }
 
-/** Throws the reason the plugin gave when the tools did not come. */
-async function checkToolsCame(failure: string): Promise<void> {
-  const reason = await readFile(failure, "utf8").catch((error: NodeJS.ErrnoException) => {
+/**
+ * The answer of a run whose turn waited for its tools. The plugin's reason comes before anything the
+ * run printed, and a run that failed by itself keeps its own error. An answer with no word of the
+ * wait is none: OpenCode only logs a plugin it cannot load, and asks the model without it.
+ */
+async function answerAfterWait(outcome: string, { code, stdout, stderr }: Exit): Promise<Answer> {
+  const reason = await readFile(outcome, "utf8").catch((error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT") return undefined;
     throw error;
   });
-  if (reason !== undefined) throw new HarnessError("unavailable", `OpenCode: ${reason}`);
+  if (reason) throw new HarnessError("unavailable", `OpenCode: ${reason}`);
+  const answer = answerOf(code, stdout, stderr);
+  if (reason === undefined) {
+    throw new HarnessError("unavailable", "OpenCode answered without waiting for Bumbo's tools.");
+  }
+  return answer;
 }
 
-function config(instructions: string, tools: ToolAccess, awaiting: ReturnType<typeof awaitTools>) {
+function config(instructions: string, tools: ToolAccess, entry: ReturnType<typeof toolsWaitEntry>) {
   return {
     agents: {
       // It would ask the model to name each session, which nothing reads.
@@ -99,7 +110,7 @@ function config(instructions: string, tools: ToolAccess, awaiting: ReturnType<ty
         },
       },
     },
-    plugins: [awaiting],
+    plugins: [entry],
     websearch: false,
     share: "disabled",
   };
@@ -154,9 +165,9 @@ export function opencodeHarness(
       await mkdir(paths.databases, { recursive: true, mode: 0o700 });
 
       const inDirectory = async (directory: string) => {
-        const failure = join(directory, "tools-failure");
-        const awaiting = awaitTools(failure, request.timeoutMs);
-        const written = JSON.stringify(config(request.instructions, request.tools, awaiting));
+        const outcome = join(directory, "tools-wait");
+        const entry = toolsWaitEntry(outcome, request.timeoutMs);
+        const written = JSON.stringify(config(request.instructions, request.tools, entry));
         await writeFile(join(directory, "opencode.jsonc"), written, { mode: 0o600 });
         const exit = await executeTurn("OpenCode", {
           command: paths.binary,
@@ -183,8 +194,7 @@ export function opencodeHarness(
           input: request.message,
           timeoutMs: request.timeoutMs,
         });
-        await checkToolsCame(failure);
-        return answerOf(exit.code, exit.stdout, exit.stderr);
+        return answerAfterWait(outcome, exit);
       };
       return withTurnDirectory(paths.turns, inDirectory, directoryName);
     }
