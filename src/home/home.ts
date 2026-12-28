@@ -52,7 +52,8 @@ export interface Home {
   write(path: string, content: string, message: string, also?: string[]): void;
   /**
    * Writes these settings into the settings file and uses them, and what else the file holds, from
-   * now on. Throws, changing nothing, when any setting is invalid or an id is none of the door's.
+   * now on; what `openHome` was given to read over the file still wins over the rest of it. Throws,
+   * changing nothing, when any setting is invalid or `openHome`'s `checkIds` refuses an id.
    */
   save(patch: SettingsInput): void;
 }

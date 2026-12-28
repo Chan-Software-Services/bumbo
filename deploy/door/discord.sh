@@ -5,7 +5,7 @@
 # `deploy/uninstall.sh` source the file of `deploy/door/` that `deploy/door/chosen` names, and each
 # such file defines the same constants: those below, and no others.
 #
-# To source it only defines things, since the install does so before it has checked anything. A form
+# To source it only defines things, since the install does so before it has checked the host. A form
 # is a regular expression that the whole of an answer matches, as bash's `=~` reads it, and the
 # question is asked again until one does.
 
