@@ -122,6 +122,7 @@ Code, tests, documents and messages use these words, and a new concept is added 
 
 - **Door**: the port through which Daniel and Bumbo talk; Discord is its first real adapter.
   A door's **traits** are what differs from one to another and the rest of the code asks it for: the longest message, the most options of a select and the longest label of one, how long the typing indicator shows, what it links without a scheme, and the words that mention a user.
+  A door's **kind** is what the rest of the code asks before there is a door: which secrets it reads, whether the ids among the settings are its own, the door itself, and the link that invites its bot.
 - **Brief**: the daily post; **weekly review**: the Sunday playbook's post.
 - **Board**: the brief and the cards as they stand in the door, which the engine edits to match the records.
   A refresh gives up on an open card whose message is gone, so that the brief no longer counts it.
