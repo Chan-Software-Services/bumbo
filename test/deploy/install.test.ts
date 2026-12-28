@@ -13,6 +13,7 @@ import {
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { CHOSEN, DOOR } from "../../src/door/doors.ts";
 import { commit, git } from "../../src/home/git.ts";
 import { createHome, openHome } from "../../src/home/home.ts";
 import { openTodo } from "../../src/todo/todo.ts";
@@ -26,14 +27,15 @@ function tracked(path: string): string {
   return readFileSync(join(CHECKOUT, path), "utf8");
 }
 
-/** A made-up checkout with one commit and no tag, holding the install script. */
+/** A made-up checkout with one commit and no tag, holding the install script and the door's file. */
 function untaggedCheckout(): string {
   const dir = emptyDir();
   git(dir, "init", "--quiet", "--initial-branch=main");
   mkdirSync(join(dir, "deploy"));
   cpSync(join(CHECKOUT, "deploy/install.sh"), join(dir, "deploy/install.sh"));
+  cpSync(DOORS, join(dir, "deploy/door"), { recursive: true });
   writeFileSync(join(dir, ".nvmrc"), tracked(".nvmrc"));
-  commit(dir, "a made-up commit", ["deploy/install.sh", ".nvmrc"]);
+  commit(dir, "a made-up commit", ["deploy", ".nvmrc"]);
   return dir;
 }
 
@@ -95,7 +97,24 @@ const HOST_FUNCTIONS = [
   "remove_user",
   "left_by_hand",
 ];
-/** The two scripts that Daniel runs, and that name no system. */
+/** Where the two scripts look for the file that holds what is one door's own. */
+const DOORS = join(CHECKOUT, "deploy/door");
+
+/** What a file of `deploy/door/` gives the install and the removal, which name no door. */
+const DOOR_CONSTANTS = [
+  "TOKEN_NAME",
+  "TOKEN_PROMPT",
+  "TOKEN_FORM",
+  "USER_ID_PROMPT",
+  "USER_ID_FORM",
+  "CI_TOKEN",
+  "CI_USER_ID",
+  "NO_SERVER",
+  "INVITE_WORDS",
+  "DOOR_LEFT",
+];
+
+/** The two scripts that Daniel runs, and that name no system and no door. */
 const SCRIPTS = ["deploy/install.sh", "deploy/uninstall.sh"];
 
 /** The script's functions, as a shell takes them. */
@@ -105,6 +124,8 @@ function scriptFunctions(): string[] {
 
 /** What a test sources before the script's functions, which call the host's. */
 const SOURCE_LINUX = `source '${join(HOSTS, "linux.sh")}'`;
+/** What a test sources before the steps that ask or say something of the door's. */
+const SOURCE_DOOR = `source '${join(DOORS, `${CHOSEN}.sh`)}'`;
 
 /** Runs these lines in a shell of its own, as strict as the script's. */
 function shell(lines: string[], vars: Record<string, string> = {}) {
@@ -202,7 +223,8 @@ function stepStart(host: { checkAfter?: number; noServerAfter?: number }) {
     run_bumbo() { :; }
     as_bumbo() { echo '{ "model": true, "probe": "pass" }'; }
   `;
-  return shell([SOURCE_LINUX, ...constants, ...scriptFunctions(), host7, "step_start"], {
+  const sources = [SOURCE_LINUX, SOURCE_DOOR];
+  return shell([...sources, ...constants, ...scriptFunctions(), host7, "step_start"], {
     CHECK: join(emptyDir(), "selfcheck-v0.2.0.json"),
     name: "v0.2.0",
     ci: "false",
@@ -224,18 +246,72 @@ describe("deploy/pins.json", () => {
   });
 });
 
-describe("deploy/install.sh's words", () => {
+describe("deploy/door/chosen", () => {
+  it("names the door that the engine talks through", () => {
+    expect(tracked("deploy/door/chosen")).toBe(`${CHOSEN}\n`);
+  });
+
+  it.each(SCRIPTS)("names the file of deploy/door/ that %s reads", (script) => {
+    const checkout = emptyDir();
+    cpSync(join(CHECKOUT, script), join(checkout, script));
+    cpSync(HOSTS, join(checkout, "deploy/host"), { recursive: true });
+    mkdirSync(join(checkout, "deploy/door"));
+    writeFileSync(join(checkout, "deploy/door/chosen"), "pigeon\n");
+    writeFileSync(join(checkout, "deploy/door/pigeon.sh"), "echo 'a pigeon'\n");
+
+    const { stdout } = spawnSync("bash", [join(checkout, script)], { env, encoding: "utf8" });
+
+    expect(stdout).toBe("a pigeon\n");
+  });
+});
+
+describe.each(readdirSync(DOORS).filter((file) => file.endsWith(".sh")))(
+  "deploy/door/%s",
+  (file) => {
+    const source = `source '${join(DOORS, file)}'`;
+
+    it("says nothing when it is read, and defines all that the two scripts ask of it", () => {
+      const run = shell([
+        source,
+        `for name in ${DOOR_CONSTANTS.join(" ")}; do [[ -n "\${!name:-}" ]] || echo "no constant $name"; done`,
+      ]);
+
+      expect(run).toMatchObject({ stdout: "", stderr: "", status: 0 });
+    });
+
+    it("has answers for `--ci` that its own questions take", () => {
+      const run = shell([
+        source,
+        '[[ "$CI_TOKEN" =~ $TOKEN_FORM && "$CI_USER_ID" =~ $USER_ID_FORM ]]',
+      ]);
+
+      expect(run).toMatchObject({ stdout: "", stderr: "", status: 0 });
+    });
+  },
+);
+
+describe("deploy/door/discord.sh", () => {
+  /** What it sets this constant to. */
+  const constant = (name: string) =>
+    shell([`source '${join(DOORS, "discord.sh")}'`, `printf %s "$${name}"`]).stdout;
+
   it("asks for the bot token in the words that have Daniel reset it first", () => {
-    expect(tracked("deploy/install.sh")).toContain(
-      "'Bot token (press Reset Token in the Discord developer portal first and paste the new one here only):'",
+    expect(constant("TOKEN_PROMPT")).toBe(
+      "Bot token (press Reset Token in the Discord developer portal first and paste the new one here only):",
     );
   });
 
-  it("looks in the journal for the words the Discord door says of a bot in no server", () => {
-    const [, words] = /^NO_SERVER='(.+)'$/m.exec(tracked("deploy/install.sh")) ?? [];
+  it("asks for Daniel's user id", () => {
+    expect(constant("USER_ID_PROMPT")).toBe("Daniel's Discord user id (digits only):");
+  });
 
-    expect(words).toBeTruthy();
-    expect(tracked("src/door/discord/discord.ts")).toContain(`"${words}: `);
+  it("names the secret that the door reads its token from", () => {
+    expect(DOOR.secrets).toEqual([constant("TOKEN_NAME")]);
+  });
+
+  it("looks in the log for the words the door says of a bot in no server", () => {
+    expect(constant("NO_SERVER")).toBeTruthy();
+    expect(tracked("src/door/discord/discord.ts")).toContain(`"${constant("NO_SERVER")}: `);
   });
 });
 
@@ -476,7 +552,7 @@ describe("deploy/install.sh on a failure", () => {
     const { stdout, stderr, status } = stopIn(
       [
         `SECRETS='${join(emptyDir(), "secrets.env")}' SETTINGS=/dev/null ci=false archive=`,
-        "TOKEN_PROMPT='Bot token:'",
+        SOURCE_DOOR,
         "as_bumbo() { cat >/dev/null; return 4; }",
         answers,
       ].join("\n"),
@@ -522,6 +598,7 @@ describe("deploy/install.sh --home", () => {
     const ran = shell(
       [
         SOURCE_LINUX,
+        SOURCE_DOOR,
         ...scriptFunctions(),
         'as_bumbo() { HOME="$user_home" bash --norc -eu -o pipefail -c "$(declare -f "$1")"$\'\\n\'\'"$@"\' "$1" "$@"; }',
         'BUMBO_HOME="$user_home"',
@@ -927,6 +1004,7 @@ describe.skipIf(process.getuid?.() === 0)("deploy/install.sh", () => {
     const dir = emptyDir();
     mkdirSync(join(dir, "deploy"));
     cpSync(join(CHECKOUT, "deploy/install.sh"), join(dir, "deploy/install.sh"));
+    cpSync(DOORS, join(dir, "deploy/door"), { recursive: true });
 
     const { status, stdout, stderr } = install(dir, []);
 

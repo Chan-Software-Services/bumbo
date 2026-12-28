@@ -10,12 +10,14 @@ import {
 import type { Door, DoorEvent, Message, MessageRef, ModalRespond, Respond } from "./port.ts";
 
 /** Puts the outbound guard in front of a door, whichever adapter it is. */
-export function guardDoor(door: Door, options: GuardOptions): Door {
+export function guardDoor(door: Door, { danielUserId }: Omit<GuardOptions, "traits">): Door {
+  const { traits } = door;
+  const options = { danielUserId, traits };
   const send = async (
     message: Message,
     deliver: (piece: Message) => Promise<MessageRef>,
   ): Promise<MessageRef> => {
-    const [first, ...rest] = splitMessage(guardMessage(message, options));
+    const [first, ...rest] = splitMessage(guardMessage(message, options), traits);
     const ref = await deliver(first);
     for (const piece of rest) await deliver(piece);
     return ref;
@@ -46,6 +48,7 @@ export function guardDoor(door: Door, options: GuardOptions): Door {
   };
 
   return {
+    traits,
     connect: (onEvent) => door.connect((event) => onEvent(guardEvent(event))),
     close: () => door.close(),
     post: (channel, message) => send(message, (piece) => door.post(channel, piece)),

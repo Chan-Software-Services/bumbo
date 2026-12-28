@@ -1,9 +1,9 @@
-import { copyFileSync, existsSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Paths } from "../../src/cli/paths.ts";
-import type { FakeDoor } from "../../src/door/fake.ts";
+import { type FakeDoor, fakeDoor } from "../../src/door/fake.ts";
 import { fakeHarness } from "../../src/harness/fake.ts";
 import { gitHubApi } from "../../src/updater/github.ts";
 import { freshUpdate, readUpdate, type Step, type Update } from "../../src/updater/update.ts";
@@ -205,6 +205,30 @@ describe("a card that is superseded", () => {
 
     github.publish(NEWER, SHA);
     await passes(clock, HALF_AN_HOUR);
+
+    expect(shown(door)).toEqual([
+      [FAILED],
+      [`${FAILED} Superseded by ${NEWER}.`],
+      [offer(NEWER), "Update", "Not now"],
+    ]);
+  });
+
+  it("loses the mention of whoever the settings named when it was pinged", async () => {
+    const first = await running();
+    await press(first.door, UPDATE);
+    await begun(first.paths);
+    fails(first.paths, first.units);
+    await passes(first.clock, MINUTE);
+    expect(shown(first.door)).toEqual([[FAILED], [PINGED, "Try again"]]);
+    await first.bumbo.close();
+    const settings = join(first.paths.home, "settings/bumbo.json");
+    writeFileSync(settings, readFileSync(settings, "utf8").replace(DANIEL, "200000000000000002"));
+
+    const { door } = await running({
+      paths: first.paths,
+      door: first.door,
+      published: [TAG, NEWER],
+    });
 
     expect(shown(door)).toEqual([
       [FAILED],
@@ -695,6 +719,21 @@ describe("an update that ended", () => {
       { id: 2, subject: NEWER, state: "open" },
       { id: 3, kind: "update-failed", state: "void" },
     ]);
+  });
+
+  it("failed is pinged with the door's own mention, which the card's last words are without", async () => {
+    const door = fakeDoor({ mention: (userId) => `@[${userId}]` });
+    const { paths, units, clock } = await running({ door });
+    await press(door, UPDATE);
+    await begun(paths);
+    fails(paths, units);
+    await passes(clock, MINUTE);
+    expect(shown(door)).toEqual([[FAILED], [`@[${DANIEL}] ${FAILED}`, "Try again"]]);
+    runs(paths, NEWER);
+
+    await press(door, TRY_AGAIN);
+
+    expect(shown(door)).toEqual([[FAILED], [FAILED]]);
   });
 });
 

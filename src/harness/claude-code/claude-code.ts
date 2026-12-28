@@ -21,6 +21,8 @@ export interface ClaudeCodePaths {
   binary: string;
   /** Where each turn's directory is made. */
   turns: string;
+  /** The names of the service's secrets, which no turn's process is given. */
+  secrets: readonly string[];
 }
 
 function mcp(tools: ToolAccess) {
@@ -72,7 +74,7 @@ export function claudeCodeHarness(paths: ClaudeCodePaths, groups?: ProcessGroups
               ...(resume === undefined ? [] : ["--resume", resume]),
             ],
             cwd: directory,
-            env: { ...withoutSecrets(), ...QUIET },
+            env: { ...withoutSecrets(paths.secrets), ...QUIET },
             input: request.message,
             timeoutMs: request.timeoutMs,
           },

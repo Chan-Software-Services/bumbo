@@ -14,6 +14,7 @@ import { basename, delimiter, join } from "node:path";
 import { backup, DatabaseSync } from "node:sqlite";
 import { pipeline } from "node:stream/promises";
 import type { Paths } from "../cli/paths.ts";
+import { DOOR } from "../door/doors.ts";
 import { systemClock } from "../engine/clock.ts";
 import { plainGitEnv } from "../home/git.ts";
 import { parseSettings, SETTINGS_PATH } from "../home/settings.ts";
@@ -184,9 +185,17 @@ export function systemDisk(): Disk {
   };
 }
 
-/** The repository of releases that the home's settings name, read anew at each call. */
-export const releaseRepo = (paths: Paths): string =>
-  parseSettings(readFileSync(join(paths.home, SETTINGS_PATH), "utf8")).releaseRepo;
+/**
+ * The repository of releases that the home's settings name, read anew at each call. It throws on
+ * settings that no start would take. `bumbo update` asks it as it begins an update, and an update as
+ * it fetches its release, both before the service is stopped. An update begun again from a failed
+ * one's card does not ask when its release is already there: the start after it refuses them.
+ */
+export function releaseRepo(paths: Paths): string {
+  const settings = parseSettings(readFileSync(join(paths.home, SETTINGS_PATH), "utf8"));
+  DOOR.checkIds(settings);
+  return settings.releaseRepo;
+}
 
 /** What a supervisor run from the command line reaches `system` through, running `programs`. */
 export function systemHost(

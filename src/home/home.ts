@@ -50,7 +50,11 @@ export interface Home {
    * When the commit fails this throws and leaves the file as it was.
    */
   write(path: string, content: string, message: string, also?: string[]): void;
-  /** Writes these settings into the settings file and uses them from now on. */
+  /**
+   * Writes these settings into the settings file and uses them, and what else the file holds, from
+   * now on; what `openHome` was given to read over the file still wins over the rest of it. Throws,
+   * changing nothing, when any setting is invalid or `openHome`'s `checkIds` refuses an id.
+   */
   save(patch: SettingsInput): void;
 }
 
@@ -86,12 +90,17 @@ export function assertHome(dir: string): void {
 
 /**
  * Opens the home at a start. `overrides` are read over the settings file. Invalid settings throw
- * before anything changes; a change found uncommitted is committed, and `INDEX.md` is written
- * again when it is missing or out of date.
+ * before anything changes, but for an id that only the door refuses, when it is opened; a change
+ * found uncommitted is committed, and `INDEX.md` is written again when it is missing or out of date.
+ * `checkIds` is the door's, which `save` asks of the file; a caller that saves nothing needs none.
  *
  * It removes git's lock files, so the caller holds the store's lock: no other engine may be writing.
  */
-export function openHome(dir: string, overrides?: SettingsInput): Home {
+export function openHome(
+  dir: string,
+  overrides?: SettingsInput,
+  checkIds?: (settings: Settings) => void,
+): Home {
   assertHome(dir);
   let settings = parseSettings(readFileSync(join(dir, SETTINGS_PATH), "utf8"), overrides);
   makeDirectories(dir);
@@ -105,7 +114,10 @@ export function openHome(dir: string, overrides?: SettingsInput): Home {
     },
     save: (patch) => {
       const content = home.read(SETTINGS_PATH);
-      const file = `${JSON.stringify(parseSettings(content, patch), null, 2)}\n`;
+      const saved = parseSettings(content, patch);
+      // The file is Daniel's to edit, so it may hold ids that no door has looked at.
+      checkIds?.(saved);
+      const file = `${JSON.stringify(saved, null, 2)}\n`;
       home.write(SETTINGS_PATH, file, `settings: set ${Object.keys(patch).join(", ")}`);
       // What was just set wins over what was read over the file at the start.
       settings = parseSettings(file, { ...overrides, ...patch });

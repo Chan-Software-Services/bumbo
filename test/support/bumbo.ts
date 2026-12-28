@@ -86,6 +86,8 @@ export async function start(
   doors.add(door);
   const bumbo = await startBumbo({
     homeDir,
+    // The fake door takes any id.
+    checkIds: () => {},
     door: () => door,
     harnessFactory: answersChecks ? answeringChecks(harnessFactory) : harnessFactory,
     clock,

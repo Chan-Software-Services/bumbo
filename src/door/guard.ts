@@ -1,14 +1,13 @@
 // The outbound guard: what every message goes through on its way into the door.
 
-import type { Component, Message } from "./port.ts";
+import type { Component, DoorTraits, Message } from "./port.ts";
 
 export interface GuardOptions {
   /** The one user a message may mention. */
   danielUserId: string;
+  /** Of the door that the message goes to. */
+  traits: DoorTraits;
 }
-
-// Discord takes no longer message than this.
-export const LIMIT = 2000;
 
 // Digit groups with any kind of space or dash between them.
 const DIGIT_RUN = /\d+(?:[\p{Zs}\p{Pd}\t]+\d+)*/gu;
@@ -17,19 +16,21 @@ const SCHEME = "[a-z][a-z0-9+.-]*";
 // Chinese, Japanese and Korean writing and its punctuation, which follow a link with no space.
 const CJK = String.raw`\p{sc=Han}\p{sc=Hira}\p{sc=Kana}\p{sc=Hang}\u3000-\u303f\uff00-\uffef`;
 const LINK_CHARS = `[^\\s<>${CJK}]+`;
-// The hosts Discord links without a scheme.
-const BARE = String.raw`www\.|discord\.gg/|(?:ptb\.|canary\.)?discord(?:app)?\.com/invite/`;
 
-// What Discord opens or fetches: anything with a scheme (in angle brackets it needs no slashes, and
-// one letter there is Discord's own markup), and the few forms it takes without one.
-const LINK = new RegExp(
-  [
-    String.raw`<(?![a-z]:)(${SCHEME}:[^\s<>]+)>`,
-    `${SCHEME}://(?:${LINK_CHARS}|(?=[${CJK}]))`,
-    `(?<![a-z0-9.-])(?:${BARE})${LINK_CHARS}`,
-  ].join("|"),
-  "giu",
-);
+/**
+ * What a door opens or fetches: anything with a scheme (in angle brackets it needs no slashes, and
+ * one letter there is markup, since no link's scheme is that short), and the few forms it takes
+ * without one.
+ */
+const links = (bareLinks: string): RegExp =>
+  new RegExp(
+    [
+      String.raw`<(?![a-z]:)(${SCHEME}:[^\s<>]+)>`,
+      `${SCHEME}://(?:${LINK_CHARS}|(?=[${CJK}]))`,
+      `(?<![a-z0-9.-])(?:${bareLinks})${LINK_CHARS}`,
+    ].join("|"),
+    "giu",
+  );
 
 function count(text: string, char: string): number {
   return text.split(char).length - 1;
@@ -59,8 +60,8 @@ function removedLink(link: string): string {
 }
 
 /** Takes the links out of outside text and a tainted session's replies. */
-function removeLinks(text: string): string {
-  const removed = text.replace(LINK, (match: string, bracketed?: string) => {
+function removeLinks(text: string, { bareLinks }: DoorTraits): string {
+  const removed = text.replace(links(bareLinks), (match: string, bracketed?: string) => {
     if (bracketed) return removedLink(bracketed);
     const length = linkLength(match);
     return removedLink(match.slice(0, length)) + match.slice(length);
@@ -190,9 +191,9 @@ function mask(text: string): string {
 }
 
 /** The outbound scan: masks the numbers in `text`, all but the one in a mention of Daniel. */
-export function outboundScan(text: string, { danielUserId }: GuardOptions): string {
+export function outboundScan(text: string, { danielUserId, traits }: GuardOptions): string {
   // A user id is long enough to pass for a card number, and a masked one would mention nobody.
-  const mention = `<@${danielUserId}>`;
+  const mention = traits.mention(danielUserId);
   return text.split(mention).map(mask).join(mention);
 }
 
@@ -216,9 +217,9 @@ function scanComponent(component: Component, options: GuardOptions): Component {
  * and no mention but a ping's.
  */
 export function guardMessage(message: Message, options: GuardOptions): Message {
-  const { danielUserId } = options;
+  const { danielUserId, traits } = options;
   const pinged = message.allowedMentions?.users.includes(danielUserId);
-  const text = message.untrusted ? removeLinks(message.text) : message.text;
+  const text = message.untrusted ? removeLinks(message.text, traits) : message.text;
   return {
     ...message,
     text: outboundScan(text, options),
@@ -243,11 +244,11 @@ function breakAt(text: string, room: number): number {
   return /[\uD800-\uDBFF]/.test(text.charAt(room - 1)) ? room - 1 : room;
 }
 
-function split(text: string): string[] {
+function split(text: string, limit: number): string[] {
   const pieces: string[] = [];
   let rest = text;
-  while (rest.length > LIMIT) {
-    const end = breakAt(rest, LIMIT);
+  while (rest.length > limit) {
+    const end = breakAt(rest, limit);
     pieces.push(rest.slice(0, end));
     rest = rest.slice(BREAKS.includes(rest.charAt(end)) ? end + 1 : end);
   }
@@ -259,10 +260,13 @@ function split(text: string): string[] {
  * A guarded message as the posts that hold it. The components go on the first, whose reference is
  * the one to edit them by.
  */
-export function splitMessage(message: Message): [Message, ...Message[]] {
-  if (message.text.length <= LIMIT) return [message];
+export function splitMessage(
+  message: Message,
+  { messageLength }: DoorTraits,
+): [Message, ...Message[]] {
+  if (message.text.length <= messageLength) return [message];
   const { components, ...bare } = message;
-  const [first = "", ...rest] = split(message.text);
+  const [first = "", ...rest] = split(message.text, messageLength);
   return [
     { ...bare, ...(components && { components }), text: first },
     ...rest.map((text) => ({ ...bare, text })),
@@ -273,17 +277,17 @@ export function splitMessage(message: Message): [Message, ...Message[]] {
  * Text that has to stay one message, cut when it is too long: at a line break if it has one, or
  * else at a space or the limit.
  */
-function cut(text: string): string {
-  if (text.length <= LIMIT) return text;
-  const line = text.lastIndexOf("\n", LIMIT - 2);
+function cut(text: string, limit: number): string {
+  if (text.length <= limit) return text;
+  const line = text.lastIndexOf("\n", limit - 2);
   if (line > 0) return `${text.slice(0, line)}\n…`;
-  return `${text.slice(0, breakAt(text, LIMIT - 1))}…`;
+  return `${text.slice(0, breakAt(text, limit - 1))}…`;
 }
 
 /** The text of an edit, which cannot become two messages. */
 export function guardEdit(message: Message, options: GuardOptions): Message {
   const guarded = guardMessage(message, options);
-  return { ...guarded, text: cut(guarded.text) };
+  return { ...guarded, text: cut(guarded.text, options.traits.messageLength) };
 }
 
 /**
@@ -291,11 +295,12 @@ export function guardEdit(message: Message, options: GuardOptions): Message {
  * stays one message.
  */
 export function guardAnswer(text: string, options: GuardOptions): string {
-  return cut(outboundScan(text, options));
+  return cut(outboundScan(text, options), options.traits.messageLength);
 }
 
 /** The text of a follow-up, which is Bumbo's own too, as the messages that hold all of it. */
 export function guardFollowUp(text: string, options: GuardOptions): string[] {
+  const { messageLength } = options.traits;
   const scanned = outboundScan(text, options);
-  return scanned.length <= LIMIT ? [scanned] : split(scanned);
+  return scanned.length <= messageLength ? [scanned] : split(scanned, messageLength);
 }

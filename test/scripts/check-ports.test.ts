@@ -147,6 +147,76 @@ describe("check-ports", () => {
     expect(check(repo)).toMatchObject({ status: 0, faults: [] });
   });
 
+  it("refuses the door's name in any letter case, and inside a longer name", () => {
+    const lines = [
+      ["Discord", "// Discord cuts it off."],
+      ["discord", 'import { Client } from "discord.js";'],
+      ["DISCORD", 'const secret = "DISCORD_TOKEN";'],
+      ["Discord", "openDiscordDoor();"],
+      ["discord", "const discordId = 1;"],
+    ];
+    const repo = makeRepo({ "src/main.ts": lines.map(([, line]) => `${line}\n`).join("") });
+
+    expect(check(repo)).toMatchObject({
+      status: 1,
+      faults: lines.map(
+        ([word], index) =>
+          `src/main.ts:${index + 1}: names ${word}, which belongs to src/door/discord/`,
+      ),
+    });
+  });
+
+  it("says that the door's name in the two scripts of the install belongs to deploy/door/", () => {
+    const paths = ["deploy/install.sh", "deploy/uninstall.sh"];
+    const repo = makeRepo(Object.fromEntries(paths.map((path) => [path, "DISCORD_TOKEN\n"])));
+
+    expect(check(repo)).toMatchObject({
+      status: 1,
+      faults: [
+        "deploy/install.sh:1: names DISCORD, which belongs to deploy/door/",
+        "deploy/uninstall.sh:1: names DISCORD, which belongs to deploy/door/",
+      ],
+    });
+  });
+
+  it("allows the door's name in its adapter, where the door is chosen and in the two checks", () => {
+    const paths = [
+      "src/door/discord/discord.ts",
+      "src/door/doors.ts",
+      "scripts/check-ports.ts",
+      "scripts/check-no-records.ts",
+      "deploy/door/discord.sh",
+      "deploy/door/chosen",
+      "test/door/discord/discord.test.ts",
+    ];
+    const repo = makeRepo(Object.fromEntries(paths.map((path) => [path, "Discord\n"])));
+
+    expect(check(repo)).toMatchObject({ status: 0, faults: [] });
+  });
+
+  it("allows the door's name in the file that chooses, and not in one whose name starts the same", () => {
+    const repo = makeRepo({ "src/door/doors.ts": "Discord\n", "src/door/doors.tsx": "Discord\n" });
+
+    expect(check(repo).faults).toEqual([
+      "src/door/doors.tsx:1: names Discord, which belongs to src/door/discord/",
+    ]);
+  });
+
+  it("allows each port's adapter its own names and not the other's", () => {
+    const repo = makeRepo({
+      "src/door/discord/discord.ts": "// Discord on a Mac\n",
+      "src/door/door.ts": "// Discord on a Mac\n",
+      "src/host/host.ts": "// Discord on a Mac\n",
+    });
+
+    expect(check(repo).faults).toEqual([
+      "src/door/discord/discord.ts:1: names Mac, which belongs to src/host/",
+      "src/door/door.ts:1: names Discord, which belongs to src/door/discord/",
+      "src/door/door.ts:1: names Mac, which belongs to src/host/",
+      "src/host/host.ts:1: names Discord, which belongs to src/door/discord/",
+    ]);
+  });
+
   it("passes when a tracked file is deleted but the deletion is not staged", () => {
     const repo = makeRepo({ "src/main.ts": "linux\n" });
     rmSync(join(repo, "src/main.ts"));

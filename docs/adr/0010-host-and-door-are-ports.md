@@ -16,9 +16,11 @@ Daniel now installs it on a MacBook, may change machines again, and asked for a 
 - What Bumbo asks of the machine it runs on goes through the host port in `src/host/`: the service and an update's supervisor, the processes it started, the clock, the checks of `bumbo doctor`, and which builds of Node and OpenCode it runs.
   It has a Linux adapter, on systemd, and a macOS adapter, on launchd, and both pass one contract suite.
 - The install has the same seam: `deploy/install.sh` is the same on both, and `deploy/host/` holds a file for each.
+  `deploy/door/` holds a file for each door, and `deploy/door/chosen` names the one it asks about.
 - What Bumbo asks of a way to talk goes through the door port in `src/door/`.
-  The limits of Discord's own that still stand elsewhere move there in a change of their own.
-- `npm run check:ports` fails when `src/` outside `src/host/`, `bin/`, `scripts/` or either deploy script names a system, and, from that same change, when one names a door outside its adapter.
+  Each adapter gives its own limits, link forms and mention as `traits`, and `src/door/doors.ts` is the one place that chooses the adapter.
+- `npm run check:ports` fails when `src/`, `bin/`, `scripts/` or either deploy script names a system or a door outside its adapter and the place that chooses it.
+  The check itself may name both, and `scripts/check-no-records.ts` the door, since it looks for a leaked token by its shape and says whose it is.
 - One release serves every host.
   `deploy/pins.json` holds a sum for each build, and `node.version` and `node.sha256` keep meaning the Linux x64 one, since the updater of the release before reads them.
 

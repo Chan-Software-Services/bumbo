@@ -30,6 +30,7 @@ import {
   type ModalRespond,
   type OwnPost,
 } from "../port.ts";
+import { TRAITS } from "./traits.ts";
 import { commandBody, messageBody, modalBody, pings } from "./wire.ts";
 
 /** The four channels as Bumbo's server names them. */
@@ -290,6 +291,7 @@ export function discordDoor(options: DiscordDoorOptions): DiscordDoor {
     }) as Promise<Listed[]>;
 
   return {
+    traits: TRAITS,
     async connect(onEvent) {
       const client = new Client({
         intents: [
@@ -337,7 +339,8 @@ export function discordDoor(options: DiscordDoorOptions): DiscordDoor {
         connected = { client: up, ...place(up), onEvent };
       } catch (error) {
         await client.destroy();
-        throw error;
+        // The words that the tests of a whole install look for in the service's log.
+        throw new Error(`Discord login failed: ${(error as Error).message}`, { cause: error });
       } finally {
         if (starting === mine) starting = undefined;
       }

@@ -12,9 +12,11 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
-import { programs } from "../../src/host/programs.ts";
-import { gitSource, systemDisk } from "../../src/updater/system.ts";
-import { emptyDir } from "../support/home.ts";
+import { pathsOf } from "../../src/cli/paths.ts";
+import { type Programs, programs } from "../../src/host/programs.ts";
+import { gitSource, systemDisk, systemHost } from "../../src/updater/system.ts";
+import { notedHost } from "../support/groups.ts";
+import { emptyDir, write } from "../support/home.ts";
 
 const VERSION = "9.9.9";
 const nameOf = (nodeBuild: string) => `node-v${VERSION}-${nodeBuild}`;
@@ -135,6 +137,29 @@ describe("what a release runs on", () => {
     await expect(source.install(dir, never())).rejects.toThrow(
       `${dir}/deploy/pins.json pins no Node`,
     );
+  });
+});
+
+describe("the clone of a release", () => {
+  it("is refused, naming the key, when an id among the settings is none of the door's", async () => {
+    const paths = pathsOf(emptyDir());
+    mkdirSync(join(paths.home, "settings"), { recursive: true });
+    write(paths.home, "settings/bumbo.json", JSON.stringify({ danielUserId: "@daniel" }));
+    const ran: string[] = [];
+    const noted: Programs = {
+      ...programs(),
+      run: async (program) => {
+        ran.push(program);
+        return "";
+      },
+    };
+    const { source } = systemHost(paths, () => {}, notedHost().host, noted);
+
+    // In a function of its own, since the settings may be refused before there is a promise.
+    const clone = async () => source.clone("v0.3.0", join(paths.releases, "v0.3.0"), never());
+
+    await expect(clone()).rejects.toThrow("settings/bumbo.json: danielUserId: not a Discord id");
+    expect(ran).toEqual([]);
   });
 });
 

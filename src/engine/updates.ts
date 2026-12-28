@@ -165,14 +165,22 @@ export interface UpdatesDeps {
 
 type RecentPosts = Awaited<ReturnType<Door["recentOwnPosts"]>>;
 
-/** A message's words without the mention a ping put before them. */
-const unpinged = (text: string) => text.replace(/^<@\d+> /, "");
-
 export function updates(deps: UpdatesDeps) {
   const { store, home, door, clock, log, pings, board, state, service, github } = deps;
   const { db } = store;
   // Everything that reads the rows and then writes them or the door, one at a time.
   const inTurn = queue();
+  // What the door puts around the id in a mention.
+  const [opens = "", closes = ""] = door.traits.mention("\0").split("\0");
+  /**
+   * A message's words without the mention a ping put before them, whoever's it is: the settings may
+   * name another user by now.
+   */
+  const unpinged = (text: string): string => {
+    const end = text.indexOf(`${closes} `, opens.length);
+    if (!text.startsWith(opens) || end < 0 || /\s/.test(text.slice(opens.length, end))) return text;
+    return text.slice(end + closes.length + 1);
+  };
   const stop = new AbortController();
   let closed = false;
   let cancelFollow: (() => void) | undefined;
@@ -234,7 +242,7 @@ export function updates(deps: UpdatesDeps) {
     return `Update to ${tag} failed: ${why}. ${on}`;
   }
 
-  /** What Bumbo last posted in `#needs-you`, the newest first, or nothing when Discord will not say. */
+  /** What Bumbo last posted in `#needs-you`, the newest first, or nothing when the door will not say. */
   async function recentPosts(): Promise<RecentPosts> {
     try {
       return await door.recentOwnPosts("needsYou", LOOK_BACK);
@@ -356,7 +364,7 @@ export function updates(deps: UpdatesDeps) {
 
   /**
    * Shows `words` as the release's card, which is a new message when it has none to rewrite or
-   * Discord would not rewrite the one it has.
+   * the door would not rewrite the one it has.
    */
   async function show(row: ReleaseRow, words: string, answer: string): Promise<void> {
     const card = cardOf(row);
@@ -536,7 +544,7 @@ export function updates(deps: UpdatesDeps) {
     },
     /** A press on a release's card. */
     press: async ({ respond }: Press, { action, tag }: ReleasePress): Promise<void> => {
-      // Before its turn, which may be behind a card being posted: Discord waits 3 seconds.
+      // Before its turn, which may be behind a card being posted: the door waits 3 seconds.
       await respond.defer({ ephemeral: true });
       return inTurn(() =>
         answer(action, tag, respond).catch(async (error) => {

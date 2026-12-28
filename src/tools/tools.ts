@@ -41,7 +41,7 @@ export function bumboTools({ home, todo, board, changed, lastSelfCheck }: ToolDe
   async function report(verb: Verb, { changed: items, skipped }: Change): Promise<Part[]> {
     const words = items.map((item) => changedWords(verb, item));
     changed(words);
-    // The change is made whether or not Discord takes the edit, which is made good later.
+    // The change is made whether or not the door takes the edit, which is made good later.
     await board.refresh().catch((error: Error) => {
       console.error(`Could not show a change: ${error.message}`);
     });

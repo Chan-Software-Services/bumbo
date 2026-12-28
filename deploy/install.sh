@@ -15,6 +15,8 @@
 #
 # It is the same on every system it installs on, and names none: what is one system's own is in that
 # system's file of `deploy/host/`, which says of each of its functions what this may expect of it.
+# Nor does it name the door that Daniel talks to Bumbo through: what it asks and says of that is in
+# the file of `deploy/door/` that `deploy/door/chosen` names.
 # So this keeps to bash 3.2 and to what every such system's tools know. The manual pages that have
 # the options used here: bash(1), curl(1), date(1), git(1), grep(1), ln(1), mkdir(1), mktemp(1),
 # rm(1), sort(1), sudo(8), tail(1), tar(1), tr(1) and uname(1).
@@ -149,6 +151,8 @@ checkout="$(cd "$(PATH=/usr/bin:/bin dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 HOST_FILE="$(host_file)"
 # shellcheck source=/dev/null # Which file it is depends on the host, and each is checked by itself.
 if [[ -f "$HOST_FILE" ]]; then source "$HOST_FILE"; fi
+# shellcheck source=/dev/null # Which file it is, `chosen` says, and each is checked by itself.
+source "$checkout/deploy/door/$(<"$checkout/deploy/door/chosen").sh"
 
 # Goes on as root, on a host that Bumbo installs on and that lacks nothing.
 need_ready_host() {
@@ -207,12 +211,6 @@ NODE_NAME="node-v$node_version-$NODE_BUILD"
 NODE_BIN="$APP/runtime/$NODE_NAME/bin"
 CHECK="$APP/state/selfcheck-$name.json"
 
-TOKEN_PROMPT='Bot token (press Reset Token in the Discord developer portal first and paste the new one here only):'
-# What `--ci` answers in Daniel's place. Neither is anyone's: Discord takes no such token.
-CI_TOKEN='ci-fake-token'
-CI_USER_ID='100000000000000000'
-# What Bumbo says, in its log, when its bot has not been invited yet.
-NO_SERVER='The bot is in no server'
 # How long step 7 waits for a self-check, whose two turns alone may take 6 minutes.
 CHECK_WAIT_MINUTES=8
 
@@ -428,17 +426,17 @@ step_answers() {
       changed=true
     fi
   fi
-  if ! grep -qs '^DISCORD_TOKEN=.' "$SECRETS"; then
+  if ! grep -qs "^$TOKEN_NAME=." "$SECRETS"; then
     if "$ci"; then
       token="$CI_TOKEN"
     else
-      until [[ "$token" =~ ^[A-Za-z0-9._-]+$ ]]; do
+      until [[ "$token" =~ $TOKEN_FORM ]]; do
         read -rs -p "$TOKEN_PROMPT " token || fail 'No bot token was given.'
         echo >&2
       done
     fi
     # Through a pipe from a builtin: the token is on no command line.
-    printf 'DISCORD_TOKEN=%s\n' "$token" | as_bumbo bumbo_write .config/bumbo/secrets.env private
+    printf '%s=%s\n' "$TOKEN_NAME" "$token" | as_bumbo bumbo_write .config/bumbo/secrets.env private
     changed=true
   elif [[ "$(mode_of "$SECRETS")" != 600 ]]; then
     as_bumbo bumbo_mode 600 .config/bumbo/secrets.env
@@ -448,8 +446,8 @@ step_answers() {
     if "$ci"; then
       user_id="$CI_USER_ID"
     else
-      until [[ "$user_id" =~ ^[0-9]+$ ]]; do
-        read -r -p "Daniel's Discord user id (digits only): " user_id || fail 'No user id was given.'
+      until [[ "$user_id" =~ $USER_ID_FORM ]]; do
+        read -r -p "$USER_ID_PROMPT " user_id || fail 'No user id was given.'
       done
       read -r -p 'Zone (default Asia/Taipei): ' zone || fail 'No zone was given.'
     fi
@@ -569,7 +567,7 @@ step_start() {
     fi
     log="$(log_since "$since" || true)"
     if ! "$invited" && [[ "$log" == *"$NO_SERVER"* ]]; then
-      echo 'The bot is in no server yet. Invite it to yours with this link; Bumbo tries again every 30 seconds:'
+      echo "$INVITE_WORDS"
       run_bumbo invite-url
       invited=true
       deadline=$((SECONDS + CHECK_WAIT_MINUTES * 60))

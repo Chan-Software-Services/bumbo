@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { discordDoor } from "../../src/door/discord/discord.ts";
+import { DISCORD } from "../../src/door/discord/kind.ts";
 import { type Bumbo, startBumbo } from "../../src/engine/bumbo.ts";
 import { fakeHarness } from "../../src/harness/fake.ts";
 import { point } from "../../src/host/link.ts";
@@ -57,6 +58,7 @@ async function startOn(dir: string, clock: FakeClock, github = unpublished) {
   });
   bumbo = await startBumbo({
     homeDir: dir,
+    checkIds: DISCORD.checkIds,
     door: () => door,
     harnessFactory: answeringChecks(() => fakeHarness()),
     clock,

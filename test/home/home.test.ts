@@ -150,6 +150,9 @@ describe("opening a home", () => {
     ["pingsPerDay", { pingsPerDay: -1 }],
     ["harness", { harness: "other" }],
     ["pingPerDay", { pingPerDay: 3 }],
+    ["danielUserId", { danielUserId: "" }],
+    ["guildId", { guildId: "made up" }],
+    ["channels.chat", { channels: { chat: "chat\n" } }],
   ])("names the key %s of an invalid settings file and changes nothing", (key, settings) => {
     const home = freshHome();
     write(home, "settings/bumbo.json", JSON.stringify(settings));
@@ -165,5 +168,61 @@ describe("opening a home", () => {
     write(home, "settings/bumbo.json", "{ zone:");
 
     expect(() => openHome(home)).toThrow(/^settings\/bumbo\.json: /);
+  });
+
+  it("takes any id without a space, whichever door it is of", () => {
+    const ids = {
+      danielUserId: "@daniel:made-up.example",
+      guildId: "T0MADEUP",
+      channels: { brief: "C1", needsYou: "+15550100", chat: "-100200", activity: "#activity" },
+    };
+
+    expect(openHome(freshHome(ids)).settings).toMatchObject(ids);
+  });
+});
+
+/** The settings file as v0.1.0 writes it once the install and the first start have set every key. */
+const AS_V0_1_0_WRITES = `{
+  "zone": "America/Vancouver",
+  "briefTime": "08:00",
+  "quietHours": [
+    "22:00",
+    "08:00"
+  ],
+  "pingsPerDay": 3,
+  "danielUserId": "100000000000000001",
+  "guildId": "100000000000000002",
+  "channels": {
+    "brief": "100000000000000003",
+    "needsYou": "100000000000000004",
+    "chat": "100000000000000005",
+    "activity": "100000000000000006"
+  },
+  "harness": "opencode",
+  "model": {
+    "opencode": "claude-agent/sonnet",
+    "claude-code": "sonnet"
+  },
+  "maxModelSessions": 1,
+  "turnTimeoutSeconds": 180,
+  "releaseRepo": "Chan-Software-Services/bumbo"
+}
+`;
+
+// An update may be rolled back to v0.1.0, which refuses a settings file with a key it does not know.
+describe("the settings of v0.1.0", () => {
+  it("are read as they stand", () => {
+    const home = freshHome();
+    write(home, "settings/bumbo.json", AS_V0_1_0_WRITES);
+
+    expect(openHome(home).settings).toEqual(JSON.parse(AS_V0_1_0_WRITES));
+  });
+
+  it("have every key of the ones written now, in the same shape", () => {
+    const home = openHome(freshHome());
+
+    home.save(JSON.parse(AS_V0_1_0_WRITES));
+
+    expect(read(home.dir, "settings/bumbo.json")).toBe(AS_V0_1_0_WRITES);
   });
 });

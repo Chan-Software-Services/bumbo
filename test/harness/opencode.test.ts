@@ -32,6 +32,9 @@ import { scriptedOpencode } from "../support/opencode.ts";
 import { toolTurn } from "../support/turn.ts";
 import { fakeUnits } from "../support/updates.ts";
 
+// Many tests here start the real OpenCode, some of them more than once, and a turn may take 60 seconds.
+vi.setConfig({ testTimeout: 120_000 });
+
 harnessContract("OpenCode", scriptedOpencode);
 
 /** The processes this one has started, and those they have: no other process is looked into. */
@@ -194,7 +197,8 @@ describe("the OpenCode adapter", () => {
   }, 60_000);
 
   test("fails within its limit, the model never asked, when the tool server never answers", async () => {
-    const request = await job("List your tools.", 24_000);
+    // A quarter of it is the wait. The rest is for OpenCode to start, slowly beside the whole suite.
+    const request = await job("List your tools.", 60_000);
 
     const answer = opencode.harness.runJob({
       ...request,
@@ -203,7 +207,7 @@ describe("the OpenCode adapter", () => {
 
     await expect(answer).rejects.toMatchObject({
       kind: "unavailable",
-      message: "OpenCode: Bumbo's tools did not come within 6 s",
+      message: "OpenCode: Bumbo's tools did not come within 15 s",
     });
     expect(opencode.model.requests).toEqual([]);
   });
@@ -276,6 +280,7 @@ describe("the OpenCode adapter", () => {
     const door = fakeDoor();
     const bumbo = await startBumbo({
       homeDir: freshHome({ danielUserId: DANIEL, model: { opencode: "scripted/model" } }),
+      checkIds: () => {},
       door: () => door,
       harnessFactory: answeringChecks(opencodeHarness(opencode.paths)),
       sessions: { claudeCode: emptyDir(), opencode: opencode.paths.databases },
@@ -318,6 +323,7 @@ describe("what OpenCode is given", () => {
       claude: join(dir, "claude"),
       turns: join(dir, "turns"),
       databases: join(dir, "databases"),
+      secrets: ["DISCORD_TOKEN"],
     })(openHome(freshHome()).settings);
 
     const answer = harness.runJob({
@@ -352,6 +358,7 @@ describe("what OpenCode's answer means", () => {
       claude: join(dir, "claude"),
       turns: join(dir, "turns"),
       databases: join(dir, "databases"),
+      secrets: [],
     };
   }
 

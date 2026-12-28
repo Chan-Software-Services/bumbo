@@ -66,8 +66,7 @@ const installTwice = () => {
     'NODE_BIN="$APP/runtime/$NODE_NAME/bin" RELEASE="$APP/releases/$name"',
     'SECRETS="$BUMBO_HOME/.config/bumbo/secrets.env" SETTINGS="$BUMBO_HOME/home/settings/bumbo.json"',
     'OPENCODE_CONFIG="$BUMBO_HOME/.config/opencode/opencode.jsonc"',
-    "CHECK=\"$APP/state/selfcheck-$name.json\" CHECK_WAIT_MINUTES=1 TOKEN_PROMPT='' answers=()",
-    "NO_SERVER='The bot is in no server'",
+    'CHECK="$APP/state/selfcheck-$name.json" CHECK_WAIT_MINUTES=1 answers=()',
     'PLAIN_PATH=$(sed "s|^$MAC/bin:||" <<<"$PATH")',
     'as_bumbo() { (export HOME="$BUMBO_HOME" PATH="$PLAIN_PATH"; "$@"); }',
     `bumbo_node() { mkdir -p "$NODE_BIN"; ln -s '${process.execPath}' "$NODE_BIN/node"; }`,
@@ -190,7 +189,7 @@ describe("the first run on a Mac", () => {
     );
     expect(questions).toEqual([
       "$TOKEN_PROMPT",
-      "Daniel's Discord user id (digits only):",
+      "$USER_ID_PROMPT",
       "Zone (default Asia/Taipei):",
       "Type remove and press Enter to go on:",
     ]);

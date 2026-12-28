@@ -27,7 +27,11 @@ export function stubbedClaude() {
   writeFileSync(binary, `#!/bin/sh\nexec '${process.execPath}' '${STUB}' '${control}' "$@"\n`, {
     mode: 0o755,
   });
-  const paths: ClaudeCodePaths = { binary, turns: join(root, "turns") };
+  const paths: ClaudeCodePaths = {
+    binary,
+    turns: join(root, "turns"),
+    secrets: ["DISCORD_TOKEN"],
+  };
   const { settings } = openHome(freshHome());
 
   return {

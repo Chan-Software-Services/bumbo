@@ -2,6 +2,7 @@ import {
   type ChannelName,
   type Door,
   type DoorEvent,
+  type DoorTraits,
   type Message,
   MessageGone,
   type MessageRef,
@@ -31,7 +32,7 @@ export interface Raised {
   ref?: MessageRef;
 }
 
-/** A door with no Discord behind it, which keeps its messages and records every call. */
+/** A door with no server behind it, which keeps its messages and records every call. */
 export interface FakeDoor extends Door {
   readonly calls: FakeCall[];
   /** Makes the next `count` calls fail. */
@@ -64,7 +65,18 @@ interface Answer {
   followedUp: boolean;
 }
 
-export function fakeDoor(): FakeDoor {
+/** The fake door's own, unless a test asks for others. */
+const TRAITS: DoorTraits = {
+  messageLength: 2000,
+  selectOptions: 25,
+  optionLength: 100,
+  typingLasts: 10_000,
+  bareLinks: String.raw`www\.`,
+  mention: (userId) => `<@${userId}>`,
+};
+
+export function fakeDoor(others: Partial<DoorTraits> = {}): FakeDoor {
+  const traits = { ...TRAITS, ...others };
   const calls: FakeCall[] = [];
   const messages: Stored[] = [];
   const threads = new Set<string>();
@@ -87,6 +99,19 @@ export function fakeDoor(): FakeDoor {
 
   function called(name: string, ...args: unknown[]): void {
     throwIfFailed(record(name, args));
+  }
+
+  /** Refuses what is over the door's limits, as a real one does. */
+  function fits({ text, components = [] }: Message): void {
+    if (text.length > traits.messageLength) throw new Error("The message is too long");
+    for (const component of components) {
+      if (component.kind !== "select") continue;
+      const { options } = component;
+      if (options.length > traits.selectOptions) throw new Error("The select has too many options");
+      if (options.some(({ label }) => label.length > traits.optionLength)) {
+        throw new Error("An option's label is too long");
+      }
+    }
   }
 
   function keep(channelId: string, message: Message, own: boolean): MessageRef {
@@ -153,6 +178,7 @@ export function fakeDoor(): FakeDoor {
   }
 
   return {
+    traits,
     calls,
     connect: async (handle) => {
       called("connect");
@@ -164,10 +190,12 @@ export function fakeDoor(): FakeDoor {
     },
     post: async (channel, message) => {
       called("post", channel, message);
+      fits(message);
       return keep(channel, message, true);
     },
     edit: async (ref, message) => {
       called("edit", ref, message);
+      fits(message);
       const stored = find(ref);
       if (!stored.own) throw new Error("The fake door edits only Bumbo's own messages");
       stored.message = structuredClone(message);
@@ -187,6 +215,7 @@ export function fakeDoor(): FakeDoor {
     },
     reply: async (threadId, message) => {
       called("reply", threadId, message);
+      fits(message);
       return keep(thread(threadId), message, true);
     },
     typing: async (threadId) => {

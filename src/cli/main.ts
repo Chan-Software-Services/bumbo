@@ -2,9 +2,8 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { type DiscordDoorOptions, discordDoor } from "../door/discord/discord.ts";
-import { inviteUrl } from "../door/discord/invite.ts";
-import type { Door } from "../door/port.ts";
+import { DOOR } from "../door/doors.ts";
+import type { Door, DoorAccess, DoorOptions } from "../door/port.ts";
 import { type Bumbo, startBumbo } from "../engine/bumbo.ts";
 import { type Clock, systemClock } from "../engine/clock.ts";
 import { releaseRoot } from "../engine/release.ts";
@@ -36,14 +35,14 @@ export interface Surroundings {
   out(line: string): void;
   err(line: string): void;
   /** Makes the door `run` connects. */
-  door(options: DiscordDoorOptions): Door;
+  door(options: DoorOptions): Door;
   /** Makes the harness the settings name, when it is not the release's pinned one. */
   harnessFactory?: HarnessFactory;
   clock: Clock;
   /** Resolves when `run` is to stop. */
   stop(): Promise<void>;
-  /** Discord's REST address, for a test's stand-in. */
-  rest?: string;
+  /** The address of the door's server, for a test's stand-in. */
+  address?: string;
   /** The address of GitHub's API, for a test's stand-in. */
   github?: string;
   /** The kind of system the command runs on, for a test's stand-in. */
@@ -112,13 +111,15 @@ export function pinnedHarness(
 ): HarnessFactory {
   const release = releaseRoot();
   const claude = join(release, "node_modules/.bin/claude");
-  const claudeCode = claudeCodeHarness({ binary: claude, turns }, groups);
+  const { secrets } = DOOR;
+  const claudeCode = claudeCodeHarness({ binary: claude, turns, secrets }, groups);
   const opencode = opencodeHarness(
     {
       binary: join(release, "vendor/opencode/opencode"),
       claude,
       turns,
       databases: sessions.opencode,
+      secrets,
     },
     () => clock.now(),
     groups,
@@ -128,20 +129,6 @@ export function pinnedHarness(
     // Both make them in the one directory, so either removes them all.
     { removeTurnDirectories: claudeCode.removeTurnDirectories },
   );
-}
-
-/** A door whose failure to connect is said as the service's log is read for it. */
-function loggingIn(door: Door): Door {
-  return {
-    ...door,
-    connect: async (onEvent) => {
-      try {
-        await door.connect(onEvent);
-      } catch (error) {
-        throw new Error(`Discord login failed: ${(error as Error).message}`, { cause: error });
-      }
-    },
-  };
 }
 
 /** Resolves when the service manager, or a terminal, tells the process to stop. */
@@ -167,7 +154,7 @@ async function endedBy<T>(
 
 /** Starts Bumbo, and lets what is under way end when told to stop once it has started. */
 async function run(at: Surroundings): Promise<number> {
-  // A start may wait for as long as Discord cannot be reached, so nothing of it is waited for.
+  // A start may wait for as long as the door's server cannot be reached, so nothing of it is waited for.
   const { bumbo, stopped } = await endedBy(
     ["SIGTERM", "SIGINT"],
     () => process.exit(0),
@@ -182,24 +169,26 @@ async function run(at: Surroundings): Promise<number> {
   return restart ? STOPPED : 0;
 }
 
+/** What the door is reached with: its secrets, from the secrets file, and its server's address. */
+function doorAccess(at: Surroundings): DoorAccess {
+  const { secrets } = pathsOf(at.root);
+  return { secret: (name) => secret(secrets, name), address: at.address };
+}
+
 async function starting(at: Surroundings): Promise<Bumbo> {
   const paths = pathsOf(at.root);
   const system = at.host ?? thisHost();
   const groups = system.groups(paths.groups.run);
   groups.endLeft();
-  const token = secret(paths.secrets, "DISCORD_TOKEN");
+  const access = doorAccess(at);
+  // Before anything is opened, so that a start without one fails at once.
+  for (const name of DOOR.secrets) access.secret(name);
   takeSecrets(paths.secrets);
   return startBumbo({
     homeDir: paths.home,
+    checkIds: DOOR.checkIds,
     door: (home) =>
-      loggingIn(
-        at.door({
-          token,
-          settings: home.settings,
-          save: (found) => home.save(found),
-          rest: at.rest,
-        }),
-      ),
+      at.door({ ...access, settings: home.settings, save: (found) => home.save(found) }),
     harnessFactory: at.harnessFactory ?? pinnedHarness(paths, at.clock, groups),
     sessions: paths.sessions,
     state: paths.state,
@@ -253,8 +242,7 @@ function importTodo(at: Surroundings, file: string): number {
 }
 
 async function invite(at: Surroundings): Promise<number> {
-  const token = secret(pathsOf(at.root).secrets, "DISCORD_TOKEN");
-  at.out(await inviteUrl({ token, rest: at.rest }));
+  at.out(await DOOR.inviteUrl(doorAccess(at)));
   return 0;
 }
 
@@ -381,7 +369,7 @@ export async function main(args: string[], given: Partial<Surroundings> = {}): P
     root: homedir(),
     out: (line) => console.log(line),
     err: (line) => console.error(line),
-    door: discordDoor,
+    door: DOOR.open,
     clock: systemClock(),
     stop: signalled,
     ...given,

@@ -202,7 +202,7 @@ export function sweeper(deps: SweepDeps): () => Promise<void> {
       // The cards come after the day's brief.
       if (briefed) await attempt("Asking about old items", () => askAbout(day));
     }
-    await attempt("Bringing Discord up to date", () => board.mend());
+    await attempt("Bringing the door up to date", () => board.mend());
     await attempt("Sending a held ping", () => pings.flush());
     if (pruned !== day) {
       await attempt("Pruning old sessions", async () => {

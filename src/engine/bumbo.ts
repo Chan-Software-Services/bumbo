@@ -4,7 +4,7 @@ import type { Door } from "../door/port.ts";
 import { guardDoor } from "../door/wrap.ts";
 import type { HarnessFactory } from "../harness/port.ts";
 import { assertHome, type Home, openHome } from "../home/home.ts";
-import type { SettingsInput } from "../home/settings.ts";
+import type { Settings, SettingsInput } from "../home/settings.ts";
 import type { ServiceController } from "../host/port.ts";
 import { openStore, type Store } from "../store/store.ts";
 import { openTodo } from "../todo/todo.ts";
@@ -32,6 +32,8 @@ const WAIT_FOR_CLOCK = 10 * 60_000;
 
 export interface BumboOptions {
   homeDir: string;
+  /** Throws when an id among the settings is none of the door's: asked before any are saved. */
+  checkIds: (settings: Settings) => void;
   /** Makes the door, which may keep what it finds in the home's settings. */
   door: (home: Home) => Door;
   /** Makes the harness the settings name, which answers Daniel. */
@@ -100,10 +102,11 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
   // By the monotonic clock, so that a wall clock put right since the start moves this time with it.
   const startedAt = () => new Date(clock.now().getTime() - (clock.monotonic() - launched));
   // Under the store's lock, as `openHome` asks.
-  const home = openHome(homeDir, settings);
+  const home = openHome(homeDir, settings, options.checkIds);
+  // As soon as the home is open, since it refuses an id among the settings that is none of the door's.
+  const door = guardDoor(options.door(home), { danielUserId: home.settings.danielUserId ?? "" });
   // Under the lock too: of two Bumbos started on one home, only the one that runs removes any.
   await options.harnessFactory.removeTurnDirectories?.();
-  const door = guardDoor(options.door(home), { danielUserId: home.settings.danielUserId ?? "" });
   const log = activityLog(store, door, clock);
   // A day that a wrong clock ended would never come back, so no change ends one before the sweeps run.
   let trusted = false;
@@ -178,6 +181,7 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
     log,
     refusedStranger: refused.stranger,
     todo,
+    traits: door.traits,
     board: shown,
     talk: talk.message,
     selfCheck,
