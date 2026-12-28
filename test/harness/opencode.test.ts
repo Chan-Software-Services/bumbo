@@ -280,6 +280,7 @@ describe("the OpenCode adapter", () => {
     const door = fakeDoor();
     const bumbo = await startBumbo({
       homeDir: freshHome({ danielUserId: DANIEL, model: { opencode: "scripted/model" } }),
+      checkIds: () => {},
       door: () => door,
       harnessFactory: answeringChecks(opencodeHarness(opencode.paths)),
       sessions: { claudeCode: emptyDir(), opencode: opencode.paths.databases },

@@ -182,7 +182,9 @@ export interface DoorOptions extends DoorAccess {
 export interface DoorKind {
   /** The names the door's secrets have in the secrets file, which no harness is given. */
   secrets: readonly string[];
-  /** Makes the door, not yet connected. Throws a `SettingsError` when an id is none of the door's. */
+  /** Throws a `SettingsError`, naming the keys, when an id among the settings is none of the door's. */
+  checkIds(settings: Settings): void;
+  /** Makes the door, not yet connected. Throws as `checkIds` does. */
   open(options: DoorOptions): Door;
   /** The link that lets the bot into Daniel's server. */
   inviteUrl(access: DoorAccess): Promise<string>;

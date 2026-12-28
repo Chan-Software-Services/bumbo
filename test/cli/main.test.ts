@@ -25,6 +25,7 @@ import {
   writeUpdate,
 } from "../../src/updater/update.ts";
 import { type FakeDiscord, fakeDiscord } from "../discord/fake-discord.ts";
+import { commandInteraction } from "../discord/interactions.ts";
 import { answeringChecks, start, texts } from "../support/bumbo.ts";
 import { fakeClock } from "../support/clock.ts";
 import { DANIEL } from "../support/daniel.ts";
@@ -395,6 +396,71 @@ describe("bumbo run", () => {
     expect(err).toEqual(["settings/bumbo.json: danielUserId: not a Discord id"]);
     expect(code).toBe(1);
   });
+
+  it("does not put in force an id that is none of the door's, written while it runs, and keeps answering", async () => {
+    const root = installed();
+    const home = join(root, "home");
+    const discord = await fakeDiscord();
+    writeFileSync(join(root, ".config/bumbo/secrets.env"), `DISCORD_TOKEN=${discord.token}\n`);
+    try {
+      const { guildId, channels } = discord.server();
+      const { child, ended, said } = runProcess(root, discord, {
+        before: `
+          import { systemClock } from ${JSON.stringify(CLOCK)};
+          const clock = systemClock();
+          let confirmed = false;
+          const synchronized = async () => {
+            confirmed = true;
+            return true;
+          };
+          const after = (ms, run) => {
+            if (confirmed && ms === 60_000) console.log("started");
+            return clock.after(ms, run);
+          };
+          const runJob = async ({ message }) => ({
+            text: message.startsWith("Reply") ? "OK" : "NONE",
+            resume: "",
+          });`,
+        given: `clock: { ...clock, after, synchronized }, harnessFactory: () => ({ runJob }),
+          github: ${JSON.stringify((await fakeGitHub()).url)}, service: {}`,
+      });
+      await expect.poll(said, { timeout: 30_000 }).toMatch(/^started$/m);
+      const where = { applicationId: discord.applicationId, guildId, channelId: channels.chat };
+      // An answer comes with the interaction's callback, or over the one that said it would come.
+      const answers = () =>
+        discord.requests.flatMap(({ path, body }) => {
+          const { content, data } = (body ?? {}) as { content?: string; data?: typeof body };
+          const text = path.endsWith("/callback")
+            ? (data as { content?: string }).content
+            : path.endsWith("/messages/@original") && content;
+          return text ? [text] : [];
+        });
+      const settings = JSON.parse(read(home, "settings/bumbo.json"));
+      const edited = JSON.stringify({ ...settings, danielUserId: "@daniel" });
+      write(home, "settings/bumbo.json", edited);
+
+      const zone = { name: "zone", type: 3 as const, value: "Pacific/Auckland" };
+      discord.dispatch("INTERACTION_CREATE", commandInteraction(where, "zone", "set", [zone]));
+      await expect.poll(answers, { timeout: 10_000 }).toHaveLength(1);
+      discord.dispatch("INTERACTION_CREATE", commandInteraction(where, "bumbo", "status", []));
+      await expect.poll(answers, { timeout: 10_000 }).toHaveLength(2);
+
+      expect(answers()).toEqual([
+        "That failed: settings/bumbo.json: danielUserId: not a Discord id",
+        expect.stringContaining("Harness: opencode"),
+      ]);
+      expect(read(home, "settings/bumbo.json")).toBe(edited);
+
+      child.kill("SIGTERM");
+      expect(await ended).toEqual({
+        status: 0,
+        stderr:
+          "A command or a press failed: settings/bumbo.json: danielUserId: not a Discord id\n",
+      });
+    } finally {
+      await discord.close();
+    }
+  }, 90_000);
 
   it("takes a token written in quotes, among comments and other keys", async () => {
     const root = installed();

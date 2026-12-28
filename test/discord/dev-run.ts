@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { DateTime } from "luxon";
 import { fetchOpencode, opencodePin } from "../../scripts/fetch-opencode.ts";
 import { CHANNEL_NAMES, type Raisable } from "../../src/door/discord/discord.ts";
+import { DISCORD } from "../../src/door/discord/kind.ts";
 import type { ChannelName, Door, Message, MessageRef } from "../../src/door/port.ts";
 import { startBumbo } from "../../src/engine/bumbo.ts";
 import { type Clock, systemClock } from "../../src/engine/clock.ts";
@@ -255,6 +256,7 @@ export async function devRun(server: Server, bench: Bench): Promise<void> {
   opencode.script({ reply: "OK" }, { reply: "NONE" });
   const bumbo = await startBumbo({
     homeDir,
+    checkIds: DISCORD.checkIds,
     door: () => door,
     harnessFactory: opencodeHarness(opencode.paths),
     // All of it this run's own, as the daily prune deletes from the sessions for good.

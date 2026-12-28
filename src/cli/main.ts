@@ -186,6 +186,7 @@ async function starting(at: Surroundings): Promise<Bumbo> {
   takeSecrets(paths.secrets);
   return startBumbo({
     homeDir: paths.home,
+    checkIds: DOOR.checkIds,
     door: (home) =>
       at.door({ ...access, settings: home.settings, save: (found) => home.save(found) }),
     harnessFactory: at.harnessFactory ?? pinnedHarness(paths, at.clock, groups),

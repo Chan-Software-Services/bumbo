@@ -154,6 +154,22 @@ describe("bumbo update", () => {
     expect(made(at.fake)).toEqual([]);
   });
 
+  it("refuses, naming the key, when an id among the settings is none of the door's", async () => {
+    const at = host();
+    const settings = { releaseRepo: REPO, danielUserId: "@daniel" };
+    writeFileSync(join(at.paths.home, "settings/bumbo.json"), JSON.stringify(settings));
+
+    const command = update(at, TAG);
+    // One that is not refused follows its update for good.
+    await vi.waitFor(() => expect([...command.err, ...command.out]).not.toEqual([]));
+
+    expect(command.err).toEqual(["settings/bumbo.json: danielUserId: not a Discord id"]);
+    expect(await command.code).toBe(1);
+    expect(github.asked).toEqual([]);
+    expect(existsSync(updateFile(at.paths))).toBe(false);
+    expect(made(at.fake)).toEqual([]);
+  });
+
   it("ends with 1, saying why, when the update it followed failed", async () => {
     const at = host();
     const command = update(at, TAG);
