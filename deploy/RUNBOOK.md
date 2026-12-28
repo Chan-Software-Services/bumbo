@@ -656,7 +656,7 @@ sudo -v && (read -rs TOKEN; [ -n "$TOKEN" ] || { echo 'Nothing was saved.'; exit
 ```
 
 When it says `Nothing was saved.`, no token was pasted: copy the token and run the command again.
-Otherwise the token is then in `secrets.env`, in place of an older one, and in no history and on no command line.
+When it ends without a message, the token is then in `secrets.env`, in place of an older one, and in no history and on no command line.
 Clear Terminal right after, with Command-K.
 
 During an install, run `sudo ./deploy/install.sh` again from the clone.
