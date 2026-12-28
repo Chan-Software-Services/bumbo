@@ -651,10 +651,11 @@ It prints the token, which is a secret like the code: send nothing of what it pr
 Copy the token, and give it to this command, which shows nothing while you paste it and press Enter:
 
 ```sh
-sudo -v && (read -rs TOKEN && [ -n "$TOKEN" ] && printf 'CLAUDE_CODE_OAUTH_TOKEN=%s\n' "$TOKEN" | sudo -iu bumbo sh -c 'umask 077; cd .config/bumbo && { grep -v ^CLAUDE_CODE_OAUTH_TOKEN= secrets.env; cat; } >secrets.new && mv secrets.new secrets.env')
+sudo -v && (read -rs TOKEN; [ -n "$TOKEN" ] || { echo 'Nothing was saved.'; exit 1; }; printf 'CLAUDE_CODE_OAUTH_TOKEN=%s\n' "$TOKEN" | sudo -iu bumbo sh -c 'umask 077; cd .config/bumbo && { grep -v ^CLAUDE_CODE_OAUTH_TOKEN= secrets.env; cat; } >secrets.new && mv secrets.new secrets.env')
 ```
 
-The token is then in `secrets.env`, in place of an older one, and in no history and on no command line.
+When it says `Nothing was saved.`, no token was pasted: copy the token and run the command again.
+Otherwise the token is then in `secrets.env`, in place of an older one, and in no history and on no command line.
 Clear Terminal right after, with Command-K.
 
 During an install, run `sudo ./deploy/install.sh` again from the clone.

@@ -1,7 +1,7 @@
 // `deploy/RUNBOOK.md`: what it quotes is what the code prints, and what it gives to run does what it
 // says.
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -307,6 +307,22 @@ describe("the commands of the runbook", () => {
         "DISCORD_TOKEN=made-up\nCLAUDE_CODE_OAUTH_TOKEN=a-made-up-claude-token\n",
       );
       expect(existsSync(join(made.daniel, ".config"))).toBe(false);
+    }
+  });
+
+  it.each([
+    ["Enter alone", "\n"],
+    ["nothing at all", ""],
+  ])("say that nothing was saved when the token is %s", (_what, input) => {
+    for (const block of all.filter((one) => one.includes("CLAUDE_CODE_OAUTH_TOKEN"))) {
+      const made = runs(block, input);
+      const { stdout, status } = made.run();
+      expect(stdout).toBe("Nothing was saved.\n");
+      expect(status).not.toBe(0);
+      expect(readdirSync(join(made.bumbo, ".config/bumbo"))).toEqual(["secrets.env"]);
+      expect(readFileSync(join(made.bumbo, ".config/bumbo/secrets.env"), "utf8")).toBe(
+        "DISCORD_TOKEN=made-up\n",
+      );
     }
   });
 });
