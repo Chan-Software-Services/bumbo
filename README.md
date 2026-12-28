@@ -24,7 +24,7 @@ npm run check
 ```
 
 `check` runs the typecheck (`npm run typecheck`), Biome (`npm run lint`), the no-records check (`npm run check:no-records`), the check on names (`npm run check:ports`) and the tests (`npm test`).
-`check:ports` refuses the name of a system, such as `systemd` or `launchctl`, and the name of a door, `discord`, in `src/`, `bin/`, `scripts/` or either deploy script, in a comment too ([ADR 0010](docs/adr/0010-host-and-door-are-ports.md)).
+`check:ports` refuses the name of a system, such as `systemd` or `launchctl`, and the name of a door, `discord`, in `src/`, `bin/`, `scripts/` or either deploy script, outside the adapters and the few files it lists, in a comment too ([ADR 0010](docs/adr/0010-host-and-door-are-ports.md)).
 What is one system's own belongs in its adapter under `src/host/`, or in its file of `deploy/host/`, and what is one door's own in its adapter under `src/door/`, or in its file of `deploy/door/`.
 A second door would be an adapter in a directory of its own beside `src/door/discord/`, a line in [`src/door/doors.ts`](src/door/doors.ts), a file beside [`deploy/door/discord.sh`](deploy/door/discord.sh) for the install and the removal, and its name and its directory in [`scripts/check-ports.ts`](scripts/check-ports.ts).
 It would also bring the setting that chooses between the doors: today the choice is `CHOSEN` in `src/door/doors.ts` and the same word in `deploy/door/chosen`.

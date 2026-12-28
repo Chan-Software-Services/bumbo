@@ -101,7 +101,7 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
   const startedAt = () => new Date(clock.now().getTime() - (clock.monotonic() - launched));
   // Under the store's lock, as `openHome` asks.
   const home = openHome(homeDir, settings);
-  // Before anything else, since it refuses an id among the settings that is none of the door's.
+  // As soon as the home is open, since it refuses an id among the settings that is none of the door's.
   const door = guardDoor(options.door(home), { danielUserId: home.settings.danielUserId ?? "" });
   // Under the lock too: of two Bumbos started on one home, only the one that runs removes any.
   await options.harnessFactory.removeTurnDirectories?.();
