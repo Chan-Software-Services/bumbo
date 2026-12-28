@@ -201,6 +201,7 @@ The code checks that line and reads nothing else of the answer, so a passed walk
 A line that starts with `Walk failed:` says whether the answer's line is missing, stands more than once or holds a wrong number.
 Read the answer above that line and run the walk once more, since a model words an answer differently each time.
 A line that starts with `Walk not run:` says why, and `Walk: the model turn failed (<kind>).` says that the harness gave no answer.
+When Bumbo knows the way out of that failure, the line says it in plain words after the kind.
 On either of those, or on a second `Walk failed:`, run `/bumbo status` and "Check the host" below, then switch the harness as "When talking stops" below says and run the walk again.
 
 ### 8. Read the first brief

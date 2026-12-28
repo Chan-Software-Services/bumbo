@@ -74,8 +74,12 @@ export async function answerOf(
   }
 }
 
-/** The kind of failure that kept the turn of `check` from answering, which the log gets in full. */
+/**
+ * What kept the turn of `check` from answering, which the log gets in full: the kind of failure, and
+ * the harness's plain words where it has any.
+ */
 export function failureOf(check: string, error: unknown): string {
   console.error(`The ${check}'s turn failed: ${(error as Error).message}`);
-  return error instanceof HarnessError ? error.kind : "unavailable";
+  if (!(error instanceof HarnessError)) return "unavailable";
+  return error.plain ? `${error.kind}: ${error.plain}` : error.kind;
 }

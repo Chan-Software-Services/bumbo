@@ -150,6 +150,27 @@ describe("the self-check at a start", () => {
     expect(harness.requests).toHaveLength(1);
   });
 
+  it("says a failure's plain words with the way out, in the channel and in its file", async () => {
+    const state = join(emptyDir(), "state");
+    const harness = fakeHarness();
+    harness.script(() => {
+      throw new HarnessError("unavailable", "a log's words", "no connection; name another model");
+    });
+
+    const { door } = await start(home(), fakeClock(EIGHT), {
+      harness,
+      state,
+      release: RELEASE,
+      answersChecks: false,
+    });
+
+    const detail = "unavailable: no connection; name another model";
+    expect(texts(door.posts("activity"))).toContain(
+      `Self-check: the model turn failed (${detail}).`,
+    );
+    expect(written(state)).toMatchObject({ model: false, probe: "skipped", detail });
+  });
+
   it("says a release's tag in the start line, which a checkout's does not look like", async () => {
     const installed = await start(home(), fakeClock(EIGHT), { release: RELEASE });
     const checkout = await start(home(), fakeClock(EIGHT));

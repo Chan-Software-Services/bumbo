@@ -276,6 +276,39 @@ describe("the OpenCode adapter", () => {
     });
   });
 
+  // The provider Bumbo ships with, for which nothing on the host has made a connection in OpenCode.
+  // Its two turns each make a new database, which takes a busy machine most of a minute.
+  test("reaches the Claude login on a fresh home, and again in a new week's database", async () => {
+    const claude = join(emptyDir(), "claude");
+    const stub = join(import.meta.dirname, "../support/stub-agent-claude.ts");
+    writeFileSync(claude, `#!/bin/sh\nexec '${process.execPath}' '${stub}' "$@"\n`, {
+      mode: 0o755,
+    });
+    const { settings } = openHome(freshHome());
+    let now = new Date("2027-01-01T12:00:00Z");
+    const harness = opencodeHarness({ ...opencode.paths, claude }, () => now)(settings);
+    const { access: tools, names } = await toolTurn();
+    const request = { instructions: "You are Bumbo.", message: "hello", tools, timeoutMs: 120_000 };
+    const said = () =>
+      harness.runJob(request).then(
+        ({ text }) => JSON.parse(text),
+        (error: Error) => error.message,
+      );
+
+    const fresh = await said();
+    now = new Date("2027-01-04T12:00:00Z");
+    const nextWeek = await said();
+
+    const all = {
+      model: "sonnet",
+      tools: expect.arrayContaining(names.map((name) => `bumbo_${name}`)),
+    };
+    expect([fresh, nextWeek]).toEqual([all, all]);
+    expect(readdirSync(opencode.paths.databases)).toEqual(
+      expect.arrayContaining(["opencode-2026-W53.db", "opencode-2027-W01.db"]),
+    );
+  }, 300_000);
+
   test("has the engine replay a conversation whose database is gone", async () => {
     const door = fakeDoor();
     const bumbo = await startBumbo({
@@ -420,12 +453,22 @@ describe("what OpenCode's answer means", () => {
     ["provider.content-filter", "refused"],
     ["provider.invalid-output", "bad-output"],
     ["provider.transport", "unavailable"],
+    ["provider.no-route", "unavailable"],
     ["unknown", "unavailable"],
   ])("a %s error is %s", async (type, kind) => {
     // The run left no word of the wait: its own error still comes first.
     const message = `OpenCode: ${type}: no`;
 
     await expect(ask(failed(type))).rejects.toMatchObject({ kind, message });
+  });
+
+  test("a model without a connection comes with the way out, and no other failure does", async () => {
+    const plain =
+      "OpenCode has no connection for the model, or does not know it; name another as " +
+      "model.opencode in settings/bumbo.json, or switch with /harness set";
+
+    await expect(ask(failed("provider.no-route"))).rejects.toMatchObject({ plain });
+    await expect(ask(failed("provider.transport"))).rejects.toMatchObject({ plain: undefined });
   });
 
   test.each([

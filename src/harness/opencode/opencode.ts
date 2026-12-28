@@ -16,7 +16,6 @@ import {
   HarnessError,
   type HarnessFactory,
   type JobRequest,
-  type ToolAccess,
 } from "../port.ts";
 import {
   type Exit,
@@ -88,8 +87,23 @@ async function answerAfterWait(outcome: string, { code, stdout, stderr }: Exit):
   return answer;
 }
 
-function config(instructions: string, tools: ToolAccess, entry: ReturnType<typeof toolsWaitEntry>) {
+/**
+ * The configuration's `providers` for a model of the Claude Agent provider. OpenCode uses that
+ * provider when its database holds a connection for it or the configuration names it, and each
+ * week's new database holds none. The model is named too, since a new database has no list of them.
+ */
+function claudeAgent(model: string) {
+  const [, name] = /^claude-agent\/([^#]+)/.exec(model) ?? [];
+  return name === undefined ? {} : { "claude-agent": { models: { [name]: {} } } };
+}
+
+function config(
+  model: string,
+  { instructions, tools }: JobRequest,
+  entry: ReturnType<typeof toolsWaitEntry>,
+) {
   return {
+    providers: claudeAgent(model),
     agents: {
       // It would ask the model to name each session, which nothing reads.
       title: { disabled: true },
@@ -172,7 +186,7 @@ export function opencodeHarness(
       const inDirectory = async (directory: string) => {
         const outcome = join(directory, "tools-wait");
         const entry = toolsWaitEntry(outcome, request.timeoutMs);
-        const written = JSON.stringify(config(request.instructions, request.tools, entry));
+        const written = JSON.stringify(config(settings.model.opencode, request, entry));
         await writeFile(join(directory, "opencode.jsonc"), written, { mode: 0o600 });
         const exit = await executeTurn(
           "OpenCode",

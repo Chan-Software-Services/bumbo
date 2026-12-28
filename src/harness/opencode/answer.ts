@@ -1,4 +1,5 @@
 // What `opencode run --format json` prints: one event a line, each naming its session.
+import { SETTINGS_PATH } from "../../home/settings.ts";
 import { type Answer, HarnessError, type HarnessErrorKind } from "../port.ts";
 
 interface Event {
@@ -20,6 +21,11 @@ function kindOf(type: string): HarnessErrorKind {
   return REFUSED.test(type) ? "refused" : "unavailable";
 }
 
+/** What to say of a model that no provider OpenCode can use offers. */
+const NO_ROUTE =
+  "OpenCode has no connection for the model, or does not know it; name another as " +
+  `model.opencode in ${SETTINGS_PATH}, or switch with /harness set`;
+
 function events(stdout: string): Event[] {
   return stdout
     .split("\n")
@@ -39,7 +45,8 @@ export function answerOf(code: number | null, stdout: string, stderr: string): A
   const failed = printed.find((event) => event.type === "error")?.error;
   if (failed) {
     const type = failed.type ?? "unknown";
-    throw new HarnessError(kindOf(type), `OpenCode: ${type}: ${failed.message}`);
+    const plain = type === "provider.no-route" ? NO_ROUTE : undefined;
+    throw new HarnessError(kindOf(type), `OpenCode: ${type}: ${failed.message}`, plain);
   }
   if (code !== 0) {
     const said = stderr.trim().slice(-500);
