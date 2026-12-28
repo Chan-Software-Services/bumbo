@@ -187,7 +187,9 @@ export function systemDisk(): Disk {
 
 /**
  * The repository of releases that the home's settings name, read anew at each call. It throws on
- * settings that no start would take, so that they stop an update while the service still runs.
+ * settings that no start would take. `bumbo update` asks it as it begins an update, and an update as
+ * it fetches its release, both before the service is stopped. An update begun again from a failed
+ * one's card does not ask when its release is already there: the start after it refuses them.
  */
 export function releaseRepo(paths: Paths): string {
   const settings = parseSettings(readFileSync(join(paths.home, SETTINGS_PATH), "utf8"));
