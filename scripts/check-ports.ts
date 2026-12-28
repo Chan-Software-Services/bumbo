@@ -42,7 +42,7 @@ const PORTS = [
       "src/door/discord/",
       "src/door/doors.ts",
       "scripts/check-ports.ts",
-      // It looks for a token that leaked, by the token's name.
+      // It looks for a token that leaked, by the token's shape, and says whose it is.
       "scripts/check-no-records.ts",
     ],
     inCode: "src/door/discord/",

@@ -16,7 +16,7 @@ TOKEN_NAME='DISCORD_TOKEN'
 TOKEN_PROMPT='Bot token (press Reset Token in the Discord developer portal first and paste the new one here only):'
 TOKEN_FORM='^[A-Za-z0-9._-]+$'
 
-# The question for the only user that the door listens to, and the form of an id.
+# The question for the id of the only user whom Bumbo obeys, and the form of an id.
 USER_ID_PROMPT="Daniel's Discord user id (digits only):"
 USER_ID_FORM='^[0-9]+$'
 
