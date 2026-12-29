@@ -48,6 +48,51 @@ describe("the GitHub API client", () => {
     expect(fake.asked.at(-1)).toBe(`/repos/${REPO}/releases/latest`);
   });
 
+  it("reads the files of a directory at a commit, each with git's own id", async () => {
+    const fake = await fakeGitHub();
+    fake.publish("v0.2.0", "b2".repeat(20), { "deploy/made up/one": "older\n" });
+    fake.publish("v0.3.0", SHA, {
+      "deploy/made up/one": "hello\n",
+      "deploy/made up/two": "",
+      "deploy/other": "not asked for\n",
+    });
+
+    const files = await gitHubApi(REPO, { api: fake.url }).files("deploy/made up", SHA);
+
+    // The ids that git has for a file of the line `hello`, and for an empty one.
+    expect([...files]).toEqual([
+      ["deploy/made up/one", "ce013625030ba8dba906f756967f9e9ca394464a"],
+      ["deploy/made up/two", "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"],
+    ]);
+    expect(fake.asked).toEqual([`/repos/${REPO}/contents/deploy/made%20up?ref=${SHA}`]);
+  });
+
+  it("reads one file at a commit", async () => {
+    const fake = await fakeGitHub();
+    fake.publish("v0.3.0", SHA, { "deploy/one": "hello\n" });
+
+    const files = await gitHubApi(REPO, { api: fake.url }).files("deploy/one", SHA);
+
+    expect([...files]).toEqual([["deploy/one", "ce013625030ba8dba906f756967f9e9ca394464a"]]);
+  });
+
+  it("finds no files at a path that the commit lacks", async () => {
+    const fake = await fakeGitHub();
+    fake.publish("v0.3.0", SHA, { "deploy/one": "hello\n" });
+
+    expect(await gitHubApi(REPO, { api: fake.url }).files("deploy/two", SHA)).toEqual(new Map());
+  });
+
+  it("fails to read files, saying what GitHub answered", async () => {
+    const fake = await fakeGitHub();
+    fake.publish("v0.3.0", SHA, { "deploy/one": "hello\n" });
+    fake.answer(403);
+
+    await expect(gitHubApi(REPO, { api: fake.url }).files("deploy/one", SHA)).rejects.toThrow(
+      `GitHub answered 403 to /repos/${REPO}/contents/deploy/one?ref=${SHA}`,
+    );
+  });
+
   it("fails, saying what GitHub answered, when it answers neither", async () => {
     const fake = await fakeGitHub();
     fake.answer(403);

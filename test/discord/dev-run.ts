@@ -267,7 +267,11 @@ export async function devRun(server: Server, bench: Bench): Promise<void> {
     // Never a `v` tag: a start line with one tells every later live run that Bumbo is installed.
     release: { tag: "dev", commit: "0000000" },
     service: noService,
-    github: () => ({ latest: async () => undefined, commitOf: async () => undefined }),
+    github: () => ({
+      latest: async () => undefined,
+      commitOf: async () => undefined,
+      files: async () => new Map(),
+    }),
     clock,
   });
   try {

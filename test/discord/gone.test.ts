@@ -40,12 +40,14 @@ const at = (day: number, time: string) => `2026-12-${day}T${time}+08:00`;
 const unpublished: GitHubApi = {
   latest: async () => undefined,
   commitOf: async () => undefined,
+  files: async () => new Map(),
 };
 
 /** A GitHub whose latest release is v0.2.0. */
 const published: GitHubApi = {
   latest: async () => ({ tag: "v0.2.0" }),
   commitOf: async () => "a1".repeat(20),
+  files: async () => new Map(),
 };
 
 /** Starts a Bumbo on `dir`, on a Discord door of its own. */

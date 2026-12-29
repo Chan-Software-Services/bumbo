@@ -288,7 +288,11 @@ describe("the OpenCode adapter", () => {
       // A checkout, which no update is begun on, and a GitHub that has published nothing.
       current: join(emptyDir(), "current"),
       service: fakeUnits().service,
-      github: () => ({ latest: async () => undefined, commitOf: async () => undefined }),
+      github: () => ({
+        latest: async () => undefined,
+        commitOf: async () => undefined,
+        files: async () => new Map(),
+      }),
       clock: fakeClock("2026-12-23T01:00:00Z"),
     });
     onTestFinished(() => bumbo.close());

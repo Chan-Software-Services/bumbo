@@ -628,14 +628,14 @@ describe("bumbo supervise", () => {
     ]);
   });
 
-  /** A host that notes each time it is kept awake. */
+  /** A host with no fault that notes each time it is kept awake. */
   function wakeful() {
     const { host } = notedHost();
     const kept = { awake: 0 };
     const keepAwake = () => {
       kept.awake++;
     };
-    return { host: { ...host, keepAwake }, kept };
+    return { host: { ...host, checks: () => [], keepAwake }, kept };
   }
 
   it("makes the update that is recorded when it is given no tag", async () => {

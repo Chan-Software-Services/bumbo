@@ -22,6 +22,7 @@ export function macosHost(
   return {
     nodeBuild: `darwin-${arch}`,
     opencodeArchive: OPENCODE[arch],
+    installFiles: ["deploy/macos"],
     // launchd writes what the service writes to a file as it is.
     stampsLog: false,
     service: (programs, paths) => launchdService(programs, paths, managed),

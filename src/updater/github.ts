@@ -6,7 +6,11 @@ const GITHUB = "https://api.github.com";
 const TIMEOUT_MS = 30_000;
 
 const Latest = z.object({ tag_name: z.string().min(1) });
-const Commit = z.object({ sha: z.string().regex(/^[0-9a-f]{40}$/) });
+const Sha = z.string().regex(/^[0-9a-f]{40}$/);
+const Commit = z.object({ sha: Sha });
+const Entry = z.object({ path: z.string().min(1), type: z.string().min(1), sha: Sha });
+/** A list for a directory, and one object for a file. */
+const Contents = z.union([z.array(Entry), Entry]);
 
 /** Why a request failed: one tried at several addresses failed at each, and says nothing itself. */
 const why = (cause: unknown): string =>
@@ -26,6 +30,13 @@ export interface GitHubApi {
    * no such tag. Never the release's `target_commitish`, which is usually a branch's name.
    */
   commitOf(tag: string, signal?: AbortSignal): Promise<string | undefined>;
+  /**
+   * The files at `path` in the tree of `commit`, by their paths, each with git's id of it: those
+   * right inside a directory, the one file itself, or none when the commit has nothing there.
+   * What is no plain file, such as a directory inside the directory or a link, has its type before
+   * its id, so that it equals no file's.
+   */
+  files(path: string, commit: string, signal?: AbortSignal): Promise<Map<string, string>>;
 }
 
 /** The API of the repository `repo`, such as `Chan-Software-Services/bumbo`. */
@@ -83,6 +94,16 @@ export function gitHubApi(
       // GitHub answers 422 to a name it has no commit for, and 404 to one it cannot read as a name.
       const path = `/repos/${repo}/commits/tags/${encodeURIComponent(tag)}`;
       return (await get(path, Commit, [404, 422], stop))?.sha;
+    },
+    async files(path, commit, stop) {
+      const parts = path.split("/").map(encodeURIComponent).join("/");
+      const asked = `/repos/${repo}/contents/${parts}?ref=${commit}`;
+      const found = (await get(asked, Contents, [404], stop)) ?? [];
+      return new Map(
+        [found]
+          .flat()
+          .map(({ path, type, sha }) => [path, type === "file" ? sha : `${type} ${sha}`]),
+      );
     },
   };
 }

@@ -67,7 +67,11 @@ export async function start(
     current = `${homeDir}-current`,
     service = fakeUnits().service,
     // A GitHub that has published nothing, so that no test reaches the real one.
-    github = () => ({ latest: async () => undefined, commitOf: async () => undefined }),
+    github = () => ({
+      latest: async () => undefined,
+      commitOf: async () => undefined,
+      files: async () => new Map(),
+    }),
     answersChecks = true,
   }: {
     door?: FakeDoor;

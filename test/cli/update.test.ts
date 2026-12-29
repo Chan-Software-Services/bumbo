@@ -8,6 +8,7 @@ import { main, type Surroundings } from "../../src/cli/main.ts";
 import type { Paths } from "../../src/cli/paths.ts";
 import { type Update, writeUpdate } from "../../src/updater/update.ts";
 import { type FakeGitHub, fakeGitHub, REPO } from "../support/github.ts";
+import { soundHost } from "../support/groups.ts";
 import { emptyDir } from "../support/home.ts";
 import {
   earlier,
@@ -28,6 +29,8 @@ import {
 
 /** The commit the made-up API has the tag at. */
 const SHA = "c3".repeat(20);
+/** The one file that only the install puts on the hosts here. */
+const UNIT = "deploy/unit";
 const bytes = (paths: Paths) => readFileSync(updateFile(paths), "utf8");
 /** `update.json` as a second process writes it. */
 const written = (update: Update) => `${JSON.stringify(update, null, 2)}\n`;
@@ -56,6 +59,12 @@ function host(update?: Update): { paths: Paths; fake: FakeHost } {
   return { paths, fake };
 }
 
+/** Puts the file that only the install writes, with `text` in it, in the release that runs. */
+function unit(paths: Paths, text: string): void {
+  mkdirSync(join(paths.current, "deploy"), { recursive: true });
+  writeFileSync(join(paths.current, UNIT), text);
+}
+
 /** Starts `bumbo update <tag>` on the host, against the made-up API and the fake controller. */
 function update(
   { paths, fake }: { paths: Paths; fake: FakeHost },
@@ -71,6 +80,7 @@ function update(
     clock: fake.clock,
     github: github.url,
     service: fake.host.service,
+    host: soundHost({ installFiles: [UNIT] }),
     ...given,
   });
   return {
@@ -113,7 +123,10 @@ describe("bumbo update", () => {
       attemptId: expect.stringMatching(UUID),
     });
     // The tag's commit comes of its own address, never of the release's `target_commitish`.
-    expect(github.asked).toEqual([`/repos/${REPO}/commits/tags/${TAG}`]);
+    expect(github.asked).toEqual([
+      `/repos/${REPO}/commits/tags/${TAG}`,
+      `/repos/${REPO}/contents/${UNIT}?ref=${SHA}`,
+    ]);
     expect(at.fake.unitsStarted).toEqual([{ tag: TAG, from: FROM }]);
 
     await command.read({ ...begun, step: "3-copy" });
@@ -199,6 +212,70 @@ describe("bumbo update", () => {
     expect(made(at.fake)).toEqual([]);
   });
 
+  it("refuses a newer release that changes what only the install may write, and names the way", async () => {
+    const at = host();
+    unit(at.paths, "[Service]\n");
+    github.publish("v0.4.0", "d4".repeat(20), { [UNIT]: "[Service]\nNice=5\n" });
+
+    const command = update(at, "v0.4.0");
+
+    expect(await command.code).toBe(1);
+    expect(command.err).toEqual([
+      "v0.4.0 changes files that only the install may write: clone that tag and run sudo ./deploy/install.sh there.",
+    ]);
+    expect(command.out).toEqual([]);
+    expect(existsSync(updateFile(at.paths))).toBe(false);
+    expect(made(at.fake)).toEqual([]);
+  });
+
+  it("goes on to an older release without asking for its files", async () => {
+    const at = host();
+    unit(at.paths, "[Service]\n");
+    github.publish("v0.0.9", "09".repeat(20), { [UNIT]: "[Service]\nNice=5\n" });
+
+    const command = update(at, "v0.0.9");
+    await command.following();
+
+    expect(updateOf(at.paths)).toMatchObject({ tag: "v0.0.9", from: FROM, state: "running" });
+    expect(github.asked).toEqual([`/repos/${REPO}/commits/tags/v0.0.9`]);
+    await command.read({ ...updateOf(at.paths), step: "4", state: "checked" });
+    expect(await command.code).toBe(0);
+  });
+
+  it("begins nothing when GitHub does not say what the release's files are", async () => {
+    const at = host();
+    github.answer(403, "/contents/");
+
+    const command = update(at, TAG);
+
+    expect(await command.code).toBe(1);
+    expect(command.err).toEqual([
+      `GitHub answered 403 to /repos/${REPO}/contents/${UNIT}?ref=${SHA}`,
+    ]);
+    expect(existsSync(updateFile(at.paths))).toBe(false);
+    expect(made(at.fake)).toEqual([]);
+  });
+
+  it("refuses on a host with a fault, before it asks GitHub anything", async () => {
+    const at = host();
+    const checks = () => [
+      { passed: "The bus is there", failed: "The bus is gone", fault: undefined },
+      { passed: "", failed: "The manager does not answer", fault: "exit 1" },
+    ];
+
+    const command = update(at, TAG, { host: soundHost({ installFiles: [UNIT], checks }) });
+    // One that is not refused follows its update for good.
+    await vi.waitFor(() => expect([...command.err, ...command.out]).not.toEqual([]));
+
+    expect(command.err).toEqual([
+      "An update cannot be made on this host: The manager does not answer: exit 1. Run the install again.",
+    ]);
+    expect(await command.code).toBe(1);
+    expect(github.asked).toEqual([]);
+    expect(existsSync(updateFile(at.paths))).toBe(false);
+    expect(made(at.fake)).toEqual([]);
+  });
+
   it("says how it is used when it is given no tag", async () => {
     const at = host();
     const err: string[] = [];
@@ -214,10 +291,12 @@ describe("bumbo update, with an update under way", () => {
   it("follows the one to its own tag, whose supervisor it starts when that is not loaded", async () => {
     const at = host(earlier(TAG, { step: "3-copy" }));
     const before = bytes(at.paths);
+    const checks = vi.fn(() => [{ passed: "", failed: "The bus is gone", fault: "" }]);
 
-    const command = update(at, TAG);
+    const command = update(at, TAG, { host: soundHost({ installFiles: [UNIT], checks }) });
     await command.following();
 
+    expect(checks).not.toHaveBeenCalled();
     expect(bytes(at.paths)).toBe(before);
     expect(github.asked).toEqual([]);
     expect(at.fake.unitsStarted).toEqual([{ tag: TAG, from: FROM }]);

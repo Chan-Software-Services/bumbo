@@ -57,6 +57,13 @@ export interface HostSystem {
   nodeBuild: string;
   /** The archive of an OpenCode release for this kind of host. */
   opencodeArchive: string;
+  /**
+   * The paths in a release's tree that only the install puts in place on the host, each a file or a
+   * directory with all that is in it. An update by itself is not made to a release that changes one
+   * of them. So a release whose install has something new to do as administrator also changes one of
+   * these files, if only a comment in it: nothing else holds that release back for the install.
+   */
+  installFiles: string[];
   /** Whether what the service writes is kept with its time already. */
   stampsLog: boolean;
   service(programs: Programs, paths: Paths): ServiceController;
