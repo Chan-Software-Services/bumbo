@@ -509,7 +509,7 @@ describe("the checks of `bumbo doctor`", () => {
       standIn("launchctl", ...launchctl),
     ];
     vi.stubEnv("PATH", [...bins, process.env.PATH].join(delimiter));
-    const [jobs, rule, answers] = macosHost("arm64").checks(pathsOf("/Users/made-up"));
+    const [jobs, rule, answers] = macosHost("arm64").checks();
     const asked = readFileSync(join(bins[0] as string, "sudo.asked"), "utf8");
     return { jobs, rule, answers, asked: asked.trim().split("\n") };
   }

@@ -75,7 +75,7 @@ export interface HostSystem {
   /** Whether the wall clock is confirmed right. No answer is a no. */
   clockConfirmed(): Promise<boolean>;
   /** What `bumbo doctor` checks of this kind of host. */
-  checks(paths: Paths): Check[];
+  checks(): Check[];
   /** Keeps the host from idle sleep until this process ends. Best effort. */
   keepAwake(): void;
   /**
