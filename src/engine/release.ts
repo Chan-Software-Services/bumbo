@@ -55,6 +55,9 @@ function version(tag: string): number[] | undefined {
   return VERSION.exec(tag)?.slice(1).map(Number);
 }
 
+/** Whether a release's name is a `vX.Y.Z`, which a checkout's and a CI install's are not. */
+export const isVersion = (tag: string): boolean => VERSION.test(tag);
+
 /**
  * Orders two release tags: below zero when `a` is the lower, above it when the higher. A tag that is
  * no `vX.Y.Z` sorts below every one that is, and beside every other such tag.

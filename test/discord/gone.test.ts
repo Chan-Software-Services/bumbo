@@ -11,7 +11,7 @@ import { addAt, answeringChecks } from "../support/bumbo.ts";
 import { type FakeClock, fakeClock } from "../support/clock.ts";
 import { DANIEL, home } from "../support/daniel.ts";
 import { write } from "../support/home.ts";
-import { fakeUnits } from "../support/updates.ts";
+import { fakeUnits, plant } from "../support/updates.ts";
 import { type FakeDiscord, type FakeServer, fakeDiscord } from "./fake-discord.ts";
 
 // A whole Bumbo on the Discord door, against a stand-in for Discord on this machine, and a message
@@ -131,36 +131,49 @@ const todo = (
 
 const add = (door: ReturnType<typeof discordDoor>, text: string) => todo(door, "add", { text });
 
-/** A Bumbo that has offered release v0.2.0, on a card of its own. */
+/** The last message in `#needs-you`, which has `words` in it. */
+function cardThatSays(words: string) {
+  const card = discord.messages(server.channels.needsYou).at(-1);
+  if (!card?.content.includes(words)) throw new Error(`Expected a card that says ${words}`);
+  return card;
+}
+
+const press = (door: ReturnType<typeof discordDoor>, action: "skip" | "retry") =>
+  door.raise({ kind: "button", userId: DANIEL, customId: `release:${action}:v0.2.0` });
+
+const tryAgain = (door: ReturnType<typeof discordDoor>) => press(door, "retry");
+
+/** A Bumbo on whose home an older one offered release v0.2.0, on a card that is still open. */
 async function offered() {
   const dir = home();
   const clock = fakeClock(at(18, "08:00"));
-  const door = await startOn(dir, clock, published);
-  await clock.advance(0);
-  const card = discord.messages(server.channels.needsYou).at(-1);
-  if (!card?.content.startsWith("Release v0.2.0 is ready")) throw new Error("Expected the offer");
-  return { dir, clock, door, card };
+  const older = await startOn(dir, clock);
+  const ref = await older.post("needsYou", {
+    text: "Release v0.2.0 is ready.",
+    components: [
+      { kind: "button", customId: "release:skip:v0.2.0", label: "Not now", style: "secondary" },
+    ],
+  });
+  await bumbo?.close();
+  plant({ home: dir }, { tag: "v0.2.0", state: "offered", card: { kind: "update", ref } });
+  const door = await startOn(dir, clock);
+  return { door, card: cardThatSays("Release v0.2.0 is ready") };
 }
-
-const press = (door: ReturnType<typeof discordDoor>, action: "update" | "skip" | "retry") =>
-  door.raise({ kind: "button", userId: DANIEL, customId: `release:${action}:v0.2.0` });
-
-const notNow = (door: ReturnType<typeof discordDoor>) => press(door, "skip");
 
 /** A Bumbo whose update to v0.2.0 failed, which has asked on a card of its own to try again. */
 async function failed() {
-  const { dir, clock, door } = await offered();
+  const dir = home();
+  const clock = fakeClock(at(18, "08:00"));
   // The link the installer leaves, which an update begins from.
   point(`${dir}-current`, "v0.1.0");
-  await press(door, "update");
+  const door = await startOn(dir, clock, published);
+  await clock.advance(10 * 60_000);
   // The end the supervisor writes of an update that failed.
   const update = readUpdate(`${dir}-state`);
   if (!update) throw new Error("Expected an update");
   writeUpdate(`${dir}-state`, { ...update, state: "failed", reason: "the probe failed" });
   await clock.advance(60_000);
-  const card = discord.messages(server.channels.needsYou).at(-1);
-  if (!card?.content.includes("Update to v0.2.0 failed")) throw new Error("Expected the failure");
-  return { dir, clock, door, card };
+  return { dir, clock, door, card: cardThatSays("Update to v0.2.0 failed") };
 }
 
 describe("a message of Bumbo's that was deleted", () => {
@@ -187,11 +200,11 @@ describe("a message of Bumbo's that was deleted", () => {
   });
 
   it("is a release's card edited once at most, over three sweeps, with one line", async () => {
-    const { clock, door, card } = await offered();
+    const { clock, door, card } = await failed();
     discord.remove(card.channel_id, card.id);
     const before = edits(card);
 
-    await notNow(door);
+    await tryAgain(door);
     for (let sweep = 0; sweep < 3; sweep += 1) await clock.advance(60_000);
 
     expect(edits(card) - before).toBe(1);
@@ -200,10 +213,10 @@ describe("a message of Bumbo's that was deleted", () => {
   });
 
   it("is a release's card given up on by the sweep that finds it gone", async () => {
-    const { clock, door, card } = await offered();
+    const { clock, door, card } = await failed();
     refuseOnce(card);
     refuseOnce(card);
-    await notNow(door);
+    await tryAgain(door);
     discord.remove(card.channel_id, card.id);
     const before = edits(card);
 
@@ -236,8 +249,8 @@ describe("a message of Bumbo's that was deleted", () => {
   });
 
   it.each([
-    { kind: "an update card", asked: offered, action: "skip", receipt: "Not installed." },
-    { kind: "a failure card", asked: failed, action: "retry", receipt: "Updating to v0.2.0" },
+    { kind: "an update card", asked: offered, action: "skip", receipt: "Release v0.2.0 is ready" },
+    { kind: "a failure card", asked: failed, action: "retry", receipt: "Updating to v0.2.0…" },
   ] as const)("leaves $kind that is still there as it was, to be pressed", async (release) => {
     const { asked, action, receipt } = release;
     const { door, card } = await asked();
@@ -260,7 +273,7 @@ describe("a message of Bumbo's that was deleted", () => {
   });
 
   it("leaves a release's card open when the door cannot be asked", async () => {
-    const { clock, door, card } = await offered();
+    const { clock, door, card } = await failed();
     await add(door, "Glue");
     discord.remove(card.channel_id, card.id);
     discord.fail("GET", new RegExp(`^/channels/${card.channel_id}/messages/${card.id}$`), 403, 1);
@@ -279,33 +292,33 @@ describe("a message of Bumbo's that was deleted", () => {
   });
 
   it("is a release's card given up on once, when pressed while a refresh looks for it", async () => {
-    const { door, card } = await offered();
+    const { door, card } = await failed();
     discord.remove(card.channel_id, card.id);
+    const before = reads(card);
     const look = discord.hold(
       "GET",
       new RegExp(`^/channels/${card.channel_id}/messages/${card.id}$`),
     );
     const adding = add(door, "Glue");
-    await vi.waitFor(() => expect(reads(card)).toBe(1));
+    await vi.waitFor(() => expect(reads(card) - before).toBe(1));
     // The press reads the card as open, and its rewrite waits for the refresh to end.
-    const pressing = press(door, "skip");
+    const pressing = tryAgain(door);
     await new Promise((resolve) => setImmediate(resolve));
 
     look();
     const [, { uses }] = await Promise.all([adding, pressing]);
 
-    expect(uses.map(({ args }) => args[0])).toContain("Not installing v0.2.0.");
+    expect(uses.map(({ args }) => args[0])).toContain("Updating to v0.2.0…");
     expect(gaveUps()).toEqual(["Gave up on the card about release v0.2.0: its message is gone."]);
     expect(edits(card)).toBe(0);
   });
 
   it("is a closed release's card given up on once, when its outcome waits behind the edit", async () => {
-    const { dir, clock, door, card } = await offered();
-    point(`${dir}-current`, "v0.1.0");
+    const { dir, clock, door, card } = await failed();
     // The press's own rewrite, and the one the refresh after it tries: the card is left owed one.
     refuseOnce(card);
     refuseOnce(card);
-    await press(door, "update");
+    await tryAgain(door);
     discord.remove(card.channel_id, card.id);
     const owedEdit = discord.hold(
       "PATCH",
@@ -318,7 +331,7 @@ describe("a message of Bumbo's that was deleted", () => {
     writeUpdate(`${dir}-state`, { ...update, state: "checked" });
     point(`${dir}-current`, "v0.2.0");
     // The press reports the outcome, whose rewrite of the card waits for the refresh to end.
-    const pressing = press(door, "update");
+    const pressing = tryAgain(door);
     await new Promise((resolve) => setImmediate(resolve));
 
     owedEdit();
@@ -327,8 +340,9 @@ describe("a message of Bumbo's that was deleted", () => {
 
     expect(gaveUps()).toEqual(["Gave up on the card about release v0.2.0: its message is gone."]);
     expect(edits(card)).toBe(3);
-    const posted = discord.messages(server.channels.needsYou).map(({ content }) => content);
-    expect(posted.filter((content) => content === "Updated to v0.2.0.")).toHaveLength(1);
+    expect(discord.messages(server.channels.needsYou)).toEqual([]);
+    const link = "https://github.com/Chan-Software-Services/bumbo/releases/tag/v0.2.0";
+    expect(texts()).toContain(`Updated from v0.1.0 to v0.2.0. ${link}`);
   });
 
   it("is a brief that is never edited again", async () => {
@@ -388,33 +402,33 @@ describe("a card whose edit failed for another reason", () => {
 
 describe("a release's card whose edit failed for another reason", () => {
   it("loses its buttons at a later sweep", async () => {
-    const { clock, door, card } = await offered();
+    const { clock, door, card } = await failed();
     // Twice: the press's own edit, and the one the brief's refresh may try after it.
     refuseOnce(card);
     refuseOnce(card);
 
-    await notNow(door);
+    await tryAgain(door);
     expect(cardNow(card)?.components).not.toEqual([]);
     await clock.advance(60_000);
 
     expect(cardNow(card)).toMatchObject({
-      content: expect.stringContaining("Not installed."),
+      content: "Updating to v0.2.0…",
       components: [],
     });
   });
 
   it("makes an owed edit at the next start's first sweep, when stopped before the edit", async () => {
-    const { dir, clock, door, card } = await offered();
+    const { dir, clock, door, card } = await failed();
     // Every edit fails as one that never left: what is kept is what the rows hold.
     vi.spyOn(door, "edit").mockRejectedValue(new Error("Made-up stop"));
-    await notNow(door);
+    await tryAgain(door);
     await bumbo?.close();
     expect(cardNow(card)?.components).not.toEqual([]);
 
     await startOn(dir, clock, published);
 
     expect(cardNow(card)).toMatchObject({
-      content: expect.stringContaining("Not installed."),
+      content: "Updating to v0.2.0…",
       components: [],
     });
   });

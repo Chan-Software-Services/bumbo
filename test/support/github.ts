@@ -29,7 +29,8 @@ export interface FakeGitHub {
   headers: Record<string, string | string[] | undefined>[];
   /**
    * Publishes a release under `tag`, an annotated tag at the commit `sha`, cut from the branch
-   * `dev`; the last one published is the latest. `files` are those the API has of it.
+   * `dev`; the last one published is the latest, and a tag published again has moved to `sha`.
+   * `files` are those the API has of it.
    */
   publish(tag: string, sha: string, files?: ReleaseFiles): void;
   /** Keeps every answer back until what it returns is called. */
@@ -132,6 +133,8 @@ export async function fakeGitHub(): Promise<FakeGitHub> {
     asked: [],
     headers: [],
     publish: (tag, sha, files = {}) => {
+      const moved = releases.findIndex((release) => release.tag === tag);
+      if (moved >= 0) releases.splice(moved, 1);
       releases.push({ tag, sha, files });
     },
     hold: () => {

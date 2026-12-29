@@ -1,25 +1,29 @@
-// The engine's side of updates: the release check and its card, the presses on a release's card,
-// and `update.json` followed into `releases` and reported. `releases` follows `update.json`, never
-// the other way.
+// The engine's side of updates: the release check and the update it begins, the presses on a
+// release's card, and `update.json` followed into `releases` and reported. `releases` follows
+// `update.json`, never the other way.
 import { type ButtonId, type ReleaseAction, writeId } from "../brief/ids.ts";
 import type { Button, Door, DoorEvent, MessageRef, Respond } from "../door/port.ts";
 import type { Home } from "../home/home.ts";
 import type { ServiceController } from "../host/port.ts";
 import type { Store } from "../store/store.ts";
-import { cardKind, cardState } from "../store/values.ts";
+import { cardKind, cardState, releaseState } from "../store/values.ts";
 import { beginUpdate } from "../updater/begin.ts";
 import type { GitHubApi } from "../updater/github.ts";
 import { linked, MINUTE, said } from "../updater/start.ts";
 import { startUnlessLoaded } from "../updater/unit.ts";
-import { readUpdate, type Step, type Update } from "../updater/update.ts";
+import { readUpdate, SLEPT, type Step, type Update } from "../updater/update.ts";
 import type { Log } from "./activity.ts";
+import { whileAwake } from "./awake.ts";
 import type { Board } from "./board.ts";
 import type { Clock } from "./clock.ts";
 import type { Pinger } from "./ping.ts";
 import { queue } from "./queue.ts";
-import { compareTags, type Release } from "./release.ts";
+import { compareTags, isVersion, type Release } from "./release.ts";
 
-const CHECK_EVERY = 30 * MINUTE;
+/** The awake minutes before the first release check and between two. */
+const CHECK = { first: 10, every: 30 };
+/** The `tries` of a release that Bumbo does not begin by itself again. */
+const GIVEN_UP = 3;
 const FOLLOW_EVERY = MINUTE;
 const READ_EVERY = 5000;
 /** How far back a card that the store lost is looked for. */
@@ -45,6 +49,17 @@ const button = (
 
 /** What a `cards` row has to give for a `Card`. */
 const CARD_COLUMNS = "id, kind, state, channel_id, message_id";
+
+/** The reason of an update that failed, for the middle of a sentence. */
+const asClause = (reason: string | null) => (reason ?? "no reason was given").replace(/\.+$/, "");
+
+/**
+ * Whether an update failed through no fault of its release's, which may then be tried again: the
+ * release never ran, or the host slept while it started.
+ */
+const isBlameless = ({ stop, db, reason }: Update): boolean =>
+  stop === null &&
+  (db === "untouched" || (db === "restored" && reason !== null && reason.includes(SLEPT)));
 
 const updating = (tag: string) => `Updating to ${tag}…`;
 
@@ -131,10 +146,12 @@ export function waitOutUpdate({
 interface ReleaseRow {
   tag: string;
   commit: string;
+  state: ReturnType<typeof releaseState>;
   cardId: number | null;
   reason: string | null;
   updateId: string | null;
   reported: string | null;
+  tries: number | null;
 }
 
 interface Card {
@@ -150,6 +167,8 @@ export interface UpdatesDeps {
   door: Door;
   clock: Clock;
   log: Log;
+  /** Tells the outcome of an update, or throws. */
+  report: Log;
   pings: Pinger;
   board: Board;
   /** The directory `update.json` and the update lock are in. */
@@ -166,7 +185,7 @@ export interface UpdatesDeps {
 type RecentPosts = Awaited<ReturnType<Door["recentOwnPosts"]>>;
 
 export function updates(deps: UpdatesDeps) {
-  const { store, home, door, clock, log, pings, board, state, service, github } = deps;
+  const { store, home, door, clock, log, report, pings, board, state, service, github } = deps;
   const { db } = store;
   // Everything that reads the rows and then writes them or the door, one at a time.
   const inTurn = queue();
@@ -192,17 +211,19 @@ export function updates(deps: UpdatesDeps) {
   function rowOf(tag: string): ReleaseRow | undefined {
     const row = db
       .prepare(
-        "SELECT tag, commit_sha, state, card_id, reason, update_id, reported_update_id FROM releases WHERE tag = ?",
+        "SELECT tag, commit_sha, state, card_id, reason, update_id, reported_update_id, tries FROM releases WHERE tag = ?",
       )
       .get(tag);
     if (!row) return undefined;
     return {
       tag,
       commit: String(row.commit_sha),
+      state: releaseState(row.state),
       cardId: row.card_id === null ? null : Number(row.card_id),
       reason: row.reason === null ? null : String(row.reason),
       updateId: row.update_id === null ? null : String(row.update_id),
       reported: row.reported_update_id === null ? null : String(row.reported_update_id),
+      tries: row.tries === null ? null : Number(row.tries),
     };
   }
 
@@ -228,18 +249,19 @@ export function updates(deps: UpdatesDeps) {
 
   const higher = (a: string, b: string) => (compareTags(b, a) > 0 ? b : a);
 
-  function offerWords(tag: string, commit: string): string {
-    const page = `https://github.com/${home.settings.releaseRepo}/releases/tag/${tag}`;
-    return `Release ${tag} is ready (commit ${commit.slice(0, 7)}).\n${page}`;
-  }
+  const pageOf = (tag: string) =>
+    `https://github.com/${home.settings.releaseRepo}/releases/tag/${tag}`;
+
+  /** What the card of a release that an older Bumbo offered says. */
+  const offerWords = (tag: string, commit: string) =>
+    `Release ${tag} is ready (commit ${commit.slice(0, 7)}).\n${pageOf(tag)}`;
 
   /** What a failed update's card says, its last sentence by where the `current` link points now. */
   function failureWords(tag: string, reason: string | null): string {
-    const why = (reason ?? "no reason was given").replace(/\.+$/, "");
     const now = current();
     const on =
       now === tag ? `Running ${tag}, whose update failed; run bumbo doctor.` : `Still on ${now}.`;
-    return `Update to ${tag} failed: ${why}. ${on}`;
+    return `Update to ${tag} failed: ${asClause(reason)}. ${on}`;
   }
 
   /** What Bumbo last posted in `#needs-you`, the newest first, or nothing when the door will not say. */
@@ -289,37 +311,56 @@ export function updates(deps: UpdatesDeps) {
     );
   }
 
-  // The release check.
+  // The release check, and the update that it begins.
 
-  /** Above the current release and every release there is a row for, a declined one included. */
-  const isOfferable = (tag: string) => compareTags(tag, highest()) > 0;
+  /** Whether Bumbo installs the release by itself. */
+  function isWanted(tag: string): boolean {
+    if (compareTags(tag, current()) <= 0 || compareTags(tag, highest()) < 0) return false;
+    const row = rowOf(tag);
+    if (!row || row.state === "offered" || row.state === "held") return true;
+    return row.state === "failed" && row.tries !== null && row.tries < GIVEN_UP;
+  }
 
   async function check(): Promise<void> {
+    if (readUpdate(state)?.state === "running") return;
+    const now = linked(deps.current);
+    if (now === undefined || !isVersion(now)) return;
     const published = github(home.settings.releaseRepo);
     const latest = await published.latest(stop.signal);
-    if (!latest || !isOfferable(latest.tag)) return;
+    if (!latest || !isWanted(latest.tag)) return;
     const commit = await published.commitOf(latest.tag, stop.signal);
     if (commit === undefined) return;
     await inTurn(async () => {
-      if (!closed && isOfferable(latest.tag)) await offer(latest.tag, commit);
+      if (closed) return;
+      const update = readUpdate(state);
+      if (update?.state === "running") return;
+      // One that cannot be told ends the check here: its row does not count the failure yet.
+      if (update) await record(update);
+      if (isWanted(latest.tag)) await beginByItself(latest.tag, commit);
     });
   }
 
-  async function offer(tag: string, commit: string): Promise<void> {
-    const ref = await door.post("needsYou", {
-      text: offerWords(tag, commit),
-      components: [
-        button("update", tag, "Update", "primary"),
-        button("skip", tag, "Not now", "secondary"),
-      ],
-      suppressEmbeds: true,
-    });
-    db.prepare("INSERT INTO releases (tag, commit_sha, state, at) VALUES (?, ?, 'offered', ?)").run(
-      tag,
-      commit,
-      stamp(),
+  async function beginByItself(tag: string, commit: string): Promise<void> {
+    const begun = beginUpdate(
+      { state, current: deps.current },
+      { tag, commit, skipModelCheck: false },
+      { waitMs: 0, now: clock.now() },
     );
-    addCard("update", tag, ref, "open");
+    if (begun.outcome !== "begun") return;
+    const { update } = begun;
+    const card = cardOf(writeRow(update));
+    // Not waited on: the timer starts it within the minute when this does not.
+    void startUnit(update);
+    await log("updating", `Updating from ${update.from} to ${tag}.`);
+    if (card?.state === "open") {
+      await board.closeCard(card.id, "answered", updating(tag), "begun");
+    }
+    await supersede(tag);
+    await refreshBoard();
+  }
+
+  /** Closes the open cards of the releases older than `tag`. */
+  async function supersede(tag: string): Promise<void> {
     const open = db
       .prepare(
         `SELECT ${CARD_COLUMNS}, subject FROM cards WHERE state = 'open' AND kind IN ('update', 'update-failed')`,
@@ -334,50 +375,54 @@ export function updates(deps: UpdatesDeps) {
       const words = `${lastWords(card, older, recent)} Superseded by ${tag}.`;
       await board.closeCard(card.id, "void", words, "superseded");
     }
-    await refreshBoard();
   }
 
   // `update.json`, copied and reported.
 
   function writeRow(update: Update): ReleaseRow {
-    const releaseState = update.state === "running" ? "installing" : update.state;
+    const is = update.state === "running" ? "installing" : update.state;
     const row = db
       .prepare("SELECT commit_sha, state, reason, update_id FROM releases WHERE tag = ?")
       .get(update.tag);
     if (!row) {
       db.prepare(
         "INSERT INTO releases (tag, commit_sha, state, reason, update_id, at) VALUES (?, ?, ?, ?, ?, ?)",
-      ).run(update.tag, update.commit, releaseState, update.reason, update.updateId, stamp());
+      ).run(update.tag, update.commit, is, update.reason, update.updateId, stamp());
     } else if (
       // The tag may have moved since the row was written, and Try again asks for the row's commit.
       row.commit_sha !== update.commit ||
-      row.state !== releaseState ||
+      row.state !== is ||
       row.reason !== update.reason ||
       row.update_id !== update.updateId
     ) {
       db.prepare(
         "UPDATE releases SET commit_sha = ?, state = ?, reason = ?, update_id = ?, at = ? WHERE tag = ?",
-      ).run(update.commit, releaseState, update.reason, update.updateId, stamp(), update.tag);
+      ).run(update.commit, is, update.reason, update.updateId, stamp(), update.tag);
     }
     return rowOf(update.tag) as ReleaseRow;
   }
 
-  /**
-   * Shows `words` as the release's card, which is a new message when it has none to rewrite or
-   * the door would not rewrite the one it has.
-   */
-  async function show(row: ReleaseRow, words: string, answer: string): Promise<void> {
+  async function reportChecked(row: ReleaseRow, { tag, from }: Update): Promise<void> {
+    await report("updated", `Updated from ${from} to ${tag}. ${pageOf(tag)}`);
     const card = cardOf(row);
-    if (card && (await board.closeCard(card.id, "answered", words, answer))) return;
-    addCard("update", row.tag, await door.post("needsYou", { text: words }), "answered");
+    if (card) await board.closeCard(card.id, "answered", `Updated to ${tag}.`, "checked");
+  }
+
+  /** Reports an update that failed through no fault of the release's, which the next check begins. */
+  async function reportAgain(row: ReleaseRow, { tag, reason }: Update): Promise<void> {
+    const words = `The update to ${tag} did not go through: ${asClause(reason)}. Still on ${current()}, and it is tried again by itself.`;
+    await report("update-again", words);
+    const card = cardOf(row);
+    if (card) await board.closeCard(card.id, "answered", words, "again");
   }
 
   async function reportFailed(row: ReleaseRow, update: Update): Promise<void> {
     const { tag } = update;
     const words = failureWords(tag, update.reason);
-    // A release that failed and is still the current one is for `bumbo doctor`, not for a button.
+    // A release that failed and is still the current one is for `bumbo doctor`, not for a button,
+    // and a press for one older than that is refused.
     const buttons =
-      current() === tag
+      compareTags(tag, current()) <= 0
         ? []
         : [
             update.modelOnly
@@ -390,21 +435,29 @@ export function updates(deps: UpdatesDeps) {
     if (before) await board.closeCard(before.id, "answered", words, "failed");
   }
 
-  /** Copies `update.json` into its row, and reports an update that ended and was not yet reported. */
+  /**
+   * Copies `update.json` into its row, and reports an update that ended. One that was reported is
+   * left alone: its row may have moved on since.
+   */
   async function record(update: Update): Promise<void> {
+    const { tag, updateId } = update;
+    if (rowOf(tag)?.reported === updateId) return;
     const row = writeRow(update);
-    if (update.state === "running" || row.reported === update.updateId) return;
+    if (update.state === "running") return;
+    let { tries } = row;
     if (update.state === "checked") {
-      const words = `Updated to ${update.tag}.`;
-      await show(row, words, "checked");
-      await log("updated", words);
+      await reportChecked(row, update);
     } else {
-      await reportFailed(row, update);
+      tries = isBlameless(update) ? (tries ?? 0) + 1 : GIVEN_UP;
+      if (tries < GIVEN_UP && compareTags(tag, current()) > 0) await reportAgain(row, update);
+      else await reportFailed(row, update);
     }
-    // Only now: a crash before this posts the outcome a second time, and never loses it.
-    db.prepare("UPDATE releases SET reported_update_id = ? WHERE tag = ?").run(
-      update.updateId,
-      update.tag,
+    // Only now: a crash before this posts the outcome a second time, and never loses it. In one
+    // statement, so that a failure is counted once.
+    db.prepare("UPDATE releases SET reported_update_id = ?, tries = ? WHERE tag = ?").run(
+      updateId,
+      tries,
+      tag,
     );
     await refreshBoard();
   }
@@ -442,7 +495,23 @@ export function updates(deps: UpdatesDeps) {
     } catch (error) {
       if (!closed) console.error(`Could not check for a release: ${said(error)}`);
     }
-    if (!closed) cancelCheck = clock.after(CHECK_EVERY, checkOn);
+  }
+
+  /** What a start puts right in `releases`, once `update.json` is recorded. */
+  function putRight(): void {
+    // A failure that an older Bumbo reported and did not count. While an update runs too: that may
+    // be this release's own, whose first start this is, and a press after it must not count from none.
+    db.prepare(
+      "UPDATE releases SET tries = ? WHERE state = 'failed' AND tries IS NULL AND reported_update_id = update_id",
+    ).run(GIVEN_UP);
+    const now = linked(deps.current);
+    if (now === undefined || !isVersion(now) || readUpdate(state)?.state === "running") return;
+    // The release that runs has been in, whatever put it there: after a way back by hand it is not
+    // begun again.
+    db.prepare(
+      `INSERT INTO releases (tag, commit_sha, state, at) VALUES (?, ?, 'checked', ?)
+        ON CONFLICT (tag) DO UPDATE SET state = 'checked', at = excluded.at WHERE state <> 'checked'`,
+    ).run(now, deps.release.commit, stamp());
   }
 
   // The presses.
@@ -490,19 +559,7 @@ export function updates(deps: UpdatesDeps) {
     if (update && update.state !== "running") await record(update);
     const row = rowOf(tag);
     const card = cardOf(row);
-    const wanted = action === "update" || action === "skip" ? "update" : "update-failed";
-    const asking =
-      row && card?.state === "open" && card.kind === wanted ? { row, card } : undefined;
-    if (action === "skip") {
-      if (update?.state === "running" && update.tag === tag) return tell(respond, ALREADY);
-      if (!asking) return refuse(respond, OUT_OF_DATE, undefined, tag);
-      db.prepare("UPDATE releases SET state = 'declined', at = ? WHERE tag = ?").run(stamp(), tag);
-      await tell(respond, `Not installing ${tag}.`);
-      const words = `${offerWords(tag, asking.row.commit)} Not installed.`;
-      await board.closeCard(asking.card.id, "answered", words, "skip");
-      return refreshBoard();
-    }
-    // First of all for the other buttons, so that a press of one during any update never reads as out of date.
+    // First of all, so that a press during any update never reads as out of date.
     if (update?.state === "running") return tell(respond, ALREADY);
     const running = `This card is out of date; ${tag} is already running.`;
     const now = current();
@@ -512,14 +569,20 @@ export function updates(deps: UpdatesDeps) {
       const newer = top === tag ? now : top;
       return refuse(respond, `This card is out of date; ${newer} is newer.`, row, tag);
     }
-    if (!asking) return refuse(respond, OUT_OF_DATE, undefined, tag);
+    // Buttons of an older Bumbo's cards: this one begins by itself what it wants.
+    if (action === "update" || action === "skip") {
+      return refuse(respond, OUT_OF_DATE, card?.kind === "update" ? row : undefined, tag);
+    }
+    if (!row || card?.state !== "open" || card.kind !== "update-failed") {
+      return refuse(respond, OUT_OF_DATE, undefined, tag);
+    }
     // A button an earlier card left skips no model check: only the failure that offers it does.
     const offersAnyway = update?.tag === tag && update.state === "failed" && update.modelOnly;
     if (action === "anyway" && !offersAnyway) return refuse(respond, OUT_OF_DATE, undefined, tag);
     // Under the update lock, tried once and never waited on: the event loop stands still meanwhile.
     const begun = beginUpdate(
       { state, current: deps.current },
-      { tag, commit: asking.row.commit, skipModelCheck: action === "anyway" },
+      { tag, commit: row.commit, skipModelCheck: action === "anyway" },
       { waitMs: 0, now: clock.now() },
     );
     if (begun.outcome === "held" || begun.outcome === "running") return tell(respond, ALREADY);
@@ -528,19 +591,25 @@ export function updates(deps: UpdatesDeps) {
     // Not waited on: the timer starts it within the minute when this does not.
     void startUnit(begun.update);
     await tell(respond, updating(tag));
-    await board.closeCard(asking.card.id, "answered", updating(tag), action);
+    await board.closeCard(card.id, "answered", updating(tag), action);
     await refreshBoard();
   }
 
   return {
     /**
      * Copies `update.json` into `releases` and reports it when it ended unreported, then sets off
-     * the two timers and, when an update is running, the start of its supervisor unit: neither the
-     * unit nor the release check is waited on.
+     * the two timers and, when an update is running, the start of its supervisor unit, which is not
+     * waited on.
      */
     begin: async (): Promise<void> => {
-      void keepUnit(await followSafely());
-      cancelCheck = clock.after(0, checkOn);
+      const update = await followSafely();
+      try {
+        if (!closed) putRight();
+      } catch (error) {
+        console.error(`Could not put the releases right: ${said(error)}`);
+      }
+      void keepUnit(update);
+      if (!closed) cancelCheck = whileAwake(clock, CHECK, checkOn);
     },
     /** A press on a release's card. */
     press: async ({ respond }: Press, { action, tag }: ReleasePress): Promise<void> => {

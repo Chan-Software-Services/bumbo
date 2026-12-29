@@ -17,6 +17,7 @@ export function parseSubject(text: string): CardSubject {
 }
 
 export type CardAction = "keep" | "drop" | "date";
+/** `update` and `skip` are only read, from the cards on which an older Bumbo offered a release. */
 export type ReleaseAction = "update" | "skip" | "retry" | "anyway";
 
 export type ButtonId =

@@ -23,11 +23,26 @@ export async function tryPost(door: Door, channel: ChannelName, text: string): P
 /** Writes what happened to the activity log and posts it as one line in `#activity`. */
 export type Log = (kind: string, line: string, detail?: object) => Promise<void>;
 
-export function activityLog(store: Store, door: Door, clock: Clock): Log {
+export interface ActivityLog {
+  /** For most: a post that is refused is lost, and the row is there. */
+  log: Log;
+  /** For what must reach Daniel: a post that is refused throws and leaves no row, to be told again. */
+  report: Log;
+}
+
+export function activityLog(store: Store, door: Door, clock: Clock): ActivityLog {
   const insert = store.db.prepare("INSERT INTO activity (at, kind, detail) VALUES (?, ?, ?)");
-  return async (kind, line, detail = {}) => {
+  const write = (kind: string, detail: object) =>
     insert.run(clock.now().toISOString(), kind, JSON.stringify(detail));
-    // The row is the record, and what was logged has happened: it must not be done again.
-    await tryPost(door, "activity", line);
+  return {
+    log: async (kind, line, detail = {}) => {
+      write(kind, detail);
+      // The row is the record, and what was logged has happened: it must not be done again.
+      await tryPost(door, "activity", line);
+    },
+    report: async (kind, line, detail = {}) => {
+      await door.post("activity", { text: line });
+      write(kind, detail);
+    },
   };
 }

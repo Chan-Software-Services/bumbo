@@ -10,7 +10,7 @@ export const cardKind = read(["three-day", "update", "update-failed", "note"], "
 export const firingState = read(["started", "done", "skipped"], "done");
 export const jobState = read(["queued", "running", "done", "failed"], "failed");
 export const releaseState = read(
-  ["offered", "approved", "installing", "checked", "failed", "declined"],
+  ["offered", "held", "approved", "installing", "checked", "failed", "declined"],
   "declined",
 );
 export const turnRole = read(["daniel", "bumbo", "tool"], "tool");

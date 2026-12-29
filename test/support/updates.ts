@@ -3,6 +3,7 @@ import { mkdirSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { type Paths, pathsOf } from "../../src/cli/paths.ts";
+import type { MessageRef } from "../../src/door/port.ts";
 import { createHome } from "../../src/home/home.ts";
 import { point } from "../../src/host/link.ts";
 import type { ServiceController } from "../../src/host/port.ts";
@@ -99,11 +100,45 @@ export function fakeUnits(): FakeUnits {
   return units;
 }
 
+export interface Planted {
+  tag?: string;
+  state: string;
+  tries?: number | null;
+  /** The update that wrote the row, which was reported. */
+  updateId?: string | null;
+  /** The card of the release, open, or one that is not there any more. */
+  card?: { kind: "update" | "update-failed"; ref: MessageRef } | "gone";
+}
+
+/** Writes a row of `releases` into a home whose Bumbo is closed, as an earlier one left it. */
+export function plant(
+  { home }: Pick<Paths, "home">,
+  { tag = TAG, state, tries = null, updateId = null, card }: Planted,
+): void {
+  const db = new DatabaseSync(join(home, "store", "bumbo.db"));
+  const at = "2026-03-02T00:30:00.000Z";
+  let cardId: number | bigint | null = null;
+  if (card === "gone") cardId = 99;
+  else if (card) {
+    const added = db
+      .prepare(
+        "INSERT INTO cards (kind, subject, channel_id, message_id, state, created_at) VALUES (?, ?, ?, ?, 'open', ?)",
+      )
+      .run(card.kind, tag, card.ref.channelId, card.ref.messageId, at);
+    cardId = added.lastInsertRowid;
+  }
+  db.prepare(
+    `INSERT INTO releases (tag, commit_sha, state, card_id, update_id, reported_update_id, tries, at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(tag, SHA, state, cardId, updateId, updateId, tries, at);
+  db.close();
+}
+
 /** The `releases` and `cards` rows of a home whose Bumbo is closed, oldest first. */
 export function recorded(home: string) {
   const db = new DatabaseSync(join(home, "store", "bumbo.db"), { readOnly: true });
   const releases = db
-    .prepare("SELECT tag, commit_sha, state, card_id, reason FROM releases ORDER BY at, tag")
+    .prepare("SELECT tag, commit_sha, state, card_id, reason, tries FROM releases ORDER BY at, tag")
     .all();
   const cards = db
     .prepare("SELECT id, kind, subject, message_id, state FROM cards ORDER BY id")
