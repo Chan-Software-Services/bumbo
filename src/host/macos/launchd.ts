@@ -162,7 +162,7 @@ export function launchdService(
   };
 }
 
-/** Why the file is not one that root alone may change, or undefined when it is. */
+/** Why the file is not one that root alone may change: "" when there is none, undefined when it is. */
 function faultOf(file: string, owner: number): string | undefined {
   try {
     const { uid, mode } = lstatSync(file);
@@ -170,8 +170,9 @@ function faultOf(file: string, owner: number): string | undefined {
     if ((mode & 0o170000) !== 0o100000) return "what is there is not a file";
     if (uid !== owner) return "the file there is not root's";
     return (mode & 0o022) === 0 ? undefined : "others may write the file there";
-  } catch {
-    return "";
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    return code === "ENOENT" ? "" : `it cannot be looked at: ${code}`;
   }
 }
 
@@ -181,7 +182,8 @@ export function jobsInPlace(files: string[], owner = 0): Check {
   for (const file of files) {
     const fault = faultOf(file, owner);
     if (fault === undefined) continue;
-    return { passed, failed: `Bumbo's launchd job ${file} is missing`, fault };
+    const wrong = fault === "" ? "missing" : "not in place";
+    return { passed, failed: `Bumbo's launchd job ${file} is ${wrong}`, fault };
   }
   return { passed, failed: "", fault: undefined };
 }

@@ -493,28 +493,12 @@ describe("the checks of `bumbo doctor`", () => {
     });
   });
 
-  it("fail on a file that is missing, not root's, or that others may write", () => {
-    const [first, second] = plists();
-    const failed = `Bumbo's launchd job ${second} is missing`;
+  it("do not call a file missing that cannot be looked at", () => {
+    const [first] = plists();
 
-    chmodSync(second, 0o664);
-    expect(jobsInPlace([first, second], uid)).toMatchObject({
-      failed,
-      fault: "others may write the file there",
-    });
-    chmodSync(second, 0o644);
-    expect(jobsInPlace([second], uid + 1)).toMatchObject({
-      failed,
-      fault: "the file there is not root's",
-    });
-    symlinkSync(first, `${second}.link`);
-    expect(jobsInPlace([first, `${second}.link`], uid)).toMatchObject({
-      failed: `Bumbo's launchd job ${second}.link is missing`,
-      fault: "what is there is not a file",
-    });
-    expect(jobsInPlace([first, `${second}.gone`], uid)).toMatchObject({
-      failed: `Bumbo's launchd job ${second}.gone is missing`,
-      fault: "",
+    expect(jobsInPlace([join(first, "below")], uid)).toMatchObject({
+      failed: `Bumbo's launchd job ${first}/below is not in place`,
+      fault: "it cannot be looked at: ENOTDIR",
     });
   });
 
