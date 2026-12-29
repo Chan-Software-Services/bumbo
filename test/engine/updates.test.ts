@@ -1664,6 +1664,26 @@ describe("an update that is not tried again", () => {
     expect(units.started).toHaveLength(2);
   });
 
+  it("is not begun again when its failure was never told and another update has replaced it", async () => {
+    const { door, paths, units, clock } = await updating();
+    fails(paths, units, { db: "untouched" });
+    await passes(clock, MINUTE);
+    await passes(clock, HALF_AN_HOUR);
+    expect(units.started).toHaveLength(2);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const takes = refuses(door, `Update to ${TAG} failed`);
+    fails(paths, units, { step: "5-end", db: "restored" });
+    await passes(clock, HALF_AN_HOUR);
+
+    // `bumbo update v0.1.5`.
+    updateIs(paths, { tag: "v0.1.5", state: "checked", step: "4" });
+    runs(paths, "v0.1.5");
+    takes();
+    await passes(clock, 2 * HALF_AN_HOUR);
+
+    expect(units.started).toHaveLength(2);
+  });
+
   it("has a card with no button, and no word of another try, when it was to an older release", async () => {
     const paths = host();
     runs(paths, NEWER);

@@ -359,6 +359,15 @@ export function updates(deps: UpdatesDeps) {
     return row.state === "failed" && row.tries !== null && row.tries < GIVEN_UP;
   }
 
+  /**
+   * Whether the release's last failure was never told, so that `tries` does not count it: another
+   * update replaced it in `update.json` first, and it may have been one that is not tried again.
+   */
+  function failedUncounted(tag: string): boolean {
+    const row = rowOf(tag);
+    return row?.state === "failed" && row.reported !== row.updateId;
+  }
+
   async function check(): Promise<void> {
     const clearBefore = foundClear;
     // Whatever ends this check early, or finds the release held, begins the count anew.
@@ -391,7 +400,7 @@ export function updates(deps: UpdatesDeps) {
       if (update?.state === "running") return;
       // One that cannot be told ends the check here: its row does not count the failure yet.
       if (update) await record(update);
-      if (!isWanted(latest.tag)) return;
+      if (!isWanted(latest.tag) || failedUncounted(latest.tag)) return;
       if (changesInstall || fault !== undefined) {
         await hold(latest.tag, commit, fault ?? null);
       } else if (rowOf(latest.tag)?.state === "held" && clearBefore !== latest.tag) {
