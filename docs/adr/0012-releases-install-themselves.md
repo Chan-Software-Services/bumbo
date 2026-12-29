@@ -26,7 +26,7 @@ A host may sleep at any time, and a Mac with its lid closed wakes for moments on
   A release that ran and failed with the host awake is not, and Daniel gets one card that says why, with Try again, or Install anyway when only the model's check failed.
 - A release that changes what only the install may write does not go in by itself, nor does any on a host where Bumbo's service, or its right to start and stop it, is not as the install leaves it.
   Daniel gets one card with the commands.
-  Bumbo's user is given no right to write those files, which would make it root (0011).
+  On a Mac, Bumbo's user is given no right to write those files, which would make it root (0011).
 - `bumbo update <tag>` in a terminal is the fallback when Bumbo is down.
 
 ## Consequences

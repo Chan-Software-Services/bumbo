@@ -408,7 +408,7 @@ describe("an update by itself", () => {
     expect(toldOfUpdates()).toEqual([]);
     expect(existsSync(updateFile(paths))).toBe(false);
 
-    // The install stops the engine, points `current` at the release, and starts it.
+    // The install points `current` at the release and starts the engine again on it.
     await stopEngine();
     runs(paths, "v0.2.0");
     startEngine();

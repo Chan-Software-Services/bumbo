@@ -526,7 +526,7 @@ export function updates(deps: UpdatesDeps) {
     if (card) await board.closeCard(card.id, "answered", `Updated to ${tag}.`, "checked");
   }
 
-  /** Reports an update that failed through no fault of the release's, which the next check begins. */
+  /** Reports an update that failed through no fault of the release's, which a later check may begin. */
   async function reportAgain(row: ReleaseRow, { tag, reason }: Update): Promise<void> {
     const words = `The update to ${tag} did not go through: ${asClause(reason)}. Still on ${current()}, and it is tried again by itself.`;
     await report("update-again", words);

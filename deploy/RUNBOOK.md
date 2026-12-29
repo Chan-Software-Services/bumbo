@@ -333,7 +333,7 @@ A card in `#needs-you` says that the update failed and why, and which release ru
 It comes once, and Bumbo does not try that release again by itself.
 It has the button "Try again", or "Install anyway" when only the model check failed.
 A card without a button is about a release that runs all the same, for which `bumbo doctor` says what is wrong, or about an older one that you went back to from the terminal.
-An update that failed before the new release was started, as with no network for the download, or while the Mac slept, is tried three times before the card comes.
+An update that failed before the new release was started, as with no network for the download, or while the Mac slept, is tried three times before the card comes, unless the new release failed its probe.
 
 When the card says that no self-check was written, or that the self-check failed for the model, the network may have been away in those minutes: press the button once when it is back.
 When the card says that the disk has too few bytes free, or that the download failed, press the button once there is room or the network is back.
