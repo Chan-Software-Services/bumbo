@@ -293,6 +293,7 @@ describe("the OpenCode adapter", () => {
         commitOf: async () => undefined,
         files: async () => new Map(),
       }),
+      host: { installFiles: [], fault: () => undefined },
       clock: fakeClock("2026-12-23T01:00:00Z"),
     });
     onTestFinished(() => bumbo.close());

@@ -127,7 +127,12 @@ describe("a release on a newer release's database", () => {
 
   it.each([
     ["cards.state", cardState, "void", ["open", "answered", "void"]],
-    ["cards.kind", cardKind, "note", ["three-day", "update", "update-failed", "note"]],
+    [
+      "cards.kind",
+      cardKind,
+      "note",
+      ["three-day", "update", "update-failed", "needs-install", "note"],
+    ],
     ["firings.state", firingState, "done", ["started", "done", "skipped"]],
     ["jobs.state", jobState, "failed", ["queued", "running", "done", "failed"]],
     [

@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Paths } from "../../src/cli/paths.ts";
 import { type FakeDoor, fakeDoor } from "../../src/door/fake.ts";
+import type { UpdateHost } from "../../src/engine/updates.ts";
 import { fakeHarness } from "../../src/harness/fake.ts";
 import { gitHubApi } from "../../src/updater/github.ts";
 import {
@@ -51,6 +52,8 @@ const TRY_AGAIN = `release:retry:${TAG}`;
 const INSTALL_ANYWAY = `release:anyway:${TAG}`;
 const button = (customId: string, label: string) =>
   ({ kind: "button", customId, label, style: "primary" }) as const;
+/** The file of a release that only the install puts on the made-up host. */
+const UNIT = "deploy/bumbo.service";
 const TRY_AGAIN_BUTTON = button(TRY_AGAIN, "Try again");
 
 const UPDATING = `Updating to ${TAG}…`;
@@ -64,6 +67,22 @@ const PINGED = `<@${DANIEL}> ${FAILED}`;
 const SLEPT_REASON = `${SLEPT}; rolled back to ${FROM}`;
 const again = (reason: string) =>
   `The update to ${TAG} did not go through: ${reason}. Still on ${FROM}, and it is tried again by itself.`;
+
+/** The rest of a held release's card, whose first sentence says why it is held. */
+const byInstall = (tag = TAG) => `Still on ${FROM}.
+To install it, run these in a terminal of the machine that Bumbo is on:
+\`\`\`
+git clone --branch ${tag} --depth 1 https://github.com/made-up/bumbo.git bumbo-${tag}
+cd bumbo-${tag}
+sudo ./deploy/install.sh
+\`\`\``;
+const needsInstall = (tag = TAG) =>
+  `Release ${tag} does not go in by itself: it changes files that only the install may write. ${byInstall(tag)}`;
+const HELD_CARD = needsInstall();
+/** A fault of the host, in the words of `bumbo doctor`, and the card of a release that it holds. */
+const FAULT = "the service manager does not answer: no bus";
+const WAITS = `Release ${TAG} waits, since no update can be made on this host: ${FAULT}. ${byInstall()}`;
+const FAULT_LINE = `No update can be made on this host: ${FAULT}.`;
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -79,6 +98,8 @@ interface Given {
   time?: string;
   synchronized?: () => Promise<boolean>;
   units?: FakeUnits;
+  /** What keeps an update from being made on the host. */
+  on?: Partial<UpdateHost>;
   harness?: ReturnType<typeof fakeHarness>;
 }
 
@@ -93,6 +114,7 @@ async function running({
   time = NINE,
   synchronized,
   units = fakeUnits(),
+  on = {},
   harness,
 }: Given = {}) {
   const github = await fakeGitHub();
@@ -106,6 +128,7 @@ async function running({
     release: { tag: FROM, commit: "0000000" },
     service: units.service,
     github: (repo) => gitHubApi(repo, { api: github.url }),
+    host: { installFiles: [], fault: () => undefined, ...on },
   });
   await passes(clock, 0);
   return { paths, github, units, clock, door, bumbo };
@@ -142,6 +165,14 @@ async function failing(given: Given = {}, outcome: Partial<Update> = {}) {
   const all = await updating(given);
   fails(all.paths, all.units, outcome);
   await passes(all.clock, MINUTE);
+  return all;
+}
+
+/** A Bumbo whose first check found that `TAG` changes a file that only the install puts in. */
+async function holding(given: Given = {}) {
+  const all = await running({ published: [], on: { installFiles: [UNIT] }, ...given });
+  all.github.publish(TAG, SHA, { [UNIT]: "another unit\n" });
+  await passes(all.clock, TEN_MINUTES);
   return all;
 }
 
@@ -319,7 +350,6 @@ describe("the release check", () => {
 
   it.each([
     { wanted: true, state: "offered" },
-    { wanted: true, state: "held" },
     { wanted: true, state: "failed", tries: 1 },
     { wanted: true, state: "failed", tries: 2 },
     { wanted: false, state: "failed", tries: 3 },
@@ -425,6 +455,438 @@ describe("the release check", () => {
     expect(recorded(paths.home).cards).toMatchObject([
       { kind: "update", subject: TAG, state: "void" },
     ]);
+  });
+});
+
+describe("a release that is held", () => {
+  it("is not begun, and is told of on one card with the install's commands", async () => {
+    const { door, paths, units, clock, bumbo } = await holding();
+
+    expect(shown(door)).toEqual([[`<@${DANIEL}> ${HELD_CARD}`]]);
+    expect(door.posts("needsYou")[0]).toMatchObject({ allowedMentions: { users: [DANIEL] } });
+
+    await passes(clock, 2 * HALF_AN_HOUR);
+    await bumbo.close();
+    const again = await holding({ paths, door });
+    await passes(again.clock, HALF_AN_HOUR);
+
+    expect(shown(door)).toEqual([[`<@${DANIEL}> ${HELD_CARD}`]]);
+    expect(readUpdate(paths.state)).toBeUndefined();
+    expect(units.started).toEqual([]);
+    await again.bumbo.close();
+    expect(recorded(paths.home)).toMatchObject({
+      releases: [{ tag: FROM }, { tag: TAG, commit_sha: SHA, state: "held", card_id: 1 }],
+      cards: [{ id: 1, kind: "needs-install", subject: TAG, state: "open" }],
+    });
+  });
+});
+
+describe("a release that is held, and its card", () => {
+  it("has the card at once in quiet hours with no mention, and the ping when they end", async () => {
+    const { door, clock } = await holding({ time: LATE });
+
+    expect(shown(door)).toEqual([[HELD_CARD]]);
+
+    // To half past eight in the morning.
+    await passes(clock, 9 * 60 * MINUTE);
+
+    expect(shown(door)).toEqual([[HELD_CARD], [`<@${DANIEL}> Release ${TAG} needs the install.`]]);
+  });
+
+  it("is told of by the next check when the door refuses the card", async () => {
+    const door = fakeDoor();
+    const takes = refuses(door, "does not go in by itself");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { clock } = await holding({ door });
+
+    expect(shown(door)).toEqual([]);
+
+    takes();
+    await passes(clock, HALF_AN_HOUR);
+
+    expect(shown(door)).toEqual([[`<@${DANIEL}> ${HELD_CARD}`]]);
+  });
+
+  it("is given up on when its message is gone, and is not posted again", async () => {
+    const { door, clock, paths, bumbo } = await holding();
+    const [post] = await door.recentOwnPosts("needsYou", 5);
+    if (!post) throw new Error("No card was posted");
+    door.remove(post.ref);
+
+    await passes(clock, 2 * HALF_AN_HOUR);
+
+    expect(shown(door)).toEqual([]);
+    await bumbo.close();
+    const again = await holding({ paths, door });
+    await passes(again.clock, HALF_AN_HOUR);
+
+    expect(shown(door)).toEqual([]);
+    expect(told(door, `Gave up on the card about release ${TAG}: its message is gone.`)).toBe(1);
+    expect(again.units.started).toEqual([]);
+  });
+
+  it("takes the place of an open card that an older Bumbo left", async () => {
+    const { paths, door } = await offered();
+
+    const { bumbo } = await holding({ paths, door });
+
+    expect(shown(door)).toEqual([[HELD_CARD], [`<@${DANIEL}> ${HELD_CARD}`]]);
+    await bumbo.close();
+    expect(recorded(paths.home).cards).toMatchObject([
+      { kind: "update", state: "answered" },
+      { kind: "needs-install", state: "open" },
+    ]);
+  });
+
+  it("closes the open cards of older releases as superseded", async () => {
+    const { paths, door } = await offered();
+    const { github, clock, units } = await running({
+      paths,
+      door,
+      published: [],
+      on: { installFiles: [UNIT] },
+    });
+    github.publish(NEWER, SHA, { [UNIT]: "another unit\n" });
+
+    await passes(clock, TEN_MINUTES);
+
+    expect(shown(door)).toEqual([
+      [`${OFFER} Superseded by ${NEWER}.`],
+      [`<@${DANIEL}> ${needsInstall(NEWER)}`],
+    ]);
+    expect(units.started).toEqual([]);
+  });
+
+  it.each([
+    ["begun", {}, "Updating to v0.3.0…"],
+    ["held itself", { [UNIT]: "a third unit\n" }, `<@${DANIEL}> ${needsInstall(NEWER)}`],
+  ])("is closed as superseded by a newer release that is %s", async (_, files, last) => {
+    const { door, clock, github, paths } = await holding();
+    github.publish(NEWER, MOVED, files);
+
+    await passes(clock, HALF_AN_HOUR);
+
+    expect(shown(door)[0]).toEqual([`${HELD_CARD} Superseded by ${NEWER}.`]);
+    expect(shown(door).slice(1).flat()).toEqual(last.startsWith("<@") ? [last] : []);
+    expect(existsSync(join(paths.state, "update.json"))).toBe(!last.startsWith("<@"));
+  });
+
+  it("is told of once when its update had failed untouched", async () => {
+    const { door, clock, github, paths, units, bumbo } = await updating({
+      on: { installFiles: [UNIT] },
+    });
+    fails(paths, units, { db: "untouched", stop: null });
+    github.publish(TAG, MOVED, { [UNIT]: "another unit\n" });
+
+    await passes(clock, 3 * HALF_AN_HOUR);
+
+    expect(shown(door)).toEqual([[`<@${DANIEL}> ${HELD_CARD}`]]);
+    expect(units.started).toHaveLength(1);
+    await bumbo.close();
+    expect(recorded(paths.home).releases).toMatchObject([
+      { tag: FROM },
+      { tag: TAG, commit_sha: MOVED, state: "held", tries: 1 },
+    ]);
+  });
+
+  it("is neither begun nor told of while GitHub does not say which files it has", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { door, clock, github, units } = await running({ on: { installFiles: [UNIT] } });
+    github.answer(500, "contents");
+
+    await passes(clock, TEN_MINUTES);
+
+    expect(logged).toHaveBeenCalledWith(expect.stringMatching(/^Could not check for a release: /));
+    expect(shown(door)).toEqual([]);
+
+    github.answer(500, "nothing any more");
+    await passes(clock, HALF_AN_HOUR);
+    await settled();
+
+    expect(shown(door)).toEqual([]);
+    expect(units.started).toEqual([{ tag: TAG, from: FROM }]);
+  });
+});
+
+describe("a release that nothing holds any more", () => {
+  /** A Bumbo that held `TAG` for a fault of its host, which `mend` ends. */
+  async function mended() {
+    let fault: string | undefined = FAULT;
+    const all = await running({ on: { fault: () => fault } });
+    await passes(all.clock, TEN_MINUTES);
+    const mend = () => {
+      fault = undefined;
+    };
+    const spoil = () => {
+      fault = FAULT;
+    };
+    return { ...all, mend, spoil };
+  }
+
+  it("is begun by the second check in a row that finds so, and its card follows", async () => {
+    const { door, clock, units, paths, mend, spoil } = await mended();
+
+    mend();
+    await passes(clock, HALF_AN_HOUR);
+    spoil();
+    await passes(clock, HALF_AN_HOUR);
+    mend();
+    await passes(clock, HALF_AN_HOUR);
+    await settled();
+
+    expect(units.started).toEqual([]);
+    expect(shown(door)).toEqual([[`<@${DANIEL}> ${WAITS}`]]);
+
+    await passes(clock, HALF_AN_HOUR);
+    await settled();
+
+    expect(units.started).toEqual([{ tag: TAG, from: FROM }]);
+    expect(shown(door)).toEqual([[UPDATING]]);
+
+    succeeds(paths, units);
+    await passes(clock, MINUTE);
+
+    expect(shown(door)).toEqual([[UPDATED]]);
+  });
+
+  it("is not begun by the first such check after a restart", async () => {
+    const { clock, units, paths, door, mend, bumbo } = await mended();
+    mend();
+    await passes(clock, HALF_AN_HOUR);
+    await bumbo.close();
+
+    const again = await running({ paths, door, units });
+    await passes(again.clock, TEN_MINUTES);
+    await settled();
+
+    expect(units.started).toEqual([]);
+
+    await passes(again.clock, HALF_AN_HOUR);
+    await settled();
+
+    expect(units.started).toEqual([{ tag: TAG, from: FROM }]);
+  });
+});
+
+describe("the cards of the releases that are behind", () => {
+  /** A host with an open card of `TAG`, which an older Bumbo offered, and of `NEWER`, which is held. */
+  async function behind() {
+    const { paths, door } = await offered();
+    const { bumbo } = await running({ paths, door, published: [] });
+    const ref = await door.post("needsYou", { text: needsInstall(NEWER) });
+    await bumbo.close();
+    plant(paths, { tag: NEWER, state: "held", card: { kind: "needs-install", ref } });
+    return { paths, door };
+  }
+
+  const CLOSED = [[`${OFFER} Superseded by ${NEWER}.`], [`Updated to ${NEWER}.`]];
+  const brief = (door: FakeDoor) => texts(door.posts("brief")).at(-1);
+
+  it("close by the start of the release that the install put in", async () => {
+    const { paths, door } = await behind();
+    const before = await running({ paths, door, published: [] });
+    expect(brief(door)).toContain("**Needs you**: 2 cards");
+    await before.bumbo.close();
+    runs(paths, NEWER);
+
+    const { bumbo, units, clock } = await running({ paths, door });
+    await settled();
+
+    expect(shown(door)).toEqual(CLOSED);
+    expect(brief(door)).not.toContain("Needs you");
+
+    await passes(clock, TEN_MINUTES);
+    await bumbo.close();
+
+    expect(shown(door)).toEqual(CLOSED);
+    expect(units.started).toEqual([]);
+    expect(recorded(paths.home)).toMatchObject({
+      releases: [{ tag: TAG, state: "offered" }, { tag: FROM }, { tag: NEWER, state: "checked" }],
+      cards: [
+        { kind: "update", state: "void" },
+        { kind: "needs-install", state: "answered" },
+      ],
+    });
+  });
+
+  it("stay as they are by a start in step 4 of an update, whose end closes them", async () => {
+    const { paths, door } = await behind();
+    // Begun at a terminal, which closes no card.
+    updateIs(paths, { tag: NEWER, step: "4" });
+    runs(paths, NEWER);
+    const before = shown(door);
+
+    const { units, clock } = await running({ paths, door });
+    await passes(clock, MINUTE);
+
+    expect(shown(door)).toEqual(before);
+
+    ends(paths, units, { state: "checked", step: "4" });
+    await passes(clock, MINUTE);
+
+    expect(shown(door)).toEqual(CLOSED);
+    expect(brief(door)).not.toContain("Needs you");
+  });
+
+  it("stay as they are when the update goes back from the newer release", async () => {
+    const { paths, door } = await behind();
+    updateIs(paths, { tag: NEWER, step: "4" });
+    const { units, clock } = await running({ paths, door });
+
+    fails(paths, units, { stop: "failed", db: "restored" });
+    await passes(clock, MINUTE);
+
+    expect(shown(door)[0]).toEqual([OFFER, "Update", "Not now"]);
+  });
+});
+
+describe("an update that stands still", () => {
+  const stood = (tag = TAG) =>
+    `<@${DANIEL}> The update to ${tag} has stood at step 2 for an hour. Running ${FROM}. In a terminal, run bumbo doctor, and then bumbo update ${tag}, which follows it to its end.`;
+
+  /** A Bumbo that found the update it follows at step 2 as it started. */
+  async function standing(given: Given = {}) {
+    const paths = given.paths ?? host();
+    if (!given.paths) updateIs(paths, { step: "2" });
+    return running({ published: [], ...given, paths });
+  }
+
+  it("for sixty minutes is told of once, also after a restart", async () => {
+    const { door, clock, paths, units, bumbo } = await standing();
+
+    await passes(clock, 59 * MINUTE);
+
+    expect(shown(door)).toEqual([]);
+
+    await passes(clock, MINUTE);
+
+    expect(shown(door)).toEqual([[stood()]]);
+
+    await passes(clock, 90 * MINUTE);
+    await bumbo.close();
+    const again = await standing({ paths, door, units });
+    await passes(again.clock, 90 * MINUTE);
+
+    expect(shown(door)).toEqual([[stood()]]);
+  });
+
+  it("is told of an hour after its last change, and again for another update", async () => {
+    const { door, clock, paths } = await standing();
+    const update = readUpdate(paths.state) as Update;
+    await passes(clock, 40 * MINUTE);
+    updateIs(paths, { ...update, at: "2026-03-02T08:40:00.000Z" });
+
+    await passes(clock, 60 * MINUTE);
+
+    expect(shown(door)).toEqual([]);
+
+    await passes(clock, MINUTE);
+
+    expect(shown(door)).toEqual([[stood()]]);
+
+    updateIs(paths, { step: "2" });
+    await passes(clock, 61 * MINUTE);
+
+    expect(shown(door)).toEqual([[stood()], [stood()]]);
+  });
+
+  it.each([true, false])(
+    "has a sleep in between not counted, and the count goes on after it, with timers that count it: %s",
+    async (timersCount) => {
+      const { door, clock } = await standing();
+      await passes(clock, 30 * MINUTE + MINUTE / 2);
+      clock.sleep(90 * MINUTE, { timersCount });
+
+      // The minute it slept in is not counted, however much of it the timer still waits.
+      await passes(clock, 29 * MINUTE);
+
+      expect(shown(door)).toEqual([]);
+
+      await passes(clock, 2 * MINUTE);
+
+      expect(shown(door)).toEqual([[stood()]]);
+    },
+  );
+});
+
+describe("a press on a host with a fault", () => {
+  it.each([
+    { press: TRY_AGAIN, label: "Try again", modelOnly: false },
+    { press: INSTALL_ANYWAY, label: "Install anyway", modelOnly: true },
+  ])("of $label begins nothing, says why and leaves the button", async (made) => {
+    let fault: string | undefined;
+    const { door, units, paths } = await failing(
+      { on: { fault: () => fault } },
+      { modelOnly: made.modelOnly },
+    );
+    const before = shown(door);
+    expect(before).toEqual([[expect.stringContaining(FAILED), made.label]]);
+
+    fault = `${FAULT}.`;
+    const answer = await press(door, made.press);
+
+    expect(said(answer)).toEqual(
+      receipt(
+        `An update cannot be made on this host: ${FAULT}. Run the install again, then press once more.`,
+      ),
+    );
+    expect(units.started).toHaveLength(1);
+    expect(readUpdate(paths.state)).toMatchObject({ state: "failed" });
+    expect(shown(door)).toEqual(before);
+
+    fault = undefined;
+    await press(door, made.press);
+    await settled();
+
+    expect(units.started).toHaveLength(2);
+  });
+});
+
+describe("a fault of the host", () => {
+  it("holds a release, whose card gives the fault's words", async () => {
+    const { door, clock, units } = await running({ on: { fault: () => `${FAULT}.` } });
+
+    await passes(clock, TEN_MINUTES + HALF_AN_HOUR);
+
+    expect(shown(door)).toEqual([[`<@${DANIEL}> ${WAITS}`]]);
+    expect(units.started).toEqual([]);
+  });
+
+  it("is said once after each start, with no release published too", async () => {
+    const on = { fault: () => FAULT };
+    const { door, clock, paths, bumbo } = await running({ published: [], on });
+
+    expect(told(door, FAULT_LINE)).toBe(0);
+
+    await passes(clock, TEN_MINUTES);
+
+    expect(told(door, FAULT_LINE)).toBe(1);
+
+    await passes(clock, 2 * HALF_AN_HOUR);
+
+    expect(told(door, FAULT_LINE)).toBe(1);
+
+    await bumbo.close();
+    const again = await running({ paths, door, published: [], on });
+    await passes(again.clock, TEN_MINUTES);
+
+    expect(told(door, FAULT_LINE)).toBe(2);
+    expect(shown(door)).toEqual([]);
+  });
+
+  it("is said by the first check that no running update ends", async () => {
+    const paths = host();
+    updateIs(paths);
+    const on = { fault: () => FAULT };
+    const { door, clock, units } = await running({ paths, published: [], on });
+    await passes(clock, TEN_MINUTES);
+
+    expect(told(door, FAULT_LINE)).toBe(0);
+
+    fails(paths, units);
+    await passes(clock, HALF_AN_HOUR);
+
+    expect(told(door, FAULT_LINE)).toBe(1);
   });
 });
 

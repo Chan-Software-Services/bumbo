@@ -14,6 +14,7 @@ import { claudeCodeHarness } from "../../src/harness/claude-code/claude-code.ts"
 import { fakeHarness } from "../../src/harness/fake.ts";
 import { HarnessError } from "../../src/harness/port.ts";
 import { createHome } from "../../src/home/home.ts";
+import { point } from "../../src/host/link.ts";
 import { macosHost } from "../../src/host/macos/macos.ts";
 import type { HostSystem } from "../../src/host/port.ts";
 import { openStore } from "../../src/store/store.ts";
@@ -29,8 +30,8 @@ import { commandInteraction } from "../discord/interactions.ts";
 import { answeringChecks, start, texts } from "../support/bumbo.ts";
 import { fakeClock } from "../support/clock.ts";
 import { DANIEL } from "../support/daniel.ts";
-import { fakeGitHub } from "../support/github.ts";
-import { notedGroups, notedHost } from "../support/groups.ts";
+import { fakeGitHub, REPO } from "../support/github.ts";
+import { notedGroups, notedHost, soundHost } from "../support/groups.ts";
 import { emptyDir, read, write } from "../support/home.ts";
 import { settled } from "../support/updater.ts";
 import { fakeUnits } from "../support/updates.ts";
@@ -183,6 +184,55 @@ describe("bumbo run", () => {
       probe: "pass",
     });
     expect(door.calls.at(-1)?.name).toBe("close");
+  });
+
+  /**
+   * `bumbo run` as release `v0.1.0` on `host`, stopped at the end of its first check for a release,
+   * which finds `v0.2.0` with another file at `deploy/a.service`.
+   */
+  async function checkingOn(host: HostSystem) {
+    const root = installed();
+    const { current, home, releases } = pathsOf(root);
+    const settings = { danielUserId: DANIEL, releaseRepo: REPO };
+    write(home, "settings/bumbo.json", JSON.stringify(settings));
+    mkdirSync(join(releases, "v0.1.0/deploy"), { recursive: true });
+    write(releases, "v0.1.0/deploy/a.service", "a unit\n");
+    point(current, "v0.1.0");
+    const github = await fakeGitHub();
+    github.publish("v0.2.0", "b2".repeat(20), { "deploy/a.service": "another unit\n" });
+    const clock = fakeClock(EIGHT);
+    const door = fakeDoor();
+    const card = () => texts(door.posts("needsYou")).find((text) => text.includes("v0.2.0"));
+    await bumbo(root, ["run"], {
+      host,
+      clock,
+      github: github.url,
+      door: () => door,
+      stop: async () => {
+        await settled();
+        await clock.advance(10 * 60_000);
+        await vi.waitFor(() => expect(card()).toBeDefined(), { timeout: 20_000 });
+      },
+    });
+    return { door, card };
+  }
+
+  it("holds a release that changes one of the host's install files", async () => {
+    const { card } = await checkingOn(soundHost({ installFiles: ["deploy/a.service"] }));
+
+    expect(card()).toContain("Release v0.2.0 does not go in by itself");
+  });
+
+  it("holds a release for the first fault of the checks that `bumbo doctor` prints", async () => {
+    const check = (name: string, fault?: string) => ({ passed: name, failed: `no ${name}`, fault });
+    const checks = () => [check("sound"), check("bus", "refused"), check("linger", "")];
+
+    const { door, card } = await checkingOn(soundHost({ installFiles: [], checks }));
+
+    expect(card()).toContain("no update can be made on this host: no bus: refused.");
+    expect(texts(door.posts("activity"))).toContain(
+      "No update can be made on this host: no bus: refused.",
+    );
   });
 
   it("says a login that failed, and exits non-zero for the service manager to try again", async () => {

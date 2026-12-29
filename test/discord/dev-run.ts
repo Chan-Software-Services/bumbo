@@ -272,6 +272,7 @@ export async function devRun(server: Server, bench: Bench): Promise<void> {
       commitOf: async () => undefined,
       files: async () => new Map(),
     }),
+    host: { installFiles: [], fault: () => undefined },
     clock,
   });
   try {

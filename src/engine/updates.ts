@@ -9,11 +9,12 @@ import type { Store } from "../store/store.ts";
 import { cardKind, cardState, releaseState } from "../store/values.ts";
 import { beginUpdate } from "../updater/begin.ts";
 import type { GitHubApi } from "../updater/github.ts";
+import { needsInstall } from "../updater/host-files.ts";
 import { linked, MINUTE, said } from "../updater/start.ts";
 import { startUnlessLoaded } from "../updater/unit.ts";
 import { readUpdate, SLEPT, type Step, type Update } from "../updater/update.ts";
 import type { Log } from "./activity.ts";
-import { whileAwake } from "./awake.ts";
+import { overslept, whileAwake } from "./awake.ts";
 import type { Board } from "./board.ts";
 import type { Clock } from "./clock.ts";
 import type { Pinger } from "./ping.ts";
@@ -49,6 +50,12 @@ const button = (
 
 /** What a `cards` row has to give for a `Card`. */
 const CARD_COLUMNS = "id, kind, state, channel_id, message_id";
+/** Which `cards` rows are open cards of a release. */
+const OPEN_CARDS = "state = 'open' AND kind IN ('update', 'update-failed', 'needs-install')";
+/** The `meta` key of the id of the update that was told of as standing still. */
+const STANDS_STILL = "update_stands_still";
+/** The awake minutes after which an update that stands still is told of. */
+const STILL_FOR = 60;
 
 /** The reason of an update that failed, for the middle of a sentence. */
 const asClause = (reason: string | null) => (reason ?? "no reason was given").replace(/\.+$/, "");
@@ -161,6 +168,14 @@ interface Card {
   ref: MessageRef;
 }
 
+/** What the engine knows of the host an update would be made on. */
+export interface UpdateHost {
+  /** The paths in a release that only the install puts on the host. */
+  installFiles: string[];
+  /** Why no update can be made on the host, in the words of `bumbo doctor`; asked anew each time. */
+  fault(): string | undefined;
+}
+
 export interface UpdatesDeps {
   store: Store;
   home: Home;
@@ -180,12 +195,14 @@ export interface UpdatesDeps {
   service: ServiceController;
   /** Where the repository the settings name publishes its releases. */
   github: (repo: string) => GitHubApi;
+  host: UpdateHost;
 }
 
 type RecentPosts = Awaited<ReturnType<Door["recentOwnPosts"]>>;
 
 export function updates(deps: UpdatesDeps) {
-  const { store, home, door, clock, log, report, pings, board, state, service, github } = deps;
+  const { store, home, door, clock, log, report, pings, board, state, service, github, host } =
+    deps;
   const { db } = store;
   // Everything that reads the rows and then writes them or the door, one at a time.
   const inTurn = queue();
@@ -204,6 +221,12 @@ export function updates(deps: UpdatesDeps) {
   let closed = false;
   let cancelFollow: (() => void) | undefined;
   let cancelCheck: (() => void) | undefined;
+  /** Whether a check since the start has asked for the host's fault, and said it. */
+  let faultSaid = false;
+  /** The held release that the last check found nothing to hold any more. */
+  let foundClear: string | undefined;
+  /** The running update as the last look found it, and how many awake minutes it had stood so. */
+  let standing: { updateId: string; at: string; minutes: number } | undefined;
 
   const stamp = () => clock.now().toISOString();
   const current = () => linked(deps.current) ?? deps.release.tag;
@@ -264,6 +287,23 @@ export function updates(deps: UpdatesDeps) {
     return `Update to ${tag} failed: ${asClause(reason)}. ${on}`;
   }
 
+  /** What the card of a release that is held says: by a fault of the host, or else by its files. */
+  function heldWords(tag: string, fault: string | null): string {
+    const why =
+      fault === null
+        ? `Release ${tag} does not go in by itself: it changes files that only the install may write.`
+        : `Release ${tag} waits, since no update can be made on this host: ${asClause(fault)}.`;
+    return [
+      `${why} Still on ${current()}.`,
+      "To install it, run these in a terminal of the machine that Bumbo is on:",
+      "```",
+      `git clone --branch ${tag} --depth 1 https://github.com/${home.settings.releaseRepo}.git bumbo-${tag}`,
+      `cd bumbo-${tag}`,
+      "sudo ./deploy/install.sh",
+      "```",
+    ].join("\n");
+  }
+
   /** What Bumbo last posted in `#needs-you`, the newest first, or nothing when the door will not say. */
   async function recentPosts(): Promise<RecentPosts> {
     try {
@@ -275,15 +315,15 @@ export function updates(deps: UpdatesDeps) {
   }
 
   /**
-   * The words an open card has, which is an offer or a failure: as `recent` shows them, since a
-   * failure names the release that ran when it was written, or else as they would be written now.
+   * The words an open card has: as `recent` shows them, since a failure and a held release's card
+   * name the release that ran when they were written, or else as they would be written now.
    */
   function lastWords(card: Card, row: ReleaseRow, recent: RecentPosts): string {
     const post = recent.find(({ ref }) => ref.messageId === card.ref.messageId);
     if (post) return unpinged(post.text);
-    return card.kind === "update-failed"
-      ? failureWords(row.tag, row.reason)
-      : offerWords(row.tag, row.commit);
+    if (card.kind === "needs-install") return heldWords(row.tag, row.reason);
+    if (card.kind === "update-failed") return failureWords(row.tag, row.reason);
+    return offerWords(row.tag, row.commit);
   }
 
   function addCard(kind: Card["kind"], tag: string, ref: MessageRef, is: Card["state"]) {
@@ -322,22 +362,66 @@ export function updates(deps: UpdatesDeps) {
   }
 
   async function check(): Promise<void> {
+    const clearBefore = foundClear;
+    // Whatever ends this check early, or finds the release held, begins the count anew.
+    foundClear = undefined;
     if (readUpdate(state)?.state === "running") return;
     const now = linked(deps.current);
     if (now === undefined || !isVersion(now)) return;
+    if (!faultSaid) {
+      const fault = host.fault();
+      faultSaid = true;
+      if (fault !== undefined) {
+        await log("host-fault", `No update can be made on this host: ${asClause(fault)}.`);
+      }
+    }
     const published = github(home.settings.releaseRepo);
     const latest = await published.latest(stop.signal);
     if (!latest || !isWanted(latest.tag)) return;
     const commit = await published.commitOf(latest.tag, stop.signal);
     if (commit === undefined) return;
+    const changesInstall = await needsInstall(
+      published,
+      commit,
+      { installFiles: host.installFiles, current: deps.current },
+      stop.signal,
+    );
+    const fault = changesInstall ? undefined : host.fault();
     await inTurn(async () => {
       if (closed) return;
       const update = readUpdate(state);
       if (update?.state === "running") return;
       // One that cannot be told ends the check here: its row does not count the failure yet.
       if (update) await record(update);
-      if (isWanted(latest.tag)) await beginByItself(latest.tag, commit);
+      if (!isWanted(latest.tag)) return;
+      if (changesInstall || fault !== undefined) {
+        await hold(latest.tag, commit, fault ?? null);
+      } else if (rowOf(latest.tag)?.state === "held" && clearBefore !== latest.tag) {
+        // An install that is under way may have mended the half of it.
+        foundClear = latest.tag;
+      } else {
+        await beginByItself(latest.tag, commit);
+      }
     });
+  }
+
+  /** Tells Daniel once, on a card, of a release that Bumbo does not begin by itself for now. */
+  async function hold(tag: string, commit: string, fault: string | null): Promise<void> {
+    const row = rowOf(tag);
+    if (row?.state === "held") return;
+    const words = heldWords(tag, fault);
+    const before = cardOf(row);
+    // Before the row says so: a release that could not be told of is held anew by the next check.
+    const ref = await pings.card({ text: words }, `Release ${tag} needs the install.`);
+    db.prepare(
+      `INSERT INTO releases (tag, commit_sha, state, reason, at) VALUES (?, ?, 'held', ?, ?)
+        ON CONFLICT (tag) DO UPDATE SET commit_sha = excluded.commit_sha, state = 'held',
+          reason = excluded.reason, at = excluded.at`,
+    ).run(tag, commit, fault, stamp());
+    addCard("needs-install", tag, ref, "open");
+    if (before?.state === "open") await board.closeCard(before.id, "answered", words, "held");
+    await supersede(tag);
+    await refreshBoard();
   }
 
   async function beginByItself(tag: string, commit: string): Promise<void> {
@@ -359,13 +443,9 @@ export function updates(deps: UpdatesDeps) {
     await refreshBoard();
   }
 
-  /** Closes the open cards of the releases older than `tag`. */
-  async function supersede(tag: string): Promise<void> {
-    const open = db
-      .prepare(
-        `SELECT ${CARD_COLUMNS}, subject FROM cards WHERE state = 'open' AND kind IN ('update', 'update-failed')`,
-      )
-      .all();
+  /** Closes the open cards of the releases older than `tag`, and says whether there were any. */
+  async function supersede(tag: string): Promise<boolean> {
+    const open = db.prepare(`SELECT ${CARD_COLUMNS}, subject FROM cards WHERE ${OPEN_CARDS}`).all();
     const superseded = open.flatMap((found) => {
       const older = rowOf(String(found.subject));
       return older && compareTags(older.tag, tag) < 0 ? [{ older, card: cardOfRow(found) }] : [];
@@ -375,6 +455,23 @@ export function updates(deps: UpdatesDeps) {
       const words = `${lastWords(card, older, recent)} Superseded by ${tag}.`;
       await board.closeCard(card.id, "void", words, "superseded");
     }
+    return superseded.length > 0;
+  }
+
+  /**
+   * Closes the open cards of the releases that are not above the running one, which an install may
+   * have put in, and says whether there were any. While an update runs it closes none: the release
+   * that starts then may yet go back.
+   */
+  async function closeBehind(): Promise<boolean> {
+    const now = linked(deps.current);
+    if (now === undefined || !isVersion(now)) return false;
+    if (readUpdate(state)?.state === "running") return false;
+    const own = db.prepare(`SELECT id FROM cards WHERE ${OPEN_CARDS} AND subject = ?`).all(now);
+    for (const { id } of own) {
+      await board.closeCard(Number(id), "answered", `Updated to ${now}.`, "checked");
+    }
+    return (await supersede(now)) || own.length > 0;
   }
 
   // `update.json`, copied and reported.
@@ -462,23 +559,47 @@ export function updates(deps: UpdatesDeps) {
       tries,
       tag,
     );
+    await closeBehind();
     await refreshBoard();
   }
 
-  /** What every 60 seconds does, and the start: returns the update whose unit is to be kept running. */
-  function follow(): Promise<Update | undefined> {
+  /** Counts the awake minutes in which a running update changed nothing, and tells of an hour once. */
+  async function watch({ updateId, at, tag, step }: Update, slept: boolean): Promise<void> {
+    if (standing?.updateId !== updateId || standing.at !== at) {
+      standing = { updateId, at, minutes: 0 };
+      return;
+    }
+    if (!slept) standing.minutes += 1;
+    if (standing.minutes < STILL_FOR || store.meta.get(STANDS_STILL) === updateId) return;
+    const told = pings.ping(
+      `The update to ${tag} has stood at step ${step} for an hour. Running ${current()}. In a terminal, run bumbo doctor, and then bumbo update ${tag}, which follows it to its end.`,
+    );
+    // The ping is held from here on, whether or not the door takes it now.
+    store.meta.set(STANDS_STILL, updateId);
+    await told;
+  }
+
+  /**
+   * What every 60 seconds does, and the start: returns the update whose unit is to be kept running.
+   * `slept` is whether the host slept since the look before.
+   */
+  function follow(slept: boolean): Promise<Update | undefined> {
     // Read in its turn: a press before it may have begun the next update.
     return inTurn(async () => {
       const update = closed ? undefined : readUpdate(state);
       if (!update) return undefined;
       await record(update);
-      return update.state === "running" ? update : undefined;
+      if (update.state !== "running") return undefined;
+      await watch(update, slept).catch((error: unknown) =>
+        console.error(`Could not tell that the update stands still: ${said(error)}`),
+      );
+      return update;
     });
   }
 
-  async function followSafely(): Promise<Update | undefined> {
+  async function followSafely(slept = false): Promise<Update | undefined> {
     try {
-      return await follow();
+      return await follow(slept);
     } catch (error) {
       console.error(`Could not follow update.json: ${said(error)}`);
       return undefined;
@@ -488,8 +609,9 @@ export function updates(deps: UpdatesDeps) {
   // A timer of its own, which the wait for the clock does not hold.
   async function keepUnit(update: Update | undefined): Promise<void> {
     if (update && !closed) await startUnit(update);
-    if (!closed)
-      cancelFollow = clock.after(FOLLOW_EVERY, async () => keepUnit(await followSafely()));
+    if (closed) return;
+    const slept = overslept(clock, FOLLOW_EVERY);
+    cancelFollow = clock.after(FOLLOW_EVERY, async () => keepUnit(await followSafely(slept())));
   }
 
   async function checkOn(): Promise<void> {
@@ -582,6 +704,11 @@ export function updates(deps: UpdatesDeps) {
     // A button an earlier card left skips no model check: only the failure that offers it does.
     const offersAnyway = update?.tag === tag && update.state === "failed" && update.modelOnly;
     if (action === "anyway" && !offersAnyway) return refuse(respond, OUT_OF_DATE, undefined, tag);
+    const fault = host.fault();
+    if (fault !== undefined) {
+      const why = `An update cannot be made on this host: ${asClause(fault)}.`;
+      return tell(respond, `${why} Run the install again, then press once more.`);
+    }
     // Under the update lock, tried once and never waited on: the event loop stands still meanwhile.
     const begun = beginUpdate(
       { state, current: deps.current },
@@ -600,14 +727,18 @@ export function updates(deps: UpdatesDeps) {
 
   return {
     /**
-     * Copies `update.json` into `releases` and reports it when it ended unreported, then sets off
-     * the two timers and, when an update is running, the start of its supervisor unit, which is not
-     * waited on.
+     * Copies `update.json` into `releases` and reports it when it ended unreported, closes the cards
+     * of the releases that are behind, then sets off the two timers and, when an update is running,
+     * the start of its supervisor unit, which is not waited on.
      */
     begin: async (): Promise<void> => {
       const update = await followSafely();
       try {
-        if (!closed) putRight();
+        await inTurn(async () => {
+          if (closed) return;
+          putRight();
+          if (await closeBehind()) await refreshBoard();
+        });
       } catch (error) {
         console.error(`Could not put the releases right: ${said(error)}`);
       }

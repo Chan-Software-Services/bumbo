@@ -72,6 +72,8 @@ export async function start(
       commitOf: async () => undefined,
       files: async () => new Map(),
     }),
+    // A host that nothing is wrong with, and which has no files of the install's.
+    host = { installFiles: [], fault: () => undefined },
     answersChecks = true,
   }: {
     door?: FakeDoor;
@@ -84,6 +86,7 @@ export async function start(
     current?: BumboOptions["current"];
     service?: BumboOptions["service"];
     github?: BumboOptions["github"];
+    host?: BumboOptions["host"];
     answersChecks?: boolean;
   } = {},
 ) {
@@ -102,6 +105,7 @@ export async function start(
     current,
     service,
     github,
+    host,
   });
   running.push(bumbo);
   await bumbo.checked;

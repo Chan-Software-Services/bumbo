@@ -51,7 +51,7 @@ const published: GitHubApi = {
 };
 
 /** Starts a Bumbo on `dir`, on a Discord door of its own. */
-async function startOn(dir: string, clock: FakeClock, github = unpublished) {
+async function startOn(dir: string, clock: FakeClock, github = unpublished, fault?: string) {
   const door = discordDoor({
     token: discord.token,
     rest: discord.api,
@@ -73,6 +73,7 @@ async function startOn(dir: string, clock: FakeClock, github = unpublished) {
     current: `${dir}-current`,
     service: fakeUnits().service,
     github: () => github,
+    host: { installFiles: [], fault: () => fault },
   });
   await bumbo.checked;
   return door;
@@ -176,6 +177,16 @@ async function failed() {
   return { dir, clock, door, card: cardThatSays("Update to v0.2.0 failed") };
 }
 
+/** A Bumbo that holds release v0.2.0, since its host has a fault, and has said so on a card. */
+async function held() {
+  const dir = home();
+  const clock = fakeClock(at(18, "08:00"));
+  point(`${dir}-current`, "v0.1.0");
+  const door = await startOn(dir, clock, published, "no bus");
+  await clock.advance(10 * 60_000);
+  return { door, card: cardThatSays("Release v0.2.0 waits") };
+}
+
 describe("a message of Bumbo's that was deleted", () => {
   it("is a card edited once more at most, over three sweeps, with the brief's count right", async () => {
     const { clock, door, card } = await started();
@@ -230,6 +241,7 @@ describe("a message of Bumbo's that was deleted", () => {
   it.each([
     ["an update card", offered],
     ["a failure card", failed],
+    ["a held release's card", held],
   ])("is %s given up on by the next refresh, and counted no more", async (_, asked) => {
     const { door, card } = await asked();
     await add(door, "Glue");

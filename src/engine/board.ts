@@ -65,7 +65,7 @@ export function board({ store, home, door, clock, log, todo }: BoardDeps) {
     db
       .prepare(
         "SELECT id, channel_id, message_id FROM cards " +
-          "WHERE kind IN ('update', 'update-failed') AND state = 'open' ORDER BY id",
+          "WHERE kind IN ('update', 'update-failed', 'needs-install') AND state = 'open' ORDER BY id",
       )
       .all()
       .map((row) => ({ id: Number(row.id), ref: refOf(row) }));

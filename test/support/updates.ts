@@ -107,7 +107,7 @@ export interface Planted {
   /** The update that wrote the row, which was reported. */
   updateId?: string | null;
   /** The card of the release, open, or one that is not there any more. */
-  card?: { kind: "update" | "update-failed"; ref: MessageRef } | "gone";
+  card?: { kind: "update" | "update-failed" | "needs-install"; ref: MessageRef } | "gone";
 }
 
 /** Writes a row of `releases` into a home whose Bumbo is closed, as an earlier one left it. */

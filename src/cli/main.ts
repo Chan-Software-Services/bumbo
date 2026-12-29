@@ -196,6 +196,7 @@ async function starting(at: Surroundings): Promise<Bumbo> {
     current: paths.current,
     service: at.service ?? system.service(programs(groups), paths),
     github: (repo) => gitHubApi(repo, { api: at.github }),
+    host: { installFiles: system.installFiles, fault: () => hostFault(system.checks(paths)) },
     clock: at.clock,
   });
 }
