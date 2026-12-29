@@ -266,6 +266,7 @@ interface Listed {
   type: MessageType;
   author: { id: string };
   content: string;
+  edited_timestamp: string | null;
   thread?: { id: string };
 }
 
@@ -355,7 +356,7 @@ export function discordDoor(options: DiscordDoorOptions): DiscordDoor {
     let before: string | undefined;
     for (;;) {
       const listed = await page(channelId, before);
-      for (const { id, type, author, content, thread } of listed) {
+      for (const { id, type, author, content, edited_timestamp, thread } of listed) {
         const at = timeOf(id);
         if (at < since) return found;
         if (!isWriting(type)) continue;
@@ -364,6 +365,7 @@ export function discordDoor(options: DiscordDoorOptions): DiscordDoor {
           at,
           userId: author.id,
           text: content,
+          edited: edited_timestamp !== null,
           own: author.id === client.user.id,
           ...where,
           ...(thread && { threadId: thread.id }),

@@ -61,8 +61,11 @@ function rows(components: Component[]) {
   return made;
 }
 
-/** A message to post, or what an edit makes of one: its components are always sent, so an edit without any takes them away. */
-/** `guildId` is the server that a link in the message leads to a message of. */
+/**
+ * A message to post, or what an edit makes of one: its components are always sent, so an edit
+ * without any takes them away. `guildId` is the server that a link in the message leads to a
+ * message of.
+ */
 export const messageBody = (message: Message, guildId: string) => ({
   content: message.link
     ? `${message.text} ${messageLink(message.link.channelId, message.link.messageId, guildId)}`

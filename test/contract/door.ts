@@ -160,14 +160,17 @@ export function doorContract(name: string, make: () => Subject | Promise<Subject
       const threadId = await door.startThread(ref, "[test] A made-up thread");
       const first = await door.reply(threadId, { text: "[test] The first reply.", ...QUIET });
       const second = await door.reply(threadId, { text: "[test] The second reply.", ...QUIET });
+      await door.edit(second, { text: "[test] The second reply, edited.", ...QUIET });
       const inThread = async (since: Date) =>
         (await door.writtenSince(since)).filter((each) => each.ref.channelId === threadId);
 
       const all = await inThread(new Date(0));
       expect(all).toMatchObject([
-        { ref: first, text: "[test] The first reply.", topLevel: false, own: true, ours: true },
-        { ref: second, text: "[test] The second reply.", topLevel: false, own: true, ours: true },
+        { ref: first, text: "[test] The first reply.", edited: false },
+        { ref: second, text: "[test] The second reply, edited.", edited: true },
       ]);
+      for (const each of all)
+        expect(each).toMatchObject({ topLevel: false, own: true, ours: true });
       const after = new Date((all[1]?.at.getTime() ?? 0) + 1);
       expect(await inThread(after)).toEqual([]);
     });

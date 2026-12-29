@@ -437,6 +437,7 @@ export async function fakeDiscord(): Promise<FakeDiscord> {
         }
         if (body.components) found.components = body.components as unknown[];
         if (typeof body.flags === "number") found.flags = body.flags;
+        found.edited_timestamp = nextTime();
         return { status: 200, json: found };
       },
     ],

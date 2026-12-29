@@ -43,6 +43,19 @@ function change(dir: string, sql: string, ...values: string[]): void {
   db.close();
 }
 
+/** Has a job of a closed Bumbo be one that its stop left, before its answer was stored. */
+const UNANSWERED =
+  "UPDATE jobs SET state = 'queued', payload = json_remove(payload, '$.answer', '$.changes')";
+
+/** Something that a test holds back until it lets it go. */
+function hold() {
+  let letGo = () => {};
+  const held = new Promise<void>((resolve) => {
+    letGo = resolve;
+  });
+  return { held, letGo };
+}
+
 /**
  * An update that goes back: `release` runs on the home, then the database is again what it was, with
  * what the updater leaves in it. `window` is false when the updater could not tell it.
@@ -221,10 +234,7 @@ test("what arrives while Bumbo catches up is answered after what it missed", asy
   await bumbo.close();
   const missed = await write("add birdseed");
   const { writtenSince } = door;
-  let list = () => {};
-  const held = new Promise<void>((resolve) => {
-    list = resolve;
-  });
+  const { held, letGo: list } = hold();
   door.writtenSince = async (since) => {
     await held;
     return writtenSince(since);
@@ -281,6 +291,67 @@ test("messages older than a day are told of once, with the first of them linked"
   expect(harness.requests).toHaveLength(1);
 });
 
+test("messages set aside while Daniel is told of others are told of after them", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const { dir, clock, harness, door, bumbo, write } = await running();
+  await bumbo.close();
+  const old = await write("add birdseed");
+  await clock.advance(25 * 60 * MINUTE);
+  const { post, writtenSince } = door;
+  const isNotice = ({ text }: { text: string }) => text.includes("more than a day");
+  door.post = async (channel, message) => {
+    if (isNotice(message)) throw new Error("No post");
+    return post(channel, message);
+  };
+  const again = await start(dir, clock, { door, harness });
+  await settled();
+  await again.bumbo.close();
+  const second = await write("add twine");
+  await clock.advance(25 * 60 * MINUTE);
+
+  const listing = hold();
+  const posting = hold();
+  door.writtenSince = async (since) => {
+    await listing.held;
+    return writtenSince(since);
+  };
+  door.post = async (channel, message) => {
+    if (isNotice(message)) await posting.held;
+    return post(channel, message);
+  };
+  const starting = start(dir, clock, { door, harness });
+  await settled();
+  listing.letGo();
+  await settled();
+  posting.letGo();
+  await starting;
+  await clock.advance(MINUTE);
+  await settled();
+  expect(door.posts("needsYou").filter(isNotice)).toMatchObject([
+    { text: expect.stringContaining("you wrote a message that is"), link: old },
+    { text: expect.stringContaining("you wrote a message that is"), link: second },
+  ]);
+  expect(harness.requests).toEqual([]);
+});
+
+test("in quiet hours old messages are told of once, and their end pings with a short line", async () => {
+  const { dir, clock, harness, door, bumbo, write } = await running();
+  await bumbo.close();
+  await write("add birdseed");
+  // 23:01 in Taipei on the next day.
+  await clock.advance(38 * 60 * MINUTE);
+  await start(dir, clock, { door, harness });
+  await settled();
+  const told = () => door.posts("needsYou").filter(({ text }) => text.includes("more than a day"));
+  expect(told()).toHaveLength(1);
+  await clock.advance(10 * 60 * MINUTE);
+  await settled();
+  expect(told()).toHaveLength(1);
+  expect(texts(door.posts("needsYou"))).toContainEqual(
+    expect.stringContaining("You wrote messages that were too old to answer."),
+  );
+});
+
 test("a listing that fails is tried again, then said, and what was missed is still answered", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   const { dir, clock, harness, door, bumbo, write } = await running();
@@ -328,6 +399,9 @@ test("one message whose thread does not open holds up no other, and is answered 
   expect(await threadsOn(door, [stuck])).toEqual([["birdseed it is."]]);
   await again.bumbo.close();
   expect(activity(dir).filter(({ kind }) => kind === "thread-failed")).toHaveLength(1);
+  expect(texts(door.posts("activity"))).toContainEqual(
+    expect.stringContaining("no answer yet: its thread could not be opened. It is tried again"),
+  );
 });
 
 test("a message that an older release answered in between is not answered again", async () => {
@@ -341,6 +415,63 @@ test("a message that an older release answered in between is not answered again"
   await settled();
   expect(await threadsOn(door, [ref as MessageRef])).toEqual([["birdseed it is."]]);
   expect(harness.requests).toHaveLength(1);
+});
+
+test("a message that Daniel edited after an older release answered it is not answered again", async () => {
+  const { dir, clock, harness, door, bumbo } = await running();
+  await clock.advance(MINUTE);
+  const { ref } = await door.raise({ kind: "message", userId: DANIEL, text: "add birdseed" });
+  const [listed] = await door.writtenSince(new Date(0));
+  const thread = String(listed?.threadId);
+  await clock.advance(MINUTE);
+  const reply = await door.raise({
+    kind: "message",
+    userId: DANIEL,
+    text: "add twine",
+    threadId: thread,
+  });
+  await bumbo.close();
+  change(dir, "DELETE FROM messages");
+  door.rewrite(ref as MessageRef, "add bird seed");
+  door.rewrite(reply.ref as MessageRef, "add thick twine");
+  // Nobody was there to store this one.
+  await clock.advance(MINUTE);
+  const missed = door.write({ userId: DANIEL, text: "add slat", threadId: thread });
+  door.rewrite(missed, "add salt");
+  await start(dir, clock, { door, harness });
+  await vi.waitFor(() => expect(door.replies(thread)).toHaveLength(3));
+  await settled();
+  expect(texts(door.replies(thread))).toEqual(["birdseed it is.", "twine it is.", "salt it is."]);
+  expect(harness.requests).toHaveLength(3);
+});
+
+test("after a rollback, what an older release stored is not stored or apologised for twice", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const { dir, clock, harness, door, bumbo, write } = await running();
+  await clock.advance(MINUTE);
+  const answered = await say(door, "add birdseed");
+  const left = await write("add twine");
+  await door.raise({ kind: "gap" });
+  await threadsOn(door, [left]);
+  await bumbo.close();
+  const listed = await door.writtenSince(new Date(0));
+  const leftThread = String(listed.find(({ ref }) => ref.messageId === left.messageId)?.threadId);
+  const unposted = listed.find(({ own, ref }) => own && ref.channelId === leftThread);
+  door.remove(unposted?.ref as MessageRef);
+  change(dir, "DELETE FROM messages");
+  change(dir, `${UNANSWERED} WHERE json_extract(payload, '$.threadId') = ?`, leftThread);
+  change(dir, "DELETE FROM turns WHERE text = 'twine it is.'");
+  door.rewrite(left, "add thick twine");
+  await rolledBack({ dir, clock }, async () => clock.advance(MINUTE), false);
+  await start(dir, clock, { door, harness });
+  await vi.waitFor(() => expect(door.replies(leftThread)).not.toEqual([]));
+  await settled();
+  expect(texts(door.replies(leftThread))).toEqual([expect.stringMatching(APOLOGY)]);
+  expect(texts(door.replies(answered))).toEqual(["birdseed it is."]);
+  expect(harness.requests).toHaveLength(2);
+  // Its session has all that was said.
+  await say(door, "add rice", answered);
+  expect(harness.requests.at(-1)).toMatchObject({ resume: "session-1", message: "add rice" });
 });
 
 test("after a rollback, what the release that is gone answered is left as it is", async () => {
@@ -420,6 +551,100 @@ test("after a rollback, one answer to two messages names both as not finished", 
   await settled();
   expect(door.replies(thread)).toHaveLength(3);
   expect(harness.requests).toHaveLength(1);
+});
+
+test("after a rollback, a message whose thread does not open at first still gets no turn", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const { dir, clock, harness, door, bumbo, write } = await running();
+  await bumbo.close();
+  let missed: MessageRef | undefined;
+  await rolledBack({ dir, clock }, async () => {
+    missed = await write("add birdseed");
+    await clock.advance(MINUTE);
+  });
+  const { startThread } = door;
+  door.startThread = async () => {
+    door.startThread = startThread;
+    throw new Error("No thread");
+  };
+  await start(dir, clock, { door, harness });
+  await settled();
+  await clock.advance(MINUTE);
+  expect(await threadsOn(door, [missed as MessageRef])).toEqual([[expect.stringMatching(APOLOGY)]]);
+  await clock.advance(MINUTE);
+  await settled();
+  expect(await threadsOn(door, [missed as MessageRef])).toHaveLength(1);
+  expect(harness.requests).toEqual([]);
+});
+
+test("after a rollback, the answer to a question that was still queued is known to the next turn", async () => {
+  const { dir, clock, harness, door, bumbo } = await running();
+  await clock.advance(MINUTE);
+  const thread = await say(door, "add birdseed");
+  await clock.advance(MINUTE);
+  await say(door, "add twine", thread);
+  await bumbo.close();
+  // The saved database had it queued, and the answer in the thread is the release's that is gone.
+  change(dir, `${UNANSWERED} WHERE id = (SELECT max(id) FROM jobs)`);
+  change(dir, "DELETE FROM turns WHERE text = 'twine it is.'");
+  await rolledBack({ dir, clock }, async () => clock.advance(MINUTE));
+  await start(dir, clock, { door, harness });
+  await settled();
+  expect(texts(door.replies(thread))).toEqual(["birdseed it is.", "twine it is."]);
+  await say(door, "add salt", thread);
+  expect(harness.requests).toHaveLength(3);
+  const { resume, message } = harness.requests.at(-1) as { resume?: string; message: string };
+  expect(resume).toBeUndefined();
+  for (const each of ["add twine", "birdseed it is.", "twine it is."]) {
+    expect(message.split(each), each).toHaveLength(2);
+  }
+});
+
+test("after a rollback, an answer that the saved database has is not stored again", async () => {
+  const { dir, clock, harness, door, bumbo, write } = await running();
+  await clock.advance(MINUTE);
+  const thread = await say(door, "add birdseed");
+  await bumbo.close();
+  // It was stored and not yet posted.
+  change(dir, "UPDATE jobs SET state = 'queued'");
+  await rolledBack({ dir, clock }, async () => {
+    await write("add twine", thread);
+    await door.reply(thread, { text: "twine it is." });
+    await clock.advance(MINUTE);
+  });
+  // The thread has the answers in the order of the questions, both after the second.
+  const [first] = (await door.writtenSince(new Date(0))).filter(({ own }) => own);
+  door.remove(first?.ref as MessageRef);
+  const [second] = (await door.writtenSince(new Date(0))).filter(({ own }) => own);
+  door.remove(second?.ref as MessageRef);
+  await door.reply(thread, { text: "birdseed it is." });
+  await door.reply(thread, { text: "twine it is." });
+  await clock.advance(MINUTE);
+  await start(dir, clock, { door, harness });
+  await settled();
+  await say(door, "add salt", thread);
+  const message = String(harness.requests.at(-1)?.message);
+  expect(message.split("birdseed it is.")).toHaveLength(2);
+  expect(message.split("twine it is.")).toHaveLength(2);
+});
+
+test("after a rollback, an answer that was split is known to the next turn whole", async () => {
+  const { dir, clock, harness, door, bumbo, write } = await running();
+  await bumbo.close();
+  let thread = "";
+  await rolledBack({ dir, clock }, async () => {
+    thread = await door.startThread(await write("add birdseed"), "add birdseed");
+    await door.reply(thread, { text: `The first half.${" more".repeat(380)}` });
+    await door.reply(thread, { text: "The second half." });
+    await clock.advance(MINUTE);
+  });
+  await start(dir, clock, { door, harness });
+  await settled();
+  await say(door, "add salt", thread);
+  expect(door.replies(thread)).toHaveLength(3);
+  const message = String(harness.requests.at(-1)?.message);
+  expect(message).toContain("The first half.");
+  expect(message).toContain("The second half.");
 });
 
 test("a window that cannot be read: each message in doubt gets an apology and no turn", async () => {

@@ -4,7 +4,8 @@ import type { Written } from "../door/port.ts";
 /** Messages of Daniel's that were asked together, and what Bumbo posted after them. */
 export interface Exchange {
   asked: Written[];
-  answers: Written[];
+  /** The text of each answer, whole when it was split. */
+  answers: string[];
 }
 
 /** How full two posts in a row must be to be one answer that was split. */
@@ -24,10 +25,10 @@ export function exchanges(messages: Written[], messageLength: number): Exchange[
       if (open && !isAnswered(open)) open.asked.push(message);
       else all.push({ asked: [message], answers: [] });
     } else if (last?.own && last.text.length + message.text.length >= SPLIT * messageLength) {
-      // The rest of the answer before it.
+      open?.answers.splice(-1, 1, `${open.answers.at(-1)}\n${message.text}`);
     } else {
       // What comes before any message of Daniel's answers one that is not among these.
-      open?.answers.push(message);
+      open?.answers.push(message.text);
     }
     last = message;
   }

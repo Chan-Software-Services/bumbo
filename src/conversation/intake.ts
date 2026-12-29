@@ -24,7 +24,7 @@ const NAME_LENGTH = 40;
 const SINCE = "messages_since";
 /** The restore marker whose catch-up is done. */
 const RESTORE_SEEN = "restore_seen";
-/** The messages that were too old to answer, until Daniel is told of them. */
+/** The messages that were too old to answer, oldest first, until Daniel is told of them. */
 const LATE = "late_messages";
 
 type Said = Pick<Written, "ref" | "at" | "text" | "topLevel">;
@@ -158,7 +158,10 @@ export function intake(deps: IntakeDeps) {
     } catch (error) {
       if (!told.has(ref.messageId)) {
         told.add(ref.messageId);
-        await log("thread-failed", "A message got no answer: its thread could not be opened.");
+        await log(
+          "thread-failed",
+          "A message has no answer yet: its thread could not be opened. It is tried again every minute.",
+        );
       }
       throw error;
     }
@@ -211,19 +214,46 @@ export function intake(deps: IntakeDeps) {
   }
 
   /**
-   * Finds the turn that a release from before this record stored for a message, when one ran in
-   * between: it wrote the turn and no record of the message.
+   * Records the messages that a release from before this record took in, when one ran in between: it
+   * stored their turns and no record of the messages. A turn is known by its text, or else, for a
+   * message that was edited, by its time.
    */
-  function turnOfOlder({ ref, at, text, threadId }: Written): number | undefined {
-    const id = transcript.rowOf(threadId ?? ref.channelId)?.id;
-    if (id === undefined) return undefined;
-    const row = db
-      .prepare(
-        "SELECT id FROM turns WHERE conversation_id = ? AND role = 'daniel' AND text = ? AND at >= ? " +
-          "AND id NOT IN (SELECT turn FROM messages WHERE turn IS NOT NULL) ORDER BY id LIMIT 1",
-      )
-      .get(Number(id), text.trim(), before(at, MINUTE).toISOString());
-    return row && Number(row.id);
+  function claimOlder(all: Written[]): void {
+    const unclaimed = ({ ref, at, threadId }: Written) => {
+      const id = transcript.rowOf(threadId ?? ref.channelId)?.id;
+      if (id === undefined) return [];
+      return db
+        .prepare(
+          "SELECT id, at, text FROM turns WHERE conversation_id = ? AND role = 'daniel' AND at >= ? " +
+            "AND id NOT IN (SELECT turn FROM messages WHERE turn IS NOT NULL) ORDER BY id",
+        )
+        .all(Number(id), before(at, MINUTE).toISOString());
+    };
+    const claims = (said: Written) => isDaniels(said) && said.at >= since() && !isTaken(said);
+    transaction(db, () => {
+      for (const said of all.filter(claims)) {
+        const same = unclaimed(said).find(({ text }) => text === said.text.trim());
+        if (same) mark(said, Number(same.id));
+      }
+      // The closest in time first, so that none takes the turn of another. A turn is stored within
+      // moments of its message, so one from further away is another's, whose message is gone.
+      const pairs = all
+        .filter((said) => said.edited && claims(said))
+        .flatMap((said) =>
+          unclaimed(said).map(({ id, at }) => {
+            const away = Math.abs(Date.parse(String(at)) - said.at.getTime());
+            return { said, turn: Number(id), away };
+          }),
+        )
+        .filter(({ away }) => away <= MINUTE)
+        .sort((one, other) => one.away - other.away);
+      const claimed = new Set<number>();
+      for (const { said, turn } of pairs) {
+        if (isTaken(said) || claimed.has(turn)) continue;
+        claimed.add(turn);
+        mark(said, turn);
+      }
+    });
   }
 
   /** As `catchUp`, and what fails in it is owed. */
@@ -248,15 +278,15 @@ export function intake(deps: IntakeDeps) {
       owed = true;
       return running;
     }
-    if (restored) running.push(...(await settle(all)));
+    claimOlder(all);
+    const putOff = new Set<Written>();
+    if (restored) running.push(...(await settle(all, putOff)));
 
     const late: Written[] = [];
     for (const said of all) {
       if (stopped) break;
-      if (!isDaniels(said) || said.at < since() || isTaken(said)) continue;
-      const older = turnOfOlder(said);
-      if (older !== undefined) mark(said, older);
-      else if (isLate(said)) {
+      if (!isDaniels(said) || said.at < since() || isTaken(said) || putOff.has(said)) continue;
+      if (isLate(said)) {
         if (said.topLevel || transcript.knows(said.ref.channelId)) late.push(said);
       } else {
         // One that cannot be taken in holds up none of the others.
@@ -286,38 +316,34 @@ export function intake(deps: IntakeDeps) {
 
   /** Records messages that are too old to answer, with what Daniel is to be told of them. */
   function setAside(late: Said[]): void {
-    const [oldest] = late;
-    if (!oldest) return;
+    if (late.length === 0) return;
     for (const said of late) mark(said, null);
-    const pending = readLate();
-    meta.set(
-      LATE,
-      JSON.stringify({
-        count: late.length + (pending?.count ?? 0),
-        first: pending?.first ?? oldest.ref,
-      }),
-    );
+    meta.set(LATE, JSON.stringify([...readLate(), ...late.map(({ ref }) => ref)]));
   }
 
-  function readLate(): { count: number; first: MessageRef } | undefined {
-    const text = meta.get(LATE);
-    return text === undefined ? undefined : JSON.parse(text);
-  }
+  const readLate = (): MessageRef[] => JSON.parse(meta.get(LATE) ?? "[]");
 
   /** Tells Daniel of the messages that were set aside. What fails is told by a later sweep. */
   const tellLate = (): Promise<void> => oneNotice(postLate);
 
   async function postLate(): Promise<void> {
     const late = readLate();
-    if (!late) return;
+    const [first] = late;
+    if (!first) return;
     const [what, old, them, which] =
-      late.count === 1
+      late.length === 1
         ? ["a message", "is", "it", "The message"]
-        : [`${late.count} messages`, "are", "them", "The first of them"];
+        : [`${late.length} messages`, "are", "them", "The first of them"];
     const text = `While I was away you wrote ${what} that ${old} more than a day old, so I did not answer ${them}. Write again what you still need.`;
     try {
-      await pings.card({ text: `${text} ${which}:`, link: late.first }, text);
-      meta.delete(LATE);
+      await pings.card(
+        { text: `${text} ${which}:`, link: first },
+        "You wrote messages that were too old to answer.",
+      );
+      // Others may have been set aside while this was posted. A later sweep tells of them.
+      const rest = readLate().slice(late.length);
+      if (rest.length > 0) meta.set(LATE, JSON.stringify(rest));
+      else meta.delete(LATE);
     } catch (error) {
       console.error(`Could not tell of old messages: ${(error as Error).message}`);
     }
@@ -334,9 +360,10 @@ export function intake(deps: IntakeDeps) {
    * After a rollback: settles each message that the release that is gone may have taken in, by what
    * its thread shows. One with an answer there is done. One with none may have changed the list, so
    * no turn is run for it: its thread gets the apology of a turn that was cut off, or, when it is
-   * more than a day old, Daniel is told of it with the others that are.
+   * more than a day old, Daniel is told of it with the others that are. One whose thread does not
+   * open is added to `putOff`, for the next catch-up to settle.
    */
-  async function settle(all: Written[]): Promise<Promise<void>[]> {
+  async function settle(all: Written[], putOff: Set<Written>): Promise<Promise<void>[]> {
     const inDoubt = new Set<Written>();
     for (const said of all) {
       if (!isDaniels(said) || said.at < since() || said.at > restoredBy || isTaken(said)) continue;
@@ -349,6 +376,7 @@ export function intake(deps: IntakeDeps) {
           said.threadId = await openThread(said);
         } catch (error) {
           owed = true;
+          putOff.add(said);
           console.error(`Could not open a thread: ${(error as Error).message}`);
           continue;
         }
@@ -412,10 +440,14 @@ export function intake(deps: IntakeDeps) {
     { fresh, asks, answered }: { fresh: Written[]; asks: Ask[]; answered: boolean },
   ): Ask | undefined {
     const [stored] = asks.filter(({ answer }) => answer !== undefined);
-    if (fresh.length > 0) {
+    // The answers come in the order of the messages, and some are stored here already.
+    const open = asks.filter(({ answer }) => answer === undefined).map(({ turn }) => turn);
+    const known = asked.map((said) => isTaken(said) && !open.includes(takenAs(said) ?? 0));
+    const unknown = fresh.length + open.length > 0 ? given.filter((_, i) => !known[i]) : [];
+    if (fresh.length + unknown.length > 0) {
       const id = transcript.open(threadId);
       for (const said of fresh) recordSaid(id, said);
-      for (const { text } of given) {
+      for (const text of unknown) {
         // What the answer was made from is not known here, so it is trusted no more than that.
         transcript.record(id, { role: "bumbo", origin: "outside", text });
         transcript.markTainted(id);

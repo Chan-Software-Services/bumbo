@@ -143,6 +143,8 @@ export interface Written {
   at: Date;
   userId: string;
   text: string;
+  /** Whether it was changed after it was posted. */
+  edited: boolean;
   /** In `#chat` itself, not in a thread. */
   topLevel: boolean;
   /** Whether Bumbo wrote it. */

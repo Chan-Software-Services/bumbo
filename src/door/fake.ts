@@ -50,6 +50,8 @@ export interface FakeDoor extends Door {
   raise(event: FakeEvent): Promise<Raised>;
   /** Someone writes and no event tells of it, as when nothing is connected. */
   write(writing: FakeWriting): MessageRef;
+  /** Changes the text of a message, as whoever wrote it would, and no event tells of it. */
+  rewrite(ref: MessageRef, text: string): void;
   /** The clock that messages are written by. */
   now: () => Date;
   /** Bumbo's posts in a channel as they are now, oldest first. */
@@ -66,6 +68,7 @@ export interface FakeDoor extends Door {
 interface Stored {
   ref: MessageRef;
   message: Message;
+  edited: boolean;
   own: boolean;
   userId: string;
   at: Date;
@@ -135,7 +138,14 @@ export function fakeDoor(others: Partial<DoorTraits> = {}): FakeDoor {
     ids += 1;
     const ref = { channelId, messageId: `m${ids}` };
     const own = userId === BUMBO;
-    const stored = { ref, message: structuredClone(message), own, userId, at: door.now() };
+    const stored = {
+      ref,
+      message: structuredClone(message),
+      edited: false,
+      own,
+      userId,
+      at: door.now(),
+    };
     messages.push(stored);
     return stored;
   }
@@ -156,6 +166,11 @@ export function fakeDoor(others: Partial<DoorTraits> = {}): FakeDoor {
 
   function write({ userId, text, threadId }: FakeWriting): Stored {
     return keep(threadId ? thread(threadId) : "chat", { text }, userId);
+  }
+
+  function change(stored: Stored, message: Message): void {
+    stored.message = structuredClone(message);
+    stored.edited = true;
   }
 
   const own = (channelId: string): Stored[] =>
@@ -221,7 +236,7 @@ export function fakeDoor(others: Partial<DoorTraits> = {}): FakeDoor {
       fits(message);
       const stored = find(ref);
       if (!stored.own) throw new Error("The fake door edits only Bumbo's own messages");
-      stored.message = structuredClone(message);
+      change(stored, message);
     },
     has: async (ref) => {
       called("has", ref);
@@ -261,11 +276,12 @@ export function fakeDoor(others: Partial<DoorTraits> = {}): FakeDoor {
       return messages
         .filter(({ at }) => at >= since)
         .filter(({ ref, own }) => threads.has(ref.channelId) || (ref.channelId === "chat" && !own))
-        .map(({ ref, at, userId, message, own, threadId }) => ({
+        .map(({ ref, at, userId, message, edited, own, threadId }) => ({
           ref: { ...ref },
           at,
           userId,
           text: message.text,
+          edited,
           topLevel: ref.channelId === "chat",
           own,
           ...(threadId ? { threadId } : {}),
@@ -313,6 +329,7 @@ export function fakeDoor(others: Partial<DoorTraits> = {}): FakeDoor {
       return { uses: answer.uses };
     },
     write: (writing) => ({ ...write(writing).ref }),
+    rewrite: (ref, text) => change(find(ref), { text }),
     now: () => new Date(),
     posts: copies,
     replies: (threadId) => copies(thread(threadId)),
