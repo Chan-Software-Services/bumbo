@@ -454,7 +454,8 @@ export function intake(deps: IntakeDeps) {
       transcript.forgetSession(id);
     }
     if (answered) return [];
-    // An answer that is stored is posted as it is, and the apology is for the other messages.
+    // With no message in doubt, an answer that is stored is posted as it is, and the apology is
+    // for the other messages.
     const stored = fresh.length === 0 ? asks.filter(({ answer }) => answer !== undefined) : [];
     const rest = asks.filter((ask) => !stored.includes(ask));
     const cut = asked.filter((said) => {
