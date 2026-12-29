@@ -24,6 +24,8 @@ const NAME_LENGTH = 40;
 const SINCE = "messages_since";
 /** The restore marker whose catch-up is done. */
 const RESTORE_SEEN = "restore_seen";
+/** The restore marker whose saved jobs are settled, which they are before its catch-up is done. */
+const RESTORE_SETTLED = "restore_settled";
 /** The messages that were too old to answer, oldest first, until Daniel is told of them. */
 const LATE = "late_messages";
 
@@ -338,7 +340,7 @@ export function intake(deps: IntakeDeps) {
     try {
       await pings.card(
         { text: `${text} ${which}:`, link: first },
-        "You wrote messages that were too old to answer.",
+        "Some of what you wrote was too old to answer.",
       );
       // Others may have been set aside while this was posted. A later sweep tells of them.
       const rest = readLate().slice(late.length);
@@ -419,6 +421,7 @@ export function intake(deps: IntakeDeps) {
       // Whose message is no longer there.
       for (const ask of left.values()) queueAnswer(ask.answer ? ask : cutOff(ask, ask.changes));
       setAside(late.sort((one, other) => Number(one.at) - Number(other.at)));
+      if (marker !== undefined) meta.set(RESTORE_SETTLED, marker);
     });
     if (jobs.length > 0) {
       await log("turn-failed", "A turn failed: the engine stopped in the middle of it.");
@@ -454,20 +457,23 @@ export function intake(deps: IntakeDeps) {
       transcript.forgetSession(id);
     }
     if (answered) return [];
-    // With no message in doubt, an answer that is stored is posted as it is, and the apology is
-    // for the other messages.
+    // With no message in doubt, an answer that is stored is posted as it is, unless the thread has
+    // one in its place, and the apology is for the other messages.
     const stored = fresh.length === 0 ? asks.filter(({ answer }) => answer !== undefined) : [];
     const rest = asks.filter((ask) => !stored.includes(ask));
+    const unposted = stored.filter(
+      ({ turn }) => given.length <= asked.findIndex((said) => takenAs(said) === turn),
+    );
     const cut = asked.filter((said) => {
       const turn = takenAs(said);
       return fresh.includes(said) || rest.some((ask) => ask.turn === turn);
     });
     const turn = cut.map(takenAs).at(-1);
-    if (turn === undefined) return stored;
+    if (turn === undefined) return unposted;
     // An answer in the thread may be to any of them, so each is named.
     const names = asked.length > 1 ? cut.map(({ text }) => `"${start(text)}"`) : [];
     const changes = rest.flatMap((ask) => ask.changes ?? []);
-    return [...stored, cutOff({ threadId, turn }, changes, names)];
+    return [...unposted, cutOff({ threadId, turn }, changes, names)];
   }
 
   /** Stores the word that turns were cut off, and gives the job that posts it. */
@@ -487,8 +493,10 @@ export function intake(deps: IntakeDeps) {
   return {
     /** Goes on with what the last stop left, then catches up. Ends when all of it is answered. */
     async resume(): Promise<void> {
-      // Queued before anything new can be. After a rollback the catch-up settles them.
-      const left = restored ? [] : answers.takeLeft().map((job) => ended(answers.goOn(job)));
+      // Queued before anything new can be. After a rollback the catch-up settles the saved ones, and
+      // those that are left once it has are this release's own.
+      const unsettled = restored && meta.get(RESTORE_SETTLED) !== marker;
+      const left = unsettled ? [] : answers.takeLeft().map((job) => ended(answers.goOn(job)));
       begin();
       await Promise.all([...left, ...(await first)]);
     },

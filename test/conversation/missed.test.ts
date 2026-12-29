@@ -348,7 +348,7 @@ test("in quiet hours old messages are told of once, and their end pings with a s
   await settled();
   expect(told()).toHaveLength(1);
   expect(texts(door.posts("needsYou"))).toContainEqual(
-    expect.stringContaining("You wrote messages that were too old to answer."),
+    expect.stringContaining("Some of what you wrote was too old to answer."),
   );
 });
 
@@ -692,7 +692,7 @@ test("after a rollback, a question that was still queued is not answered a secon
 });
 
 /** A rollback to a database with two jobs of one thread left: the first has its answer, neither is posted. */
-async function twoLeft() {
+async function twoLeft(posted: string[] = []) {
   const all = await running();
   const { dir, clock, door, bumbo } = all;
   await clock.advance(MINUTE);
@@ -706,7 +706,10 @@ async function twoLeft() {
   for (const { own, ref } of await door.writtenSince(new Date(0))) {
     if (own && ref.channelId === thread) door.remove(ref);
   }
-  await rolledBack(all, async () => clock.advance(MINUTE));
+  await rolledBack(all, async () => {
+    await clock.advance(MINUTE);
+    for (const text of posted) await door.reply(thread, { text });
+  });
   const shown = [
     "birdseed it is.",
     expect.stringMatching(/^I can't think right now \(unavailable\).*finish: "add twine"\.$/s),
@@ -732,6 +735,47 @@ test("after a rollback, a second start posts neither a stored answer nor its thr
   await settled();
   expect(texts(door.replies(thread))).toEqual(shown);
   expect(harness.requests).toHaveLength(2);
+});
+
+test("after a rollback, a stored answer that the thread shows is not posted again", async () => {
+  const { dir, clock, harness, door, thread, shown } = await twoLeft(["birdseed it is."]);
+  await start(dir, clock, { door, harness });
+  await settled();
+  expect(texts(door.replies(thread))).toEqual(shown);
+  expect(harness.requests).toHaveLength(2);
+});
+
+test("after a rollback, a turn queued since is answered by the next start, whatever is still put off", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const { dir, clock, harness, door, bumbo, write } = await running();
+  await clock.advance(MINUTE);
+  const thread = await say(door, "add birdseed");
+  await bumbo.close();
+  let missed: MessageRef | undefined;
+  await rolledBack({ dir, clock }, async () => {
+    missed = await write("add twine");
+    await clock.advance(MINUTE);
+  });
+  const { startThread } = door;
+  door.startThread = async () => {
+    throw new Error("No thread");
+  };
+  const again = await start(dir, clock, { door, harness });
+  await clock.advance(MINUTE);
+  await say(door, "add salt", thread);
+  await again.bumbo.close();
+  // The stop came before the turn began.
+  change(dir, `${UNANSWERED} WHERE id = (SELECT max(id) FROM jobs)`);
+  change(dir, "DELETE FROM turns WHERE text = 'salt it is.'");
+  const post = (await door.writtenSince(new Date(0))).find(({ text }) => text === "salt it is.");
+  door.remove(post?.ref as MessageRef);
+  door.startThread = startThread;
+
+  await start(dir, clock, { door, harness });
+  expect(await threadsOn(door, [missed as MessageRef])).toEqual([[expect.stringMatching(APOLOGY)]]);
+  await settled();
+  expect(texts(door.replies(thread))).toEqual(["birdseed it is.", "salt it is."]);
+  expect(harness.requests).toHaveLength(3);
 });
 
 test("a rollback's catch-up that fails at first settles what is in doubt when it is tried again", async () => {
