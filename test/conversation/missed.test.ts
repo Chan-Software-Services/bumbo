@@ -17,8 +17,8 @@ const NINE = "2026-12-23T01:00:00Z";
 const MINUTE = 60_000;
 const APOLOGY = /^I can't think right now \(unavailable\)/;
 
-/** A home whose Bumbo has run and stopped, and a harness that answers `… it is.` to `add …`. */
-async function stopped() {
+/** A home whose Bumbo runs for a test to stop, and a harness that answers `… it is.` to `add …`. */
+async function running() {
   const dir = freshHome({ danielUserId: DANIEL });
   const clock = fakeClock(NINE);
   const harness = fakeHarness();
@@ -112,7 +112,7 @@ test("the first start answers nothing that was written before it", async () => {
 });
 
 test("a second start answers nothing twice", async () => {
-  const { dir, clock, harness, door, bumbo, write } = await stopped();
+  const { dir, clock, harness, door, bumbo, write } = await running();
   await bumbo.close();
   const missed = await write("add birdseed");
   const again = await start(dir, clock, { door, harness });
@@ -129,7 +129,7 @@ test("a second start answers nothing twice", async () => {
 });
 
 test("the same message live and caught up is answered once", async () => {
-  const { harness, door, write } = await stopped();
+  const { harness, door, write } = await running();
   const { ref } = await door.raise({ kind: "message", userId: DANIEL, text: "add birdseed" });
   const missed = await write("add twine");
   await door.raise({ kind: "gap" });
@@ -170,7 +170,7 @@ test("a message caught up and then handed on live is answered once", async () =>
 });
 
 test("a crash between the thread and the record: the message is answered in that thread", async () => {
-  const { dir, clock, harness, door, bumbo, write } = await stopped();
+  const { dir, clock, harness, door, bumbo, write } = await running();
   await bumbo.close();
   const missed = await write("add birdseed");
   await door.startThread(missed, "add birdseed");
@@ -180,7 +180,7 @@ test("a crash between the thread and the record: the message is answered in that
 
 test("a crash after it was recorded and before its turn ended: an apology, and no second turn", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
-  const { dir, clock, harness, door, bumbo, write } = await stopped();
+  const { dir, clock, harness, door, bumbo, write } = await running();
   await bumbo.close();
   const missed = await write("add birdseed");
   const again = await start(dir, clock, { door, harness });
@@ -198,7 +198,7 @@ test("a crash after it was recorded and before its turn ended: an apology, and n
 });
 
 test("what Daniel wrote in a thread is answered in it, and only where Bumbo listens", async () => {
-  const { dir, clock, harness, door, bumbo, write } = await stopped();
+  const { dir, clock, harness, door, bumbo, write } = await running();
   const thread = await say(door, "add birdseed");
   await bumbo.close();
   await write("add twine", thread);
@@ -217,7 +217,7 @@ test("what Daniel wrote in a thread is answered in it, and only where Bumbo list
 });
 
 test("what arrives while Bumbo catches up is answered after what it missed", async () => {
-  const { dir, clock, harness, door, bumbo, write } = await stopped();
+  const { dir, clock, harness, door, bumbo, write } = await running();
   await bumbo.close();
   const missed = await write("add birdseed");
   const { writtenSince } = door;
@@ -244,7 +244,7 @@ test("what arrives while Bumbo catches up is answered after what it missed", asy
 
 test("messages older than a day are told of once, with the first of them linked", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
-  const { dir, clock, harness, door, bumbo, write } = await stopped();
+  const { dir, clock, harness, door, bumbo, write } = await running();
   await bumbo.close();
   const old = await write("add birdseed");
   await write("add twine");
@@ -283,7 +283,7 @@ test("messages older than a day are told of once, with the first of them linked"
 
 test("a listing that fails is tried again, then said, and what was missed is still answered", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
-  const { dir, clock, harness, door, bumbo, write } = await stopped();
+  const { dir, clock, harness, door, bumbo, write } = await running();
   await bumbo.close();
   const missed = await write("add birdseed");
   const { writtenSince } = door;
@@ -310,7 +310,7 @@ test("a listing that fails is tried again, then said, and what was missed is sti
 
 test("one message whose thread does not open holds up no other, and is answered later", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
-  const { dir, clock, harness, door, bumbo, write } = await stopped();
+  const { dir, clock, harness, door, bumbo, write } = await running();
   await bumbo.close();
   const stuck = await write("add birdseed");
   const other = await write("add twine");
@@ -331,7 +331,7 @@ test("one message whose thread does not open holds up no other, and is answered 
 });
 
 test("a message that an older release answered in between is not answered again", async () => {
-  const { dir, clock, harness, door, bumbo } = await stopped();
+  const { dir, clock, harness, door, bumbo } = await running();
   await clock.advance(MINUTE);
   const { ref } = await door.raise({ kind: "message", userId: DANIEL, text: "add birdseed" });
   await bumbo.close();
@@ -344,7 +344,7 @@ test("a message that an older release answered in between is not answered again"
 });
 
 test("after a rollback, what the release that is gone answered is left as it is", async () => {
-  const { dir, clock, harness, door, bumbo, write } = await stopped();
+  const { dir, clock, harness, door, bumbo, write } = await running();
   const thread = await say(door, "add birdseed");
   await bumbo.close();
   let missed: MessageRef | undefined;
@@ -373,7 +373,7 @@ test("after a rollback, what the release that is gone answered is left as it is"
 
 test("after a rollback, what the release that is gone left unanswered gets an apology and no turn", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
-  const { dir, clock, harness, door, bumbo, write } = await stopped();
+  const { dir, clock, harness, door, bumbo, write } = await running();
   await bumbo.close();
   // Bumbo was stopped, and the release that is gone had not run: it is answered as ever.
   const before = await write("add rice");
@@ -403,7 +403,7 @@ test("after a rollback, what the release that is gone left unanswered gets an ap
 
 test("after a rollback, one answer to two messages names both as not finished", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
-  const { dir, clock, harness, door, bumbo, write } = await stopped();
+  const { dir, clock, harness, door, bumbo, write } = await running();
   const thread = await say(door, "add birdseed");
   await bumbo.close();
   await rolledBack({ dir, clock }, async () => {
@@ -424,7 +424,7 @@ test("after a rollback, one answer to two messages names both as not finished", 
 
 test("a window that cannot be read: each message in doubt gets an apology and no turn", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
-  const { dir, clock, harness, door, bumbo, write } = await stopped();
+  const { dir, clock, harness, door, bumbo, write } = await running();
   await bumbo.close();
   const before = await write("add rice");
   await rolledBack({ dir, clock }, async () => {}, false);
@@ -440,7 +440,7 @@ test("a window that cannot be read: each message in doubt gets an apology and no
 
 test("after a rollback, a question that was still queued is not answered a second time", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
-  const { dir, clock, harness, door, bumbo, write } = await stopped();
+  const { dir, clock, harness, door, bumbo, write } = await running();
   await clock.advance(MINUTE);
   const { ref } = await door.raise({ kind: "message", userId: DANIEL, text: "add birdseed" });
   const other = await write("add twine");
@@ -468,7 +468,7 @@ test("after a rollback, a question that was still queued is not answered a secon
 
 test("a rollback's catch-up that fails at first settles what is in doubt when it is tried again", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
-  const { dir, clock, harness, door, bumbo, write } = await stopped();
+  const { dir, clock, harness, door, bumbo, write } = await running();
   await bumbo.close();
   let missed: MessageRef | undefined;
   await rolledBack({ dir, clock }, async () => {

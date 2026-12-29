@@ -136,7 +136,7 @@ Code, tests, documents and messages use these words, and a new concept is added 
 - **Gap**: a time in which Daniel can write and the door hands nothing on: Bumbo is stopped or starting, or its connection dropped and came back anew.
 - **Catch-up**: the reading, after each start and each gap, of all that was written since, which takes in what is not taken in yet, oldest first.
 - **In doubt**: said of a message that a release may have taken in before a rollback put back a database that does not know of it.
-  It is never worked on again: its thread shows its answer, or is told that Bumbo did not finish it.
+  It is never worked on again: its thread shows its answer or gets the apology of a turn that was cut off, and one more than a day old with no answer is told of in `#needs-you`.
 
 ## Words retired
 

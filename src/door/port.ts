@@ -195,7 +195,7 @@ export interface Door {
   recentOwnPosts(channel: ChannelName, limit: number): Promise<OwnPost[]>;
   /**
    * All that is written at `since` or later in `#chat` and in the threads of the four channels,
-   * archived ones too, oldest first. Bumbo's own posts are among it only in threads. It rejects
+   * archived public ones too, oldest first. Bumbo's own posts are among it only in threads. It rejects
    * when any part of it cannot be read, so that a part is never taken for the whole.
    */
   writtenSince(since: Date): Promise<Written[]>;

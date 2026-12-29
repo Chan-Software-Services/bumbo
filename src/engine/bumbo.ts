@@ -208,7 +208,8 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
     await refused.close();
     throw error;
   }
-  // What was left and what was missed come before any message that now arrives.
+  // What was left and what was missed come before any message that now arrives, but for what the
+  // door cannot give at first.
   track(talk.resume());
   // The commands of the last start stay registered, so a failure here must not stop this one.
   try {

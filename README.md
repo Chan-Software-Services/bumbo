@@ -2,7 +2,7 @@
 
 Bumbo is Daniel's personal assistant, one always-on service on their own machine that they talk to in Discord.
 Its first work is Daniel's daily to-do: every morning it posts the day's list, built by code with no model, and Daniel changes it with menus, buttons or slash commands, or by talking to it in `#chat`.
-What Daniel writes while it is stopped is answered once it is up again.
+What Daniel writes while it is stopped is answered once it is up again, unless it is more than a day old by then.
 It runs on a Mac or on Linux x64, as its own operating system user, so that no other work on the machine can read its records.
 
 The words it is described in are in [`CONTEXT.md`](CONTEXT.md), and the decisions behind it are in [`docs/adr/`](docs/adr/README.md).

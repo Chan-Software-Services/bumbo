@@ -316,7 +316,8 @@ export function discordDoor(options: DiscordDoorOptions): DiscordDoor {
       query: new URLSearchParams({ limit: `${PAGE}`, ...(before && { before }) }),
     }) as Promise<Listed[]>;
 
-  // The threads on the four channels in which anything may have been written at `since` or later.
+  // The active threads on the four channels, and the archived public ones in which anything may
+  // have been written at `since` or later.
   // Archiving a thread stamps the time on it, so that those archived before `since` hold nothing.
   async function threadsSince(since: Date): Promise<ListedThread[]> {
     const { client, guildId, channels } = now();

@@ -333,7 +333,8 @@ export function intake(deps: IntakeDeps) {
   /**
    * After a rollback: settles each message that the release that is gone may have taken in, by what
    * its thread shows. One with an answer there is done. One with none may have changed the list, so
-   * no turn is run for it: Daniel is told that it was cut off.
+   * no turn is run for it: its thread gets the apology of a turn that was cut off, or, when it is
+   * more than a day old, Daniel is told of it with the others that are.
    */
   async function settle(all: Written[]): Promise<Promise<void>[]> {
     const inDoubt = new Set<Written>();

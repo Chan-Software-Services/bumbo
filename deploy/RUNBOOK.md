@@ -339,7 +339,8 @@ The team then publishes a new version, and never the same tag again.
 
 When Bumbo goes back to the old release, it looks up what you wrote to the new one.
 A message that has no answer there may already have changed the list, so Bumbo does not work on it a second time.
-It says in that message's thread that it did not finish it: look at the list, and write again what is missing.
+It says in that message's thread that it can't think right now, or, when the message is more than a day old, tells of it in `#needs-you`.
+Look at the list then, and write again what is missing.
 
 ### An update that does not end
 
@@ -552,7 +553,7 @@ Then restart Bumbo as "Restart, stop and start" above says.
 
 While a Mac sleeps, Bumbo answers nothing and posts nothing.
 A brief that was due comes within a minute of waking, late.
-What you wrote meanwhile is answered once Bumbo has its connection back.
+What you wrote meanwhile is answered once Bumbo has its connection back, unless it is more than a day old by then.
 A closed lid puts the Mac to sleep.
 
 To keep it awake while it charges with the lid open, look first at the number that is set now, and note the one after `sleep` under `AC Power`, to put it back later:
