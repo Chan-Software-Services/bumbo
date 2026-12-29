@@ -15,7 +15,7 @@ import { startUnlessLoaded } from "../updater/unit.ts";
 import { readUpdate, SLEPT, type Step, type Update } from "../updater/update.ts";
 import type { Log } from "./activity.ts";
 import { overslept, whileAwake } from "./awake.ts";
-import type { Board } from "./board.ts";
+import { type Board, OPEN_RELEASE_CARDS } from "./board.ts";
 import type { Clock } from "./clock.ts";
 import type { Pinger } from "./ping.ts";
 import { queue } from "./queue.ts";
@@ -50,8 +50,6 @@ const button = (
 
 /** What a `cards` row has to give for a `Card`. */
 const CARD_COLUMNS = "id, kind, state, channel_id, message_id";
-/** Which `cards` rows are open cards of a release. */
-const OPEN_CARDS = "state = 'open' AND kind IN ('update', 'update-failed', 'needs-install')";
 /** The `meta` key of the id of the update that was told of as standing still. */
 const STANDS_STILL = "update_stands_still";
 /** The awake minutes after which an update that stands still is told of. */
@@ -405,14 +403,22 @@ export function updates(deps: UpdatesDeps) {
     });
   }
 
+  const hasRow = ({ messageId }: MessageRef): boolean =>
+    db.prepare("SELECT 1 FROM cards WHERE message_id = ?").get(messageId) !== undefined;
+
   /** Tells Daniel once, on a card, of a release that Bumbo does not begin by itself for now. */
   async function hold(tag: string, commit: string, fault: string | null): Promise<void> {
     const row = rowOf(tag);
     if (row?.state === "held") return;
     const words = heldWords(tag, fault);
     const before = cardOf(row);
+    const later = `Release ${tag} needs the install.`;
+    // One that was sent, and whose answer was lost, or a crash came before its row was written.
+    const sent = (await recentPosts()).find(
+      ({ ref, text }) => unpinged(text) === words && !hasRow(ref),
+    );
     // Before the row says so: a release that could not be told of is held anew by the next check.
-    const ref = await pings.card({ text: words }, `Release ${tag} needs the install.`);
+    const ref = sent?.ref ?? (await pings.card({ text: words }, later));
     db.prepare(
       `INSERT INTO releases (tag, commit_sha, state, reason, at) VALUES (?, ?, 'held', ?, ?)
         ON CONFLICT (tag) DO UPDATE SET commit_sha = excluded.commit_sha, state = 'held',
@@ -422,6 +428,8 @@ export function updates(deps: UpdatesDeps) {
     if (before?.state === "open") await board.closeCard(before.id, "answered", words, "held");
     await supersede(tag);
     await refreshBoard();
+    // One sent in quiet hours mentions nobody, and its ping was not held when its answer was lost.
+    if (sent && unpinged(sent.text) === sent.text) await pings.ping(later);
   }
 
   async function beginByItself(tag: string, commit: string): Promise<void> {
@@ -445,7 +453,9 @@ export function updates(deps: UpdatesDeps) {
 
   /** Closes the open cards of the releases older than `tag`, and says whether there were any. */
   async function supersede(tag: string): Promise<boolean> {
-    const open = db.prepare(`SELECT ${CARD_COLUMNS}, subject FROM cards WHERE ${OPEN_CARDS}`).all();
+    const open = db
+      .prepare(`SELECT ${CARD_COLUMNS}, subject FROM cards WHERE ${OPEN_RELEASE_CARDS}`)
+      .all();
     const superseded = open.flatMap((found) => {
       const older = rowOf(String(found.subject));
       return older && compareTags(older.tag, tag) < 0 ? [{ older, card: cardOfRow(found) }] : [];
@@ -467,7 +477,9 @@ export function updates(deps: UpdatesDeps) {
     const now = linked(deps.current);
     if (now === undefined || !isVersion(now)) return false;
     if (readUpdate(state)?.state === "running") return false;
-    const own = db.prepare(`SELECT id FROM cards WHERE ${OPEN_CARDS} AND subject = ?`).all(now);
+    const own = db
+      .prepare(`SELECT id FROM cards WHERE ${OPEN_RELEASE_CARDS} AND subject = ?`)
+      .all(now);
     for (const { id } of own) {
       await board.closeCard(Number(id), "answered", `Updated to ${now}.`, "checked");
     }
@@ -571,6 +583,8 @@ export function updates(deps: UpdatesDeps) {
     }
     if (!slept) standing.minutes += 1;
     if (standing.minutes < STILL_FOR || store.meta.get(STANDS_STILL) === updateId) return;
+    // Told when they end, if it stands still then: a ping that is held is sent whatever came of it.
+    if (pings.isQuiet()) return;
     const told = pings.ping(
       `The update to ${tag} has stood at step ${step} for an hour. Running ${current()}. In a terminal, run bumbo doctor, and then bumbo update ${tag}, which follows it to its end.`,
     );

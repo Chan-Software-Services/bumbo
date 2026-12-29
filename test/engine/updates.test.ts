@@ -507,6 +507,38 @@ describe("a release that is held, and its card", () => {
     expect(shown(door)).toEqual([[`<@${DANIEL}> ${HELD_CARD}`]]);
   });
 
+  it.each([
+    { hour: "by day", time: undefined, shows: [[`<@${DANIEL}> ${HELD_CARD}`]] },
+    {
+      hour: "in quiet hours",
+      time: LATE,
+      shows: [[HELD_CARD], [`<@${DANIEL}> Release ${TAG} needs the install.`]],
+    },
+  ])(
+    "is told of once when the door loses its answer to the card $hour",
+    async ({ time, shows }) => {
+      const door = fakeDoor();
+      const { post } = door;
+      let lost = 0;
+      door.post = async (...args) => {
+        const ref = await post(...args);
+        if (!args[1].text.includes("does not go in by itself") || lost > 0) return ref;
+        lost += 1;
+        throw new Error("The answer was lost");
+      };
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const { clock, bumbo, paths } = await holding({ door, time });
+
+      // To half past eight in the morning, when it began in the night.
+      await passes(clock, 9 * 60 * MINUTE);
+
+      expect(lost).toBe(1);
+      expect(shown(door)).toEqual(shows);
+      await bumbo.close();
+      expect(recorded(paths.home).cards).toMatchObject([{ kind: "needs-install", state: "open" }]);
+    },
+  );
+
   it("is given up on when its message is gone, and is not posted again", async () => {
     const { door, clock, paths, bumbo } = await holding();
     const [post] = await door.recentOwnPosts("needsYou", 5);
@@ -788,6 +820,22 @@ describe("an update that stands still", () => {
     await passes(clock, 61 * MINUTE);
 
     expect(shown(door)).toEqual([[stood()], [stood()]]);
+  });
+
+  it("in quiet hours is told of when they end, and only if it stands still then", async () => {
+    const stands = await standing({ time: LATE });
+    const ended = await standing({ time: LATE });
+    await passes(stands.clock, 90 * MINUTE);
+    await passes(ended.clock, 90 * MINUTE);
+    const update = readUpdate(ended.paths.state) as Update;
+    updateIs(ended.paths, { ...update, state: "checked" });
+
+    // To past half past eight in the morning.
+    await passes(stands.clock, 8 * 60 * MINUTE);
+    await passes(ended.clock, 8 * 60 * MINUTE);
+
+    expect(shown(stands.door)).toEqual([[stood()]]);
+    expect(shown(ended.door)).toEqual([]);
   });
 
   it.each([true, false])(
