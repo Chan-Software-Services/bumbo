@@ -333,12 +333,6 @@ When the card says that no self-check was written, or that the self-check failed
 When it fails again, or for another reason, send the team the card's words, and install nothing over the release that runs.
 The team then publishes a new version, and never the same tag again.
 
-When it failed for another reason, and Try again fails too, install the new release from a clone of its tag, on either system:
-
-```sh
-sudo ./deploy/install.sh
-```
-
 ### An update that does not end
 
 An update takes some minutes.
