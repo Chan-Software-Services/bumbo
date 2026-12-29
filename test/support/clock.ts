@@ -8,6 +8,12 @@ export interface FakeClock extends Clock {
   advance(ms: number): Promise<void>;
   /** Lets time pass until the wall clock is at `time`. */
   advanceTo(time: string): Promise<void>;
+  /**
+   * Has the host sleep for `ms`: the wall clock runs on, and no timer runs. With `timersCount`, as
+   * by default, `monotonic` and what the timers have waited run on too, and a timer due by then
+   * runs at the next `advance`.
+   */
+  sleep(ms: number, how?: { timersCount?: boolean }): void;
 }
 
 export function fakeClock(time: string, synchronized = async () => true): FakeClock {
@@ -15,9 +21,11 @@ export function fakeClock(time: string, synchronized = async () => true): FakeCl
   let elapsed = 0;
   const timers = new Set<{ due: number; run: () => Promise<void> }>();
 
+  /** Moves time on to `until`, and not back when a sleep has gone past it. */
   function pass(until: number): void {
-    wall += until - elapsed;
-    elapsed = until;
+    const to = Math.max(until, elapsed);
+    wall += to - elapsed;
+    elapsed = to;
   }
 
   async function advance(ms: number): Promise<void> {
@@ -48,5 +56,9 @@ export function fakeClock(time: string, synchronized = async () => true): FakeCl
     },
     advance,
     advanceTo: (next) => advance(Date.parse(next) - wall),
+    sleep: (ms, { timersCount = true } = {}) => {
+      wall += ms;
+      if (timersCount) elapsed += ms;
+    },
   };
 }
