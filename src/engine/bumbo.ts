@@ -126,6 +126,7 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
   const jobs = jobQueue(store, clock, () => (held ? 0 : home.settings.maxModelSessions));
   const refused = refusals(log, clock);
   const tools = await toolServer(refused.toolCall);
+  const pings = pinger({ store, home, door, clock });
   const talk = conversation({
     store,
     home,
@@ -135,10 +136,10 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
     todo,
     board: shown,
     jobs,
+    pings,
     tools,
     harnessFactory: options.harnessFactory,
   });
-  const pings = pinger({ store, home, door, clock });
   const selfCheck = selfChecker({
     store,
     home,
@@ -187,7 +188,7 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
     todo,
     traits: door.traits,
     board: shown,
-    talk: talk.message,
+    talk,
     selfCheck,
     walk,
     releasePress: releases.press,
@@ -207,7 +208,7 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
     await refused.close();
     throw error;
   }
-  // At once, so that what was left is picked up or queued before any message that now arrives.
+  // What was left and what was missed come before any message that now arrives.
   track(talk.resume());
   // The commands of the last start stay registered, so a failure here must not stop this one.
   try {
@@ -225,6 +226,7 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
     todo,
     board: shown,
     pings,
+    catchUp: async () => void track((await talk.flush()).done),
     sessions: options.sessions,
   });
 
@@ -293,6 +295,7 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
   } catch (error) {
     // The caller gets no Bumbo to close, so the door is let go here, as `close` would.
     jobs.stop();
+    talk.stop();
     await Promise.allSettled(answering);
     await releases.close();
     await tools.close();
@@ -312,6 +315,7 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
       cancel?.();
       // What waits for a model is left for the next start; what a model is working on is waited for.
       jobs.stop();
+      talk.stop();
       await working;
       await Promise.all(answering);
       await releases.close();

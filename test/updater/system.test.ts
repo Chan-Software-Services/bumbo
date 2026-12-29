@@ -218,6 +218,8 @@ describe("the copy of a database", () => {
 });
 
 describe("the restore marker of a database", () => {
+  const WINDOW = { from: new Date("2026-11-02T08:00:00Z"), to: new Date("2026-11-02T08:05:00Z") };
+
   /** A database with the store's `meta` table, as a copy of the store has it. */
   function database(): string {
     const file = join(emptyDir(), "bumbo.db");
@@ -231,7 +233,7 @@ describe("the restore marker of a database", () => {
   it("reads back as it was written", () => {
     const file = database();
 
-    systemDisk().mark(file, "attempt-1");
+    systemDisk().mark(file, "attempt-1", WINDOW);
 
     expect(systemDisk().marker(file)).toBe("attempt-1");
   });
@@ -239,8 +241,8 @@ describe("the restore marker of a database", () => {
   it("is the last one written", () => {
     const file = database();
 
-    systemDisk().mark(file, "attempt-1");
-    systemDisk().mark(file, "attempt-2");
+    systemDisk().mark(file, "attempt-1", WINDOW);
+    systemDisk().mark(file, "attempt-2", WINDOW);
 
     expect(systemDisk().marker(file)).toBe("attempt-2");
   });
@@ -251,7 +253,7 @@ describe("the restore marker of a database", () => {
 
   it("is read without a change to the database's files", () => {
     const file = database();
-    systemDisk().mark(file, "attempt-1");
+    systemDisk().mark(file, "attempt-1", WINDOW);
     systemDisk().checkpoint(file);
     const before = readFileSync(file);
 

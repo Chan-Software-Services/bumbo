@@ -151,6 +151,25 @@ export function doorContract(name: string, make: () => Subject | Promise<Subject
 
       expect(reply.channelId).toBe(threadId);
       expect((await seen(reply)).text).toBe("[test] A made-up reply.");
+      expect(await door.startThread(ref, "[test] A second try")).toBe(threadId);
+    });
+
+    it("lists what was written in a thread since a time, and nothing from before it", async () => {
+      const { door } = subject();
+      const ref = await post("[test] A made-up day.");
+      const threadId = await door.startThread(ref, "[test] A made-up thread");
+      const first = await door.reply(threadId, { text: "[test] The first reply.", ...QUIET });
+      const second = await door.reply(threadId, { text: "[test] The second reply.", ...QUIET });
+      const inThread = async (since: Date) =>
+        (await door.writtenSince(since)).filter((each) => each.ref.channelId === threadId);
+
+      const all = await inThread(new Date(0));
+      expect(all).toMatchObject([
+        { ref: first, text: "[test] The first reply.", topLevel: false, own: true, ours: true },
+        { ref: second, text: "[test] The second reply.", topLevel: false, own: true, ours: true },
+      ]);
+      const after = new Date((all[1]?.at.getTime() ?? 0) + 1);
+      expect(await inThread(after)).toEqual([]);
     });
 
     it("finds its recent posts, the newest first, each with its thread", async () => {

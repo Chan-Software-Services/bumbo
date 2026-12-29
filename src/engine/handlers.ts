@@ -59,6 +59,8 @@ const cardDateBox = (subject: CardSubject): Modal => ({
 
 type Command = Extract<DoorEvent, { kind: "command" }>;
 type Said = Extract<DoorEvent, { kind: "message" }>;
+/** What someone does with a command, a button, a menu or a box. */
+type Interaction = Exclude<DoorEvent, { kind: "message" | "gap" }>;
 type Press = Extract<DoorEvent, { kind: "button" }>;
 
 export interface HandlerDeps {
@@ -71,8 +73,12 @@ export interface HandlerDeps {
   /** The traits of the door that the answers go to. */
   traits: DoorTraits;
   board: Board;
-  /** Takes what Daniel says, and resolves once it is answered or left for the next start. */
-  talk: (message: Said) => Promise<void>;
+  talk: {
+    /** Takes what Daniel says, and resolves once it is answered or left for the next start. */
+    message: (message: Said) => Promise<void>;
+    /** Takes in what the door did not hand on, and resolves as `message` does. */
+    gap: () => Promise<void>;
+  };
   /** Checks the harness the settings name; nothing when the engine stops first. */
   selfCheck: () => Promise<SelfCheck | undefined>;
   /** Walks the home with the harness the settings name; nothing when the engine stops first. */
@@ -82,7 +88,7 @@ export interface HandlerDeps {
 }
 
 /** What the activity log calls an event someone tried. */
-function attempted(event: Exclude<DoorEvent, { kind: "message" }>): string {
+function attempted(event: Interaction): string {
   switch (event.kind) {
     case "command":
       return `/${event.name} ${event.subcommand}`;
@@ -281,7 +287,7 @@ export function handlers({
     return answerCard(respond, subject, () => receiptOf("Dated", todo.date(subject.number, day)));
   }
 
-  async function refuse(event: Exclude<DoorEvent, { kind: "message" }>): Promise<void> {
+  async function refuse(event: Interaction): Promise<void> {
     await event.respond.ack("Only Daniel can use Bumbo.", { ephemeral: true });
     // The id is left to the record: the guard could take one in the line for a card's number.
     await refusedStranger(attempted(event), event.userId);
@@ -289,7 +295,7 @@ export function handlers({
 
   // Answered first: the door waits 3 seconds, and the log posts to it.
   async function unknown(
-    event: Exclude<DoorEvent, { kind: "message" | "command" }>,
+    event: Exclude<Interaction, { kind: "command" }>,
     what: "button" | "menu" | "box",
   ): Promise<void> {
     await event.respond.ack(`I don't know that ${what}.`, { ephemeral: true });
@@ -298,13 +304,14 @@ export function handlers({
   }
 
   async function handle(event: DoorEvent): Promise<void> {
+    if (event.kind === "gap") return talk.gap();
     if (event.userId !== home.settings.danielUserId) {
       // What others say is not an attempt on anything.
       return event.kind === "message" ? undefined : refuse(event);
     }
     switch (event.kind) {
       case "message":
-        return talk(event);
+        return talk.message(event);
       case "command":
         return command(event);
       case "button": {

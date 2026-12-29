@@ -258,18 +258,18 @@ function split(text: string, limit: number): string[] {
 
 /**
  * A guarded message as the posts that hold it. The components go on the first, whose reference is
- * the one to edit them by.
+ * the one to edit them by, and the link on the last, whose end is the text's.
  */
 export function splitMessage(
   message: Message,
   { messageLength }: DoorTraits,
 ): [Message, ...Message[]] {
   if (message.text.length <= messageLength) return [message];
-  const { components, ...bare } = message;
+  const { components, link, ...bare } = message;
   const [first = "", ...rest] = split(message.text, messageLength);
   return [
     { ...bare, ...(components && { components }), text: first },
-    ...rest.map((text) => ({ ...bare, text })),
+    ...rest.map((text, i) => ({ ...bare, ...(link && i === rest.length - 1 && { link }), text })),
   ];
 }
 

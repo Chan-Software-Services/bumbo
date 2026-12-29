@@ -314,7 +314,7 @@ export function fakeHost(paths: Paths, repo: ReleaseRepo): FakeHost {
           const real = disk.checkpoint(file);
           return fake.busy.shift() ?? real;
         },
-        mark: (file, marker) => atOnce("mark", () => disk.mark(file, marker)),
+        mark: (file, marker, window) => atOnce("mark", () => disk.mark(file, marker, window)),
         marker: (file) => atOnce("marker", () => disk.marker(file)),
       },
     },

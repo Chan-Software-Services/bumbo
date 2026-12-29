@@ -20,8 +20,16 @@ export interface FakeCall {
 
 /** An event for a test to raise: the door adds what it makes itself. */
 export type FakeEvent =
-  | { kind: "message"; userId: string; text: string; threadId?: string }
+  | ({ kind: "message" } & FakeWriting)
+  | { kind: "gap" }
   | Unanswered<Extract<DoorEvent, { respond: unknown }>>;
+
+/** What someone writes: in `#chat`, unless a thread is named. */
+export interface FakeWriting {
+  userId: string;
+  text: string;
+  threadId?: string;
+}
 
 type Unanswered<E> = E extends unknown ? Omit<E, "respond"> : never;
 
@@ -40,6 +48,10 @@ export interface FakeDoor extends Door {
   /** Deletes a message, as someone in the server would. */
   remove(ref: MessageRef): void;
   raise(event: FakeEvent): Promise<Raised>;
+  /** Someone writes and no event tells of it, as when nothing is connected. */
+  write(writing: FakeWriting): MessageRef;
+  /** The clock that messages are written by. */
+  now: () => Date;
   /** Bumbo's posts in a channel as they are now, oldest first. */
   posts(channel: ChannelName): Message[];
   /** Bumbo's replies in a thread as they are now, oldest first. */
@@ -55,8 +67,13 @@ interface Stored {
   ref: MessageRef;
   message: Message;
   own: boolean;
+  userId: string;
+  at: Date;
   threadId?: string;
 }
+
+/** The fake door's own user. */
+const BUMBO = "bumbo";
 
 interface Answer {
   event: string;
@@ -114,11 +131,13 @@ export function fakeDoor(others: Partial<DoorTraits> = {}): FakeDoor {
     }
   }
 
-  function keep(channelId: string, message: Message, own: boolean): MessageRef {
+  function keep(channelId: string, message: Message, userId: string): Stored {
     ids += 1;
     const ref = { channelId, messageId: `m${ids}` };
-    messages.push({ ref, message: structuredClone(message), own });
-    return { ...ref };
+    const own = userId === BUMBO;
+    const stored = { ref, message: structuredClone(message), own, userId, at: door.now() };
+    messages.push(stored);
+    return stored;
   }
 
   const lookUp = ({ channelId, messageId }: MessageRef): Stored | undefined =>
@@ -133,6 +152,10 @@ export function fakeDoor(others: Partial<DoorTraits> = {}): FakeDoor {
   function thread(threadId: string): string {
     if (!threads.has(threadId)) throw new Error(`The fake door has no thread ${threadId}`);
     return threadId;
+  }
+
+  function write({ userId, text, threadId }: FakeWriting): Stored {
+    return keep(threadId ? thread(threadId) : "chat", { text }, userId);
   }
 
   const own = (channelId: string): Stored[] =>
@@ -177,7 +200,7 @@ export function fakeDoor(others: Partial<DoorTraits> = {}): FakeDoor {
     };
   }
 
-  return {
+  const door: FakeDoor = {
     traits,
     calls,
     connect: async (handle) => {
@@ -191,7 +214,7 @@ export function fakeDoor(others: Partial<DoorTraits> = {}): FakeDoor {
     post: async (channel, message) => {
       called("post", channel, message);
       fits(message);
-      return keep(channel, message, true);
+      return { ...keep(channel, message, BUMBO).ref };
     },
     edit: async (ref, message) => {
       called("edit", ref, message);
@@ -207,7 +230,7 @@ export function fakeDoor(others: Partial<DoorTraits> = {}): FakeDoor {
     startThread: async (ref, name) => {
       called("startThread", ref, name);
       const stored = find(ref);
-      if (stored.threadId) throw new Error(`Message ${ref.messageId} already has a thread`);
+      if (stored.threadId) return stored.threadId;
       ids += 1;
       stored.threadId = `t${ids}`;
       threads.add(stored.threadId);
@@ -216,7 +239,7 @@ export function fakeDoor(others: Partial<DoorTraits> = {}): FakeDoor {
     reply: async (threadId, message) => {
       called("reply", threadId, message);
       fits(message);
-      return keep(thread(threadId), message, true);
+      return { ...keep(thread(threadId), message, BUMBO).ref };
     },
     typing: async (threadId) => {
       called("typing", threadId);
@@ -233,6 +256,23 @@ export function fakeDoor(others: Partial<DoorTraits> = {}): FakeDoor {
           ...(threadId ? { threadId } : {}),
         }));
     },
+    writtenSince: async (since) => {
+      called("writtenSince", since);
+      return messages
+        .filter(({ at }) => at >= since)
+        .filter(({ ref, own }) => threads.has(ref.channelId) || (ref.channelId === "chat" && !own))
+        .map(({ ref, at, userId, message, own, threadId }) => ({
+          ref: { ...ref },
+          at,
+          userId,
+          text: message.text,
+          topLevel: ref.channelId === "chat",
+          own,
+          ...(threadId ? { threadId } : {}),
+          ours: threads.has(ref.channelId),
+        }))
+        .sort((one, other) => one.at.getTime() - other.at.getTime());
+    },
     registerCommands: async (commands) => {
       called("registerCommands", commands);
     },
@@ -245,10 +285,13 @@ export function fakeDoor(others: Partial<DoorTraits> = {}): FakeDoor {
       if (!onEvent) throw new Error("Nothing is connected to the fake door");
       if (event.kind === "message") {
         const { userId, text, threadId } = event;
-        const channelId = threadId ? thread(threadId) : "chat";
-        const ref = keep(channelId, { text }, false);
-        await onEvent({ kind: "message", userId, ref, text, topLevel: !threadId });
-        return { uses: [], ref };
+        const { ref, at } = write(event);
+        await onEvent({ kind: "message", userId, ref: { ...ref }, at, text, topLevel: !threadId });
+        return { uses: [], ref: { ...ref } };
+      }
+      if (event.kind === "gap") {
+        await onEvent(event);
+        return { uses: [] };
       }
       const what = event.kind === "command" ? `${event.name} ${event.subcommand}` : event.customId;
       const answer: Answer = {
@@ -269,6 +312,8 @@ export function fakeDoor(others: Partial<DoorTraits> = {}): FakeDoor {
       if (violations.length > before) throw new Error(violations[before]);
       return { uses: answer.uses };
     },
+    write: (writing) => ({ ...write(writing).ref }),
+    now: () => new Date(),
     posts: copies,
     replies: (threadId) => copies(thread(threadId)),
     check: () => {
@@ -279,4 +324,5 @@ export function fakeDoor(others: Partial<DoorTraits> = {}): FakeDoor {
       if (all.length > 0) throw new Error(all.join("; "));
     },
   };
+  return door;
 }

@@ -22,10 +22,8 @@ import { sumKey } from "../host/pins.ts";
 import type { HostSystem } from "../host/port.ts";
 import type { Programs } from "../host/programs.ts";
 import { thisHost } from "../host/this-host.ts";
+import { RESTORE_MARKER, RESTORED_WINDOW, windowText } from "../store/restored.ts";
 import type { Disk, Host, ReleaseSource } from "./port.ts";
-
-/** The key in the database's `meta` under which a rollback marks its copy. */
-const RESTORE_MARKER = "restore_marker";
 
 /** The environment a clone runs in: git's plain one, and never asking for a name or a password. */
 const gitEnv = (): NodeJS.ProcessEnv => ({ ...plainGitEnv(), GIT_TERMINAL_PROMPT: "0" });
@@ -158,15 +156,15 @@ export function systemDisk(): Disk {
         database.close();
       }
     },
-    mark(file, marker) {
+    mark(file, marker, window) {
       const database = new DatabaseSync(file);
       try {
         database
           .prepare(
-            `INSERT INTO meta (key, value) VALUES ('${RESTORE_MARKER}', ?) ` +
+            `INSERT INTO meta (key, value) VALUES ('${RESTORE_MARKER}', ?), ('${RESTORED_WINDOW}', ?) ` +
               "ON CONFLICT (key) DO UPDATE SET value = excluded.value",
           )
-          .run(marker);
+          .run(marker, windowText(marker, window));
       } finally {
         database.close();
       }

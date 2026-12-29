@@ -5,6 +5,7 @@ import {
   ButtonStyle,
   ComponentType,
   MessageFlags,
+  messageLink,
   TextInputStyle,
 } from "discord.js";
 import type { Button, CommandSpec, Component, Message, Modal } from "../port.ts";
@@ -61,8 +62,11 @@ function rows(components: Component[]) {
 }
 
 /** A message to post, or what an edit makes of one: its components are always sent, so an edit without any takes them away. */
-export const messageBody = (message: Message) => ({
-  content: message.text,
+/** `guildId` is the server that a link in the message leads to a message of. */
+export const messageBody = (message: Message, guildId: string) => ({
+  content: message.link
+    ? `${message.text} ${messageLink(message.link.channelId, message.link.messageId, guildId)}`
+    : message.text,
   components: rows(message.components ?? []),
   flags: message.suppressEmbeds ? MessageFlags.SuppressEmbeds : 0,
   allowed_mentions: pings(message.allowedMentions?.users),

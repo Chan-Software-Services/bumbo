@@ -2,6 +2,7 @@
 // manager, the release's source and the time.
 import type { Clock } from "../engine/clock.ts";
 import type { ServiceController } from "../host/port.ts";
+import type { RestoredWindow } from "../store/restored.ts";
 
 /** Where a release comes from, and what makes its directory ready to run. */
 export interface ReleaseSource {
@@ -23,8 +24,11 @@ export interface Disk {
   copy(from: string, to: string, signal: AbortSignal): Promise<void>;
   /** Moves the database's write-ahead log into its one file, and returns the result's `busy`. */
   checkpoint(file: string): number;
-  /** Writes `marker` as the restore marker of the database, in place of any it had. */
-  mark(file: string, marker: string): void;
+  /**
+   * Writes `marker` as the restore marker of the database, and beside it the `window` of time that
+   * the database knows nothing of, each in place of any it had.
+   */
+  mark(file: string, marker: string, window: RestoredWindow): void;
   /** The restore marker of the database, or undefined when it was never marked. */
   marker(file: string): string | undefined;
 }
