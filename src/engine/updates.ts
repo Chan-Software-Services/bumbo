@@ -448,8 +448,11 @@ export function updates(deps: UpdatesDeps) {
     if (update.state === "checked") {
       await reportChecked(row, update);
     } else {
-      tries = isBlameless(update) ? (tries ?? 0) + 1 : GIVEN_UP;
-      if (tries < GIVEN_UP && compareTags(tag, current()) > 0) await reportAgain(row, update);
+      // One that left its release the current one is given up on too: a way back by hand from it
+      // must not have it begun again.
+      const mayGoIn = isBlameless(update) && compareTags(tag, current()) > 0;
+      tries = mayGoIn ? (tries ?? 0) + 1 : GIVEN_UP;
+      if (tries < GIVEN_UP) await reportAgain(row, update);
       else await reportFailed(row, update);
     }
     // Only now: a crash before this posts the outcome a second time, and never loses it. In one

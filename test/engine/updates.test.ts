@@ -1088,7 +1088,7 @@ describe("an update that is not tried again", () => {
   );
 
   it("has its card at once when it left its release the current one, whatever its reason", async () => {
-    const { door, paths, units, clock } = await updating();
+    const { door, paths, units, clock, bumbo } = await updating();
     runs(paths, TAG);
     fails(paths, units, { step: "5-end", db: "restored", reason: SLEPT_REASON });
 
@@ -1098,6 +1098,15 @@ describe("an update that is not tried again", () => {
     expect(shown(door)).toEqual([[`<@${DANIEL}> ${words}`]]);
     expect(told(door, again(SLEPT_REASON))).toBe(0);
     expect(units.started).toHaveLength(1);
+
+    // Nor after a restart on the release that Daniel then goes back to by hand.
+    await bumbo.close();
+    runs(paths, FROM);
+    const next = await running({ paths, door });
+    await passes(next.clock, 2 * HALF_AN_HOUR);
+
+    expect(next.github.asked).not.toEqual([]);
+    expect(next.units.started).toEqual([]);
   });
 
   it.each([
@@ -1106,7 +1115,10 @@ describe("an update that is not tried again", () => {
   ])(
     "has a card also when %s then failed before the release ran",
     async (_, pressed, modelOnly) => {
-      const { door, paths, units, clock } = await failing({}, { modelOnly });
+      const { door, paths, units, clock } = await failing(
+        {},
+        { step: "5-end", db: "restored", modelOnly },
+      );
       await press(door, pressed);
       await begun(paths);
       fails(paths, units, { db: "untouched" });
