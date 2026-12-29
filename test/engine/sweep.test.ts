@@ -262,9 +262,10 @@ describe("the sweep", () => {
     const { bumbo, door } = await start(freshHome(), clock);
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
 
-    const now = clock.now;
-    clock.now = () => {
-      clock.now = now;
+    // Of what runs each minute, only the sweep reads this one.
+    const monotonic = clock.monotonic;
+    clock.monotonic = () => {
+      clock.monotonic = monotonic;
       throw new Error("no time to tell");
     };
     await clock.advance(60_000);
