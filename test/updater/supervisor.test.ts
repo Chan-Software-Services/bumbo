@@ -687,6 +687,25 @@ describe("a release directory an earlier start left", () => {
     expect(links(paths)).toEqual({ current: FROM, previous: TAG });
   });
 
+  it("fails the update at once when it is the previous release and the install put it in", async () => {
+    const paths = installed(freshTo(repo));
+    const fake = fakeHost(paths, repo);
+    const release = cloned(paths, TAG);
+    // The install writes a release with `git archive`.
+    rmSync(join(release, ".git"), { recursive: true });
+    symlinkSync(release, paths.previous);
+
+    expect(await supervised(fake, paths)).toBe(0);
+
+    expect(updateOf(paths)).toMatchObject({
+      state: "failed",
+      db: "untouched",
+      reason: `step 1: releases/${TAG} is the previous release at another commit`,
+    });
+    expect(made(fake)).toEqual(["active"]);
+    expect(links(paths)).toEqual({ current: FROM, previous: TAG });
+  });
+
   it("fails the update at once when it is the current release, at another commit", async () => {
     const paths = installed(freshTo(repo));
     const fake = fakeHost(paths, repo);
