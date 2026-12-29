@@ -58,7 +58,7 @@ It lists what it will delete and goes on only on the word `remove`; `--yes` leav
 While an update runs, `bumbo update` for its tag follows it and for another tag refuses, as does `bumbo todo import`.
 `bumbo update` also refuses a newer release that needs the install.
 A running Bumbo also asks GitHub for the latest release of the repository its settings name, every 30 minutes that the host is awake, and installs a newer one by itself, as `bumbo update` does.
-`#activity` says so, and `#needs-you` has a card only when the update failed or when the release needs the install.
+`#activity` says so, and `#needs-you` has a card only when the update failed, when the release needs the install, or when no update can be made on the host.
 So publishing a release installs it.
 `bumbo run` started while an update has the service down opens no database and connects to no Discord: it waits, and exits 75 once the update has left the steps that have the service down, so that the service manager starts the release it left current.
 A pushed `v*` tag becomes that GitHub release through [`.github/workflows/release.yml`](.github/workflows/release.yml).

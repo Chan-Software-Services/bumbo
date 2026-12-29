@@ -36,7 +36,7 @@ A host may sleep at any time, and a Mac with its lid closed wakes for moments on
 - A release that failed is followed by a new version, never by the same tag moved.
 - Rolling back to a release Daniel already approved needs no new approval.
 - Every release must leave the home and the database readable by the one before it.
-- What holds a release is a change to the files that the install writes.
+- What holds a release is a change to the files that only the install may write, or a fault in how the host has Bumbo's service.
   A release whose install has something new to do as administrator changes one of those files too, if only a comment in it.
 - An update that stands still while Bumbo is down is told to nobody.
 - A change to what the install writes costs Daniel a step at the host, so it is made only when it must be.
