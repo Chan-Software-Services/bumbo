@@ -109,6 +109,7 @@ Code, tests, documents and messages use these words, and a new concept is added 
 - **Update lock**: the lock under which an update is begun, so that two beginnings at once begin one update: a fresh `update.json` is written only while it is held, after a read under it that found no update running, and no network call is made under it.
 - **Rollback**: step 5 of an update, in which the supervisor puts the previous release and, when it must, the database's copy back after a failure.
 - **Restore marker**: the mark a rollback writes into its copy of the saved database, by which the supervisor reads from `bumbo.db` itself whether that copy is the one in place.
+  Beside it stands the time that the copy knows nothing of, from its saving to the rollback, by which the engine finds the messages in doubt.
 - **Sleep** of the host: a time in which none of its programs ran, seen by the wall clock running on further than a wait was long.
 - To **wait out** an update: what a start of the engine does while an update has the service down; it opens no database and no door, keeps the supervisor unit loaded, and exits 75 once the update has left the steps that have the service down, so that the service manager starts the release it left current.
 - **Self-check**: what every start of a release runs to show that the door and the model work and that the harness is safe.
@@ -131,6 +132,11 @@ Code, tests, documents and messages use these words, and a new concept is added 
 - **Owed edit**: the rewrite that a closed card's message has still to get, kept in the card's row until the door takes it or says the message is gone.
 - **Your zone**: the one time-zone setting, switched on Daniel's word.
 - **Refusal**: Bumbo saying no to a request, in words for Daniel, with nothing of the request done.
+- **Taken in**: said of a message of Daniel's that is recorded by its id, in the transaction that queues its turn; a message is taken in once.
+- **Gap**: a time in which Daniel can write and the door hands nothing on: Bumbo is stopped or starting, or its connection dropped and came back anew.
+- **Catch-up**: the reading, after each start and each gap, of all that was written since, which takes in what is not taken in yet, oldest first.
+- **In doubt**: said of a message that a release may have taken in before a rollback put back a database that does not know of it.
+  It is never worked on again: its thread shows its answer, or is told that Bumbo did not finish it.
 
 ## Words retired
 

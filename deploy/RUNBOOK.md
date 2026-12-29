@@ -295,7 +295,8 @@ Bumbo installs each new release by itself, and there is nothing to do.
 It looks for one once the machine has been awake for ten minutes, and then every 30 minutes that it is awake.
 `#activity` says `Updating from <the old tag> to <tag>.`, and some minutes later `Updated from <the old tag> to <tag>.` with a link to what changed.
 A message that Bumbo had received but not answered when it stopped for the switch is answered afterwards.
-What you write while it is stopped is not, so write that again.
+What you write while it is stopped is answered too, oldest first, once Bumbo is up again.
+What was written more than a day before Bumbo came up is not answered: one message in `#needs-you` says how many such messages there are, and links the first.
 Publishing a release is all it takes, so a release that is not to be installed is not published.
 
 Some releases do not go in by themselves, and a card in `#needs-you` says so and why.
@@ -335,6 +336,10 @@ When the card says that no self-check was written, or that the self-check failed
 When the card says that the disk has too few bytes free, or that the download failed, press the button once there is room or the network is back.
 When it fails again, or for another reason, send the team the card's words, and install nothing over the release that runs.
 The team then publishes a new version, and never the same tag again.
+
+When Bumbo goes back to the old release, it looks up what you wrote to the new one.
+A message that has no answer there may already have changed the list, so Bumbo does not work on it a second time.
+It says in that message's thread that it did not finish it: look at the list, and write again what is missing.
 
 ### An update that does not end
 
@@ -547,6 +552,7 @@ Then restart Bumbo as "Restart, stop and start" above says.
 
 While a Mac sleeps, Bumbo answers nothing and posts nothing.
 A brief that was due comes within a minute of waking, late.
+What you wrote meanwhile is answered once Bumbo has its connection back.
 A closed lid puts the Mac to sleep.
 
 To keep it awake while it charges with the lid open, look first at the number that is set now, and note the one after `sleep` under `AC Power`, to put it back later:
