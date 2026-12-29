@@ -103,6 +103,19 @@ jobs:
           fi
           sudo ./deploy/uninstall.sh --yes | tee "$RUNNER_TEMP/second-removal.txt"
           test "$(grep -cE '^[0-9]\. .*: already gone$' "$RUNNER_TEMP/second-removal.txt")" = 5
+      - name: The removal deletes the records of a new install when it is told to
+        run: |
+          sudo ./deploy/install.sh --ci
+          sudo test -e /home/bumbo/home/settings/bumbo.json
+          sudo ./deploy/uninstall.sh --delete-home --yes | tee "$RUNNER_TEMP/deletion.txt"
+          for part in 'Linger for the user bumbo' /home/bumbo 'The user bumbo with its group'; do
+            grep -E "^[0-9]\. $part: removed$" "$RUNNER_TEMP/deletion.txt"
+          done
+          test "$(tail -n 1 "$RUNNER_TEMP/deletion.txt")" = 'Bumbo is off this host.'
+          if id bumbo || getent group bumbo || sudo test -e /home/bumbo; then
+            echo 'The removal left something.'
+            exit 1
+          fi
       # The runner is the only place a test runs the whole install, so a failure shows what it left there.
       - name: What the install left
         if: failure()
