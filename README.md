@@ -56,8 +56,10 @@ It lists what it will delete and goes on only on the word `remove`; `--yes` leav
 
 `bin/bumbo` is the command, installed as `~bumbo/.local/bin/bumbo`: `bumbo run` is the service, `bumbo service <start|stop|restart|status>` starts, stops or restarts it, or says whether it runs, `bumbo todo import <file>` fills an empty list from one kept by hand, `bumbo invite-url` prints the link that invites the bot to a server, `bumbo doctor` checks that the host is as the install leaves it, `bumbo update <tag>` updates Bumbo to the release `<tag>` and, looking every 5 seconds, says the step it finds when that has changed, until the update is checked or has failed, and `bumbo supervise [<tag>]` makes the update that `app/state/update.json` records, to `<tag>` if one is given, which the supervisor unit runs and nobody runs by hand.
 While an update runs, `bumbo update` for its tag follows it and for another tag refuses, as does `bumbo todo import`.
-A running Bumbo also asks GitHub every 30 minutes for the latest release of the repository its settings name, and offers a newer one once in `#needs-you`, with Update and Not now.
-Update begins the update as `bumbo update` does, and the same card then says how it ended: a failed update comes with Try again, or with Install anyway when only the model check failed.
+`bumbo update` also refuses a newer release that needs the install.
+A running Bumbo also asks GitHub for the latest release of the repository its settings name, every 30 minutes that the host is awake, and installs a newer one by itself, as `bumbo update` does.
+`#activity` says so, and `#needs-you` has a card only when the update failed, when the release needs the install, or when no update can be made on the host.
+So publishing a release installs it.
 `bumbo run` started while an update has the service down opens no database and connects to no Discord: it waits, and exits 75 once the update has left the steps that have the service down, so that the service manager starts the release it left current.
 A pushed `v*` tag becomes that GitHub release through [`.github/workflows/release.yml`](.github/workflows/release.yml).
 `bin/bumbo` runs the release it is in with the Node installed beside the releases on the host, never the system's, and reads everything under the home directory of the user who runs it: the home in `~/home`, the bot token as `DISCORD_TOKEN` in `~/.config/bumbo/secrets.env`, and its state in `~/app/state`.

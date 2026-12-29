@@ -18,7 +18,7 @@ import { launchdGroups } from "../../src/host/macos/groups.ts";
 import { jobsInPlace } from "../../src/host/macos/launchd.ts";
 import { macosHost } from "../../src/host/macos/macos.ts";
 import { caffeinate } from "../../src/host/macos/processes.ts";
-import { processContract, serviceContract } from "../contract/host.ts";
+import { installContract, processContract, serviceContract } from "../contract/host.ts";
 import { type FakeLaunchd, fakeLaunchd } from "../support/fake-launchd.ts";
 import { emptyDir } from "../support/home.ts";
 
@@ -54,6 +54,8 @@ serviceContract("macOS", () => {
 });
 
 processContract("macOS", macosHost("arm64"));
+
+installContract("macOS", macosHost("arm64"), "deploy/host/darwin.sh");
 
 /** A program of that name in a new directory, which runs `lines` of a shell script. */
 function standIn(name: string, ...lines: string[]): string {

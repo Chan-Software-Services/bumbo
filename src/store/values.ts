@@ -6,11 +6,14 @@ function read<const T extends string>(known: readonly T[], safest: NoInfer<T>) {
 }
 
 export const cardState = read(["open", "answered", "void"], "void");
-export const cardKind = read(["three-day", "update", "update-failed", "note"], "note");
+export const cardKind = read(
+  ["three-day", "update", "update-failed", "needs-install", "note"],
+  "note",
+);
 export const firingState = read(["started", "done", "skipped"], "done");
 export const jobState = read(["queued", "running", "done", "failed"], "failed");
 export const releaseState = read(
-  ["offered", "approved", "installing", "checked", "failed", "declined"],
+  ["offered", "held", "approved", "installing", "checked", "failed", "declined"],
   "declined",
 );
 export const turnRole = read(["daniel", "bumbo", "tool"], "tool");

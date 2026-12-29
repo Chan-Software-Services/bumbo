@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { compareTags, releaseTag } from "../../src/engine/release.ts";
+import { compareTags, isVersion, releaseTag } from "../../src/engine/release.ts";
 import { emptyDir } from "../support/home.ts";
 
 const run = (command: string, args: string[], cwd?: string) =>
@@ -36,6 +36,15 @@ describe("the release the code runs from", () => {
       tag: "v0.1.0",
       commit: run("git", ["rev-parse", "--short", "HEAD"]),
     });
+  });
+});
+
+describe("a release's name", () => {
+  it("is a version when it reads vX.Y.Z and nothing else", () => {
+    const others = ["dev", "ci-0123abc", "v0.2", "v0.2.0-rc1", "0.2.0", ""];
+
+    expect(["v0.2.0", "v10.0.12"].filter(isVersion)).toEqual(["v0.2.0", "v10.0.12"]);
+    expect(others.filter(isVersion)).toEqual([]);
   });
 });
 

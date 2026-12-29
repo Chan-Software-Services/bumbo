@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { Paths } from "../../src/cli/paths.ts";
+import { writeUpdate } from "../../src/updater/update.ts";
 import { emptyDir, git } from "../support/home.ts";
 import {
   databaseOf,
@@ -34,6 +35,9 @@ import {
 } from "../support/updater.ts";
 
 const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+/** What the reason of an update says of a sleep of the host. */
+const WORDS = "the host slept while the new release started";
 
 let repo: ReleaseRepo;
 
@@ -307,6 +311,201 @@ describe("the self-check the supervisor waits for", () => {
   });
 });
 
+describe("a host that sleeps while the new release starts", () => {
+  it("makes the update by a check that is written after an hour's sleep in step 4", async () => {
+    const paths = installed(freshTo(repo));
+    const fake = fakeHost(paths, repo);
+    fake.engine = () => {
+      fake.clock.after(2 * MINUTE, async () => {
+        fake.clock.sleep(HOUR);
+        fake.clock.after(5 * MINUTE, async () => writeSelfCheck(paths));
+      });
+    };
+
+    expect(await supervised(fake, paths)).toBe(0);
+
+    expect(updateOf(paths)).toMatchObject({ state: "checked", reason: null });
+  });
+
+  it.each([
+    ["count a sleep", true],
+    ["do not count a sleep", false],
+  ])(
+    "waits 8 awake minutes in all, over many sleeps, by timers that %s",
+    async (_name, timersCount) => {
+      const paths = installed(freshTo(repo));
+      const fake = fakeHost(paths, repo);
+      // Awake for a minute at a time, with an hour's sleep after each, and no check.
+      let slept = 0;
+      let awakeFrom = 0;
+      const shortWake = () =>
+        fake.clock.after(MINUTE, async () => {
+          fake.clock.sleep(HOUR, { timersCount });
+          if (timersCount) slept += HOUR;
+          shortWake();
+        });
+      fake.engine = () => {
+        if (links(paths).current !== TAG) return;
+        awakeFrom = fake.clock.monotonic();
+        shortWake();
+      };
+      let waited = 0;
+      fake.when.stop = () => {
+        if (links(paths).current === TAG) waited = fake.clock.monotonic() - slept - awakeFrom;
+      };
+
+      expect(await supervised(fake, paths)).toBe(0);
+
+      expect(updateOf(paths).reason).toBe(`step 4: no self-check was written; ${WORDS}`);
+      // A second in which the host slept counts as one, however much of it the host was awake for.
+      expect(waited).toBeGreaterThan(8 * MINUTE - 10_000);
+      expect(waited).toBeLessThan(8 * MINUTE + 10_000);
+    },
+  );
+
+  it("says so in update.json at once", async () => {
+    const paths = installed(freshTo(repo));
+    const fake = fakeHost(paths, repo);
+    let within: unknown;
+    fake.engine = () => {
+      fake.clock.after(2 * MINUTE, async () => {
+        expect(updateOf(paths).reason).toBe(null);
+        fake.clock.sleep(HOUR);
+        fake.clock.after(2000, async () => {
+          within = updateOf(paths);
+          writeSelfCheck(paths);
+        });
+      });
+    };
+
+    expect(await supervised(fake, paths)).toBe(0);
+
+    expect(within).toMatchObject({ step: "4", state: "running", reason: WORDS });
+    expect(updateOf(paths).reason).toBe(null);
+  });
+
+  it.each([
+    ["is not written", undefined, `step 4: no self-check was written; ${WORDS}`, false],
+    [
+      "failed for the model alone",
+      { model: false, probe: "skipped", detail: "no model answers" },
+      `step 4: the self-check failed: no model answers; ${WORDS}`,
+      true,
+    ],
+    [
+      "has a probe that failed",
+      { probe: "fail", detail: "the probe got no reply" },
+      "step 4: the self-check failed: the probe got no reply",
+      false,
+    ],
+  ])("rolls the update back when the check %s", async (_name, check, reason, modelOnly) => {
+    for (const killed of [false, true]) {
+      const paths = installed(freshTo(repo));
+      const fake = fakeHost(paths, repo);
+      fake.engine = () => {
+        if (links(paths).current !== TAG) return;
+        fake.clock.after(2 * MINUTE, async () => {
+          fake.clock.sleep(HOUR);
+          if (check) fake.clock.after(MINUTE, async () => writeSelfCheck(paths, check));
+        });
+      };
+      if (killed) {
+        // The supervisor is ended by the look that finds the sleep over, before any failure.
+        fake.killAt = (logged) => logged === WORDS;
+        await expect(supervised(fake, paths)).rejects.toBeInstanceOf(Killed);
+        fake.killAt = undefined;
+        expect(updateOf(paths)).toMatchObject({ step: "4", state: "running", reason: WORDS });
+      }
+
+      expect(await supervised(fake, paths)).toBe(0);
+
+      expect(updateOf(paths)).toMatchObject({ state: "failed", reason, modelOnly, db: "restored" });
+      expect(links(paths).current).toBe(FROM);
+    }
+  });
+
+  it("says so when 3-start fails with a sleep in one of its tries, or passes and step 4 fails", async () => {
+    for (const [faults, reason] of [
+      [["hang", new Error("refused"), new Error("refused")], `step 3-start: refused; ${WORDS}`],
+      [["hang"], `step 4: no self-check was written; ${WORDS}`],
+    ] as const) {
+      const paths = installed(freshTo(repo));
+      const fake = fakeHost(paths, repo);
+      fake.engine = () => {};
+      fake.faults.restart = [...faults];
+      let tries = 0;
+      fake.when.restart = () => {
+        if (tries++ === 0) fake.clock.after(MINUTE, async () => fake.clock.sleep(HOUR));
+      };
+
+      expect(await supervised(fake, paths)).toBe(0);
+
+      expect(updateOf(paths)).toMatchObject({ state: "failed", reason, db: "restored" });
+    }
+  });
+
+  it("counts the start of the service in step 4 for no more than its 4 minutes", async () => {
+    const paths = installed(freshTo(repo));
+    const fake = fakeHost(paths, repo);
+    fake.killAt = (logged) => logged.startsWith("step 4, waiting");
+    await expect(supervised(fake, paths)).rejects.toBeInstanceOf(Killed);
+    fake.killAt = undefined;
+    rmSync(join(paths.state, `selfcheck-${TAG}.json`));
+    fake.serviceActive = false;
+    fake.faults.start = ["hang"];
+    fake.when.start = () => {
+      fake.when = {};
+      fake.clock.after(MINUTE, async () => {
+        fake.clock.sleep(HOUR);
+        // Its own restart brings the service up, whose check takes most of what is left.
+        fake.clock.after(3 * MINUTE, async () => writeSelfCheck(paths));
+      });
+    };
+    expect(await supervised(fake, paths)).toBe(0);
+
+    expect(fake.logs).toContain(WORDS);
+    expect(updateOf(paths)).toMatchObject({ state: "checked", reason: null });
+  });
+
+  it("says so once when the supervisor then kept stopping", async () => {
+    for (const step of ["3-start", "4"] as const) {
+      const paths = installed(freshTo(repo));
+      const fake = fakeHost(paths, repo);
+      fake.killAt = (logged) => logged.startsWith("step 4, waiting");
+      await expect(supervised(fake, paths)).rejects.toBeInstanceOf(Killed);
+      fake.killAt = undefined;
+      writeUpdate(paths.state, { ...updateOf(paths), step, reason: WORDS, runs: 5 });
+
+      expect(await supervised(fake, paths)).toBe(0);
+
+      expect(updateOf(paths)).toMatchObject({
+        state: "failed",
+        reason: `step ${step}: the supervisor kept stopping; ${WORDS}`,
+      });
+    }
+  });
+
+  it("leaves the words out for a probe that failed, though no wait of step 4 read its check", async () => {
+    for (const step of ["3-start", "4"] as const) {
+      const paths = installed(freshTo(repo));
+      const fake = fakeHost(paths, repo);
+      fake.engine = () => writeSelfCheck(paths, { probe: "fail" });
+      fake.killAt = (logged) => logged.startsWith("step 4, waiting");
+      await expect(supervised(fake, paths)).rejects.toBeInstanceOf(Killed);
+      fake.killAt = undefined;
+      writeUpdate(paths.state, { ...updateOf(paths), step, reason: WORDS, runs: 5 });
+
+      expect(await supervised(fake, paths)).toBe(0);
+
+      expect(updateOf(paths)).toMatchObject({
+        state: "failed",
+        reason: `step ${step}: the supervisor kept stopping`,
+        modelOnly: false,
+      });
+    }
+  });
+});
+
 describe("a try that never returns", () => {
   it.each([
     ["clone", 10],
@@ -485,6 +684,25 @@ describe("a release directory an earlier start left", () => {
     expect(made(fake)).toEqual(["active"]);
     expect(fake.clock.monotonic()).toBeLessThan(30_000);
     expect(versionOf(release)).toBe("0.2.0");
+    expect(links(paths)).toEqual({ current: FROM, previous: TAG });
+  });
+
+  it("fails the update at once when it is the previous release and the install put it in", async () => {
+    const paths = installed(freshTo(repo));
+    const fake = fakeHost(paths, repo);
+    const release = cloned(paths, TAG);
+    // The install writes a release with `git archive`.
+    rmSync(join(release, ".git"), { recursive: true });
+    symlinkSync(release, paths.previous);
+
+    expect(await supervised(fake, paths)).toBe(0);
+
+    expect(updateOf(paths)).toMatchObject({
+      state: "failed",
+      db: "untouched",
+      reason: `step 1: releases/${TAG} is the previous release at another commit`,
+    });
+    expect(made(fake)).toEqual(["active"]);
     expect(links(paths)).toEqual({ current: FROM, previous: TAG });
   });
 

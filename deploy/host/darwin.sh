@@ -518,7 +518,7 @@ try_supervisor() {
   while loaded "$SUPERVISOR"; do
     if ((waited >= 30)); then
       unload "$SUPERVISOR"
-      fail "An update could not stop and start Bumbo: do not press Update, and send the team the last lines of $LOGS/supervisor.log."
+      fail "An update could not stop and start Bumbo, so no release will go in by itself: send the team the last lines of $LOGS/supervisor.log."
     fi
     sleep 1
     waited=$((waited + 1))

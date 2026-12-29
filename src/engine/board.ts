@@ -15,6 +15,10 @@ import type { Log } from "./activity.ts";
 import type { Clock } from "./clock.ts";
 import { queue } from "./queue.ts";
 
+/** The condition that finds the open cards that are about a release. */
+export const OPEN_RELEASE_CARDS =
+  "state = 'open' AND kind IN ('update', 'update-failed', 'needs-install')";
+
 // How far back a post is looked for that was sent before its row was written.
 const LOOK_BACK = 20;
 
@@ -64,8 +68,7 @@ export function board({ store, home, door, clock, log, todo }: BoardDeps) {
   const openReleaseCards = (): Pick<Card, "id" | "ref">[] =>
     db
       .prepare(
-        "SELECT id, channel_id, message_id FROM cards " +
-          "WHERE kind IN ('update', 'update-failed') AND state = 'open' ORDER BY id",
+        `SELECT id, channel_id, message_id FROM cards WHERE ${OPEN_RELEASE_CARDS} ORDER BY id`,
       )
       .all()
       .map((row) => ({ id: Number(row.id), ref: refOf(row) }));

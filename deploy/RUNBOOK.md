@@ -48,28 +48,28 @@ Those programs print no token; a code pasted at step 5, and all that `claude set
     You see a list of what it will delete and a question: type `remove` and press Enter.
     Then you see one numbered line per part, what is left for you to delete by hand, and last `Bumbo is off this host.`
 
-An update by tap is the one thing left, and the next release's card is its walk; a rollback on a Mac shows itself only when a release fails there.
+An update is the one thing left, and the next release is its walk; a rollback on a Mac shows itself only when a release fails there.
 
 ### When a step shows something else
 
 Send the team the step's number and its lines all the same.
 This is the way on, where there is one:
 
-| Step    | What you see                                                               | The way on                                                                                                                 |
-| ------- | -------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| 3       | The check stops at launchd                                                 | Nothing was changed; wait for a fix.                                                                                       |
-| 3       | The line on Apple's time server starts with `warn`                         | Go on; each start of Bumbo waits up to 10 minutes before its first look at what is due.                                    |
-| 3 to 6  | A line that starts with `Stopped at step`                                  | It names the command that failed; the install can be run again, and takes up where it stopped.                             |
-| 4 or 12 | macOS does not let Terminal make or delete the user                        | Allow Terminal under System Settings, Privacy & Security, Full Disk Access, and run the same command again.                |
-| 4 or 6  | The user is made, and a command run as `bumbo` or the start of Bumbo fails | `sudo ./deploy/uninstall.sh --delete-home`, and wait for a fix.                                                            |
-| 5 or 6  | The login does not finish, or Bumbo does not keep it                       | "The Claude login on a Mac does not hold" below.                                                                           |
-| 6       | launchd did not take the job                                               | Turn Bumbo's switch on under System Settings, General, Login Items & Extensions, and run `sudo ./deploy/install.sh` again. |
-| 6       | An update could not stop and start Bumbo                                   | Do not press Update; a new release comes by `sudo ./deploy/install.sh` from a clone of its tag.                            |
-| 7 or 8  | `bumbo doctor` or `bumbo service` fails, as when `sudo` refuses            | "Start and stop it by hand" below.                                                                                         |
-| 10      | No answer once the Mac is awake                                            | `sudo -iu bumbo /Users/bumbo/.local/bin/bumbo service restart`                                                             |
-| 11      | No start line                                                              | `sudo -iu bumbo /Users/bumbo/.local/bin/bumbo service start`, and wait for a fix.                                          |
-| 12      | A part is `not removed`                                                    | Run the same command again: it takes up what is left.                                                                      |
-| later   | An update by tap fails, does not end, or is rolled back                    | "When an update fails" and "An update that does not end" below.                                                            |
+| Step    | What you see                                                               | The way on                                                                                                                            |
+| ------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| 3       | The check stops at launchd                                                 | Nothing was changed; wait for a fix.                                                                                                  |
+| 3       | The line on Apple's time server starts with `warn`                         | Go on; each start of Bumbo waits up to 10 minutes before its first look at what is due.                                               |
+| 3 to 6  | A line that starts with `Stopped at step`                                  | It names the command that failed; the install can be run again, and takes up where it stopped.                                        |
+| 4 or 12 | macOS does not let Terminal make or delete the user                        | Allow Terminal under System Settings, Privacy & Security, Full Disk Access, and run the same command again.                           |
+| 4 or 6  | The user is made, and a command run as `bumbo` or the start of Bumbo fails | `sudo ./deploy/uninstall.sh --delete-home`, and wait for a fix.                                                                       |
+| 5 or 6  | The login does not finish, or Bumbo does not keep it                       | "The Claude login on a Mac does not hold" below.                                                                                      |
+| 6       | launchd did not take the job                                               | Turn Bumbo's switch on under System Settings, General, Login Items & Extensions, and run `sudo ./deploy/install.sh` again.            |
+| 6       | An update could not stop and start Bumbo                                   | No release goes in by itself; send the team the lines, and a new release comes by `sudo ./deploy/install.sh` from a clone of its tag. |
+| 7 or 8  | `bumbo doctor` or `bumbo service` fails, as when `sudo` refuses            | "Start and stop it by hand" below.                                                                                                    |
+| 10      | No answer once the Mac is awake                                            | `sudo -iu bumbo /Users/bumbo/.local/bin/bumbo service restart`                                                                        |
+| 11      | No start line                                                              | `sudo -iu bumbo /Users/bumbo/.local/bin/bumbo service start`, and wait for a fix.                                                     |
+| 12      | A part is `not removed`                                                    | Run the same command again: it takes up what is left.                                                                                 |
+| later   | An update fails, does not end, or is rolled back                           | "When an update fails" and "An update that does not end" below.                                                                       |
 
 ### What this first run is the first to show
 
@@ -291,11 +291,19 @@ sudo journalctl _UID=$(id -u bumbo) --since today
 
 ### Update
 
-A new release comes as a card in `#needs-you`: `Release <tag> is ready (commit <commit>).`, with the buttons "Update" and "Not now".
-Press Update, and the card ends as `Updated to <tag>.`, or as `Update to <tag> failed: <reason>. Still on <the old tag>.`.
-A release that fails its self-check is rolled back by itself.
+Bumbo installs each new release by itself, and there is nothing to do.
+It looks for one once the machine has been awake for ten minutes, and then every 30 minutes that it is awake.
+`#activity` says `Updating from <the old tag> to <tag>.`, and some minutes later `Updated from <the old tag> to <tag>.` with a link to what changed.
+A message that Bumbo had received but not answered when it stopped for the switch is answered afterwards.
+What you write while it is stopped is not, so write that again.
+Publishing a release is all it takes, so a release that is not to be installed is not published.
 
-When the bot is down, or for a release you declined, update from the terminal.
+Some releases do not go in by themselves, and a card in `#needs-you` says so and why.
+A release may change files that only the install may write, or Bumbo may not be able to stop and start itself on this machine.
+The card has the three commands to run, and the old release runs until you have run them, or until Bumbo finds that nothing holds the new one any more.
+The card closes itself afterwards.
+
+When the bot is down, update from the terminal.
 On a Mac:
 
 ```sh
@@ -310,39 +318,35 @@ sudo -iu bumbo /home/bumbo/.local/bin/bumbo update <tag>
 
 It looks every 5 seconds and prints the step it finds when that has changed, and exits 0 when the new release passed its self-check and 1 when the update failed.
 While another update runs, it follows that one for the same tag and refuses another tag.
+It refuses a newer release that needs the install.
 
-An update changes the release alone: it never writes the files that tell the system of Bumbo's service, and `bumbo doctor` does not compare them with the release's.
-After an update to a release that changes them, run the install again, from a fresh clone of that release's tag in a new directory:
+To go back to an older release, run the same command with its tag.
+It leaves the files that only the install writes as they are, and Bumbo does not install the release you left again by itself.
 
-```sh
-sudo ./deploy/install.sh
-```
-
-On a Mac those files are the ones in `deploy/macos/`, and the install starts Bumbo again on the new ones by itself.
-On Linux it is `deploy/bumbo.service`, and you then restart Bumbo as "Restart, stop and start" below says.
+The command cannot go back to the release that ran before the last update that went in, when the install had put that release in.
+A held release that you installed after that update does not change which one it is.
+Going back to it fails with `step 1: releases/<tag> is the previous release at another commit`, and the release that runs stays.
+The install does not go back to an older release either, so this runbook has no way back to that one: send the team what is wrong with the release that runs, and it publishes a new version.
 
 ### When an update fails
 
-The card says that it failed and why, and which release runs, which is mostly the old one.
+A card in `#needs-you` says that the update failed and why, and which release runs, which is mostly the old one.
+It comes once, and Bumbo does not try that release again by itself.
 It has the button "Try again", or "Install anyway" when only the model check failed.
-A card without a button says that the new release runs all the same: `bumbo doctor` then says what is wrong.
-On a Mac whose lid was closed during the update, Try again is all it takes: the wait for the self-check ran out while the Mac slept, and the release was rolled back whole.
+A card without a button is about a release that runs all the same, for which `bumbo doctor` says what is wrong, or about an older one that you went back to from the terminal.
+An update that failed before the new release was started, as with no network for the download, or while the Mac slept, is tried three times before the card comes, unless the new release failed its probe.
 
-When the card says that the new release did not pass its self-check, and the lid was open, the release itself is what failed.
-Send the team the card's words, and install nothing over the release that runs.
-
-When it failed for another reason, and Try again fails too, install the new release from a clone of its tag, on either system:
-
-```sh
-sudo ./deploy/install.sh
-```
-
-When the install on a Mac has said that an update could not stop and start Bumbo, do not press Update: each new release then comes by that command, from a clone of its tag.
+When the card says that no self-check was written, or that the self-check failed for the model, the network may have been away in those minutes: press the button once when it is back.
+When the card says that the disk has too few bytes free, or that the download failed, press the button once there is room or the network is back.
+When it fails again, or for another reason, send the team the card's words, and install nothing over the release that runs.
+The team then publishes a new version, and never the same tag again.
 
 ### An update that does not end
 
 An update takes some minutes.
-When its card stands still for longer, run `bumbo update` with the tag that the card names, which starts the update's supervisor again and follows it to its end.
+After an hour without a step, a message in `#needs-you` says that it has stood still.
+In quiet hours it waits for their end, and it does not come when the update has ended by then.
+Run `bumbo update` with the tag that it names, which starts the update's supervisor again and follows it to its end.
 On a Mac:
 
 ```sh
@@ -354,6 +358,11 @@ On Linux:
 ```sh
 sudo -iu bumbo /home/bumbo/.local/bin/bumbo update <tag>
 ```
+
+Bumbo cannot tell of an update that stopped while Bumbo itself was down.
+When it has been silent for an hour, run the same command with the tag of the newest release that no card says has failed: it follows the update to its end, or begins it.
+When it says that an update to another release is running, run it with that release's tag.
+Do the same when Bumbo comes and goes every few minutes, since it looks for a release only after ten minutes without a new start.
 
 The install refuses to run while an update has not ended, and runs again after it.
 

@@ -8,6 +8,7 @@ export function linuxHost(): HostSystem {
   return {
     nodeBuild: "linux-x64",
     opencodeArchive: "opencode-linux-x64.tar.gz",
+    installFiles: ["deploy/bumbo.service"],
     // The journal does.
     stampsLog: true,
     service: (programs, { releases }) => systemdService(programs, releases),

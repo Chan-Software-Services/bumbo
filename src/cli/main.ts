@@ -6,7 +6,7 @@ import { DOOR } from "../door/doors.ts";
 import type { Door, DoorAccess, DoorOptions } from "../door/port.ts";
 import { type Bumbo, startBumbo } from "../engine/bumbo.ts";
 import { type Clock, systemClock } from "../engine/clock.ts";
-import { releaseRoot } from "../engine/release.ts";
+import { compareTags, releaseRoot } from "../engine/release.ts";
 import { claudeCodeHarness } from "../harness/claude-code/claude-code.ts";
 import { opencodeHarness } from "../harness/opencode/opencode.ts";
 import type { HarnessFactory } from "../harness/port.ts";
@@ -20,7 +20,8 @@ import { openTodo } from "../todo/todo.ts";
 import { beginUpdate } from "../updater/begin.ts";
 import { followUpdate } from "../updater/follow.ts";
 import { gitHubApi } from "../updater/github.ts";
-import { limited, MANAGER_ANSWERS_IN, said } from "../updater/start.ts";
+import { hostFault, needsInstall } from "../updater/host-files.ts";
+import { limited, linked, MANAGER_ANSWERS_IN, said } from "../updater/start.ts";
 import { supervise } from "../updater/supervisor.ts";
 import { releaseRepo, systemHost } from "../updater/system.ts";
 import { readUpdate, type Update } from "../updater/update.ts";
@@ -195,6 +196,7 @@ async function starting(at: Surroundings): Promise<Bumbo> {
     current: paths.current,
     service: at.service ?? system.service(programs(groups), paths),
     github: (repo) => gitHubApi(repo, { api: at.github }),
+    host: { installFiles: system.installFiles, fault: () => hostFault(system.checks(paths)) },
     clock: at.clock,
   });
 }
@@ -297,9 +299,24 @@ async function serviceStatus(at: Surroundings): Promise<number> {
 async function update(at: Surroundings, tag: string): Promise<number> {
   const paths = pathsOf(at.root);
   if (!underWay(readUpdate(paths.state), tag)) {
+    const { checks, installFiles } = at.host ?? thisHost();
+    const fault = hostFault(checks(paths));
+    if (fault !== undefined) {
+      throw new Refused(`An update cannot be made on this host: ${fault}. Run the install again.`);
+    }
     // GitHub is asked before the lock is taken: the lock is held for no network call.
-    const commit = await gitHubApi(releaseRepo(paths), { api: at.github }).commitOf(tag);
+    const github = gitHubApi(releaseRepo(paths), { api: at.github });
+    const commit = await github.commitOf(tag);
     if (commit === undefined) throw new Refused(`No release ${tag} on GitHub.`);
+    const { current } = paths;
+    const from = linked(current);
+    // The install refuses to go back to an older release, so one is no reason to run it.
+    const newer = from !== undefined && compareTags(tag, from) > 0;
+    if (newer && (await needsInstall(github, commit, { installFiles, current }))) {
+      throw new Refused(
+        `${tag} changes files that only the install may write: clone that tag and run sudo ./deploy/install.sh there.`,
+      );
+    }
     const begun = beginUpdate(
       paths,
       { tag, commit, skipModelCheck: false },

@@ -1,6 +1,8 @@
 // What every host adapter does: each adapter's own test file calls these with a way to make it.
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { beforeEach, describe, expect, it, onTestFinished } from "vitest";
 import type { HostSystem, ServiceController } from "../../src/host/port.ts";
 
@@ -157,6 +159,26 @@ export function processContract(name: string, host: Pick<HostSystem, "commandLin
       await once(child, "close");
 
       expect(() => host.commandLinesUnder(child.pid as number)).toThrow();
+    });
+  });
+}
+
+const CHECKOUT = join(import.meta.dirname, "..", "..");
+
+/** The files of a release that only the install writes: `script` is the install's part for the host. */
+export function installContract(name: string, host: HostSystem, script: string): void {
+  describe(`the host contract, the install: ${name}`, () => {
+    it("names what the install puts on the host out of the release's tree, all of it there", () => {
+      const read = [
+        ...readFileSync(join(CHECKOUT, script), "utf8").matchAll(/HEAD:["']?([^\s"')]+)/g),
+      ].flatMap(([, path]) => (path?.startsWith("deploy/") ? [path] : []));
+
+      expect(read).not.toEqual([]);
+      const { installFiles } = host;
+      expect(
+        read.filter((path) => !installFiles.some((at) => path === at || path.startsWith(`${at}/`))),
+      ).toEqual([]);
+      expect(installFiles.filter((at) => !existsSync(join(CHECKOUT, at)))).toEqual([]);
     });
   });
 }

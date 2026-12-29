@@ -90,5 +90,7 @@ export function pinger({ store, home, door, clock }: PingerDeps) {
       }),
     /** Sends what is held, when it may be. */
     flush,
+    /** Whether it is a quiet hour now, in which a ping is held. */
+    isQuiet: () => quiet(clock.now()),
   };
 }

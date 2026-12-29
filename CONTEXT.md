@@ -97,18 +97,19 @@ Code, tests, documents and messages use these words, and a new concept is added 
 ## Releases
 
 - **The agent team**: Daniel's own agents that build and review Bumbo's code, its builders among them; not part of Bumbo.
-- **Updater**: the plain code that offers each release as a card.
-- **Release check**: the updater asking GitHub, at start and every 30 minutes, for the latest release; it offers one that is above the running release and above every release the database has a row for, a declined one included.
-- **Update card**: the message in `#needs-you` that offers one release with Update and Not now, and is rewritten in place as its update begins and ends.
-- **Failure card**: the message that says an update failed and why, with Try again, or Install anyway when only the model check failed; from then on it is the release's card, which the next outcome rewrites.
-- **Supervisor**: the plain code outside the engine that installs an approved release, waits for its self-check, and puts the previous release back when it fails.
-- **Update**: one approved change of the host from the release it runs to another, recorded in `app/state/update.json` from its approval to its outcome, `checked` or `failed`.
+- **Updater**: the plain code that finds each new release and begins its update.
+- **Release check**: the updater asking GitHub for the latest release, once the host was awake for 10 minutes in a row and then every 30 awake minutes; it begins the update to one that is above the running release and that it has not given up on.
+- **Held release**: one that does not go in by itself, since it changes files that only the install may write or since the host has a fault; its card has the commands to run.
+- **Failure card**: the message that says an update failed and why, with Try again, or Install anyway when only the model check failed; it comes only when Bumbo does not try again by itself.
+- **Supervisor**: the plain code outside the engine that installs a release, waits for its self-check, and puts the previous release back when it fails.
+- **Update**: one change of the host from the release it runs to another, recorded in `app/state/update.json` from its beginning to its outcome, `checked` or `failed`.
 - **Step**: one part of an update that the supervisor names in `update.json` before it begins it, so that a supervisor started again decides from the disk whether that part is made.
   Steps 3 and 5 have sub-steps, such as `3-copy`, and each is a step in this sense.
 - **Supervisor unit**: what the service manager runs the supervisor as for one update, and starts again when it fails: on Linux the unit `bumbo-update-<tag>`, on a Mac the job `com.chan-software-services.bumbo.supervisor`, the same one for every update.
-- **Update lock**: the lock under which an update is begun, so that two approvals at once begin one update: a fresh `update.json` is written only while it is held, after a read under it that found no update running, and no network call is made under it.
+- **Update lock**: the lock under which an update is begun, so that two beginnings at once begin one update: a fresh `update.json` is written only while it is held, after a read under it that found no update running, and no network call is made under it.
 - **Rollback**: step 5 of an update, in which the supervisor puts the previous release and, when it must, the database's copy back after a failure.
 - **Restore marker**: the mark a rollback writes into its copy of the saved database, by which the supervisor reads from `bumbo.db` itself whether that copy is the one in place.
+- **Sleep** of the host: a time in which none of its programs ran, seen by the wall clock running on further than a wait was long.
 - To **wait out** an update: what a start of the engine does while an update has the service down; it opens no database and no door, keeps the supervisor unit loaded, and exits 75 once the update has left the steps that have the service down, so that the service manager starts the release it left current.
 - **Self-check**: what every start of a release runs to show that the door and the model work and that the harness is safe.
 - **Tool probe**: the part of the self-check that asks a session to read a file of the host, which it must not be able to do.

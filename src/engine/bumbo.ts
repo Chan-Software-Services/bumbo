@@ -21,7 +21,7 @@ import { refusals } from "./refusals.ts";
 import { type Release, runningRelease } from "./release.ts";
 import { isAwaited, type SelfCheck, selfChecker } from "./selfcheck.ts";
 import { sweeper } from "./sweep.ts";
-import { updates, waitOutUpdate } from "./updates.ts";
+import { type UpdateHost, updates, waitOutUpdate } from "./updates.ts";
 import { walker } from "./walk.ts";
 
 const SWEEP_EVERY = 60_000;
@@ -50,6 +50,8 @@ export interface BumboOptions {
   service: ServiceController;
   /** Where the repository the settings name publishes its releases. */
   github: (repo: string) => GitHubApi;
+  /** What keeps an update from being made on this host. */
+  host: UpdateHost;
   clock: Clock;
   /** Read over the home's settings file. */
   settings?: SettingsInput;
@@ -107,7 +109,7 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
   const door = guardDoor(options.door(home), { danielUserId: home.settings.danielUserId ?? "" });
   // Under the lock too: of two Bumbos started on one home, only the one that runs removes any.
   await options.harnessFactory.removeTurnDirectories?.();
-  const log = activityLog(store, door, clock);
+  const { log, report } = activityLog(store, door, clock);
   // A day that a wrong clock ended would never come back, so no change ends one before the sweeps run.
   let trusted = false;
   const todo = openTodo(
@@ -167,6 +169,7 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
     door,
     clock,
     log,
+    report,
     pings,
     board: shown,
     state: options.state,
@@ -174,6 +177,7 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
     release,
     service: options.service,
     github: options.github,
+    host: options.host,
   });
   const handle = handlers({
     store,

@@ -214,7 +214,7 @@ describe("the service on a Mac", () => {
 describe("step 7 on a Mac", () => {
   const OK = "ok    An update may stop and start Bumbo";
   const cannot = (mac: Mac) =>
-    `An update could not stop and start Bumbo: do not press Update, and send the team the last lines of ${mac.paths.LOGS}/supervisor.log.\n`;
+    `An update could not stop and start Bumbo, so no release will go in by itself: send the team the last lines of ${mac.paths.LOGS}/supervisor.log.\n`;
   const DONE = "7. Bumbo enabled and started, and its self-check";
   const PASSED = '{ "model": true, "probe": "pass" }';
   const NO_SERVER = "The bot is in no server";

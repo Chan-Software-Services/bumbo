@@ -1,6 +1,7 @@
 name: release
 
-# A pushed `vX.Y.Z` tag becomes a GitHub release, which a running Bumbo's release check then offers.
+# A pushed `vX.Y.Z` tag becomes a GitHub release, which a running Bumbo then installs by itself,
+# unless it is held for the install.
 on:
   push:
     tags:

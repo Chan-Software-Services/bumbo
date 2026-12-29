@@ -91,6 +91,7 @@ async function updated() {
     err: (line) => err.push(line),
     clock: fake.clock,
     github: github.url,
+    host: { ...macosHost("arm64", false), checks: () => [] },
     // Typed at a terminal, so launchd has not started this one.
     service: counted(macosHost("arm64", false).service(launchd.programs, paths)),
   }).finally(() => {

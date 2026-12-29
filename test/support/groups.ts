@@ -1,4 +1,4 @@
-// A stand-in for the host's process groups, which notes what it is told.
+// Stand-ins for parts of the host: its process groups, which note what they are told, and its checks.
 import type { HostSystem, ProcessGroups } from "../../src/host/port.ts";
 import { thisHost } from "../../src/host/this-host.ts";
 
@@ -46,4 +46,12 @@ export function notedHost() {
     },
   };
   return { host, asked };
+}
+
+/**
+ * This host with no fault, whatever the machine is like, but for what is `given`: a command that
+ * asks for the host's checks is run on it.
+ */
+export function soundHost(given: Partial<HostSystem> = {}): HostSystem {
+  return { ...thisHost(), checks: () => [], ...given };
 }

@@ -4,7 +4,7 @@ import { delimiter, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { pathsOf } from "../../src/cli/paths.ts";
 import { linuxHost } from "../../src/host/linux/linux.ts";
-import { processContract, serviceContract } from "../contract/host.ts";
+import { installContract, processContract, serviceContract } from "../contract/host.ts";
 import { fakeSystemd } from "../support/fake-systemd.ts";
 import { emptyDir } from "../support/home.ts";
 
@@ -31,6 +31,8 @@ serviceContract("Linux", () => {
 });
 
 processContract("Linux", linuxHost());
+
+installContract("Linux", linuxHost(), "deploy/host/linux.sh");
 
 /** The controller over made-up programs, which answer with `says` and record what they are asked. */
 function controller(says: (command: string, args: string[]) => string = () => "") {
