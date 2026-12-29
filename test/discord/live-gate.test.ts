@@ -90,7 +90,7 @@ describe("the live contract run", () => {
   it("runs the door contract by `npm run test:live-discord`, and leaves nothing behind", async () => {
     const { status, output } = await vitest("--mode", "live-discord");
 
-    expect(output).toMatch(/Tests\s+14 passed \(14\)/);
+    expect(output).toMatch(/Tests\s+15 passed \(15\)/);
     expect(status).toBe(0);
     expect(discord.connections).toBe(1);
     expect(left()).toEqual({ messages: [], threads: [], commands: 0 });
@@ -107,7 +107,7 @@ describe("the live contract run", () => {
 
     const { status, output } = await vitest("--mode", "live-discord");
 
-    expect(output).toMatch(/Tests\s+14 passed \(14\)/);
+    expect(output).toMatch(/Tests\s+15 passed \(15\)/);
     expect(status).toBe(0);
     expect(left()).toEqual({ messages: [], threads: [], commands: 0 });
   });
