@@ -323,6 +323,10 @@ It refuses a newer release that needs the install.
 To go back to an older release, run the same command with its tag.
 It leaves the files that only the install writes as they are, and Bumbo does not install the release you left again by itself.
 
+The command cannot go back to the release just before when the install put that one in, as after the first update that follows an install.
+The update then fails with `step 1: releases/<tag> is the previous release at another commit`, and the release that runs stays.
+The install does not go back to an older release either, so this runbook has no way back to that one: send the team what is wrong with the release that runs, and it publishes a new version.
+
 ### When an update fails
 
 A card in `#needs-you` says that the update failed and why, and which release runs, which is mostly the old one.
@@ -332,6 +336,7 @@ A card without a button is about a release that runs all the same, for which `bu
 An update that failed before the new release was started, as with no network for the download, or while the Mac slept, is tried three times before the card comes.
 
 When the card says that no self-check was written, or that the self-check failed for the model, the network may have been away in those minutes: press the button once when it is back.
+When the card says that the disk has too few bytes free, or that the download failed, press the button once there is room or the network is back.
 When it fails again, or for another reason, send the team the card's words, and install nothing over the release that runs.
 The team then publishes a new version, and never the same tag again.
 
@@ -339,6 +344,7 @@ The team then publishes a new version, and never the same tag again.
 
 An update takes some minutes.
 After an hour without a step, a message in `#needs-you` says that it has stood still.
+In quiet hours it waits for their end, and it does not come when the update has ended by then.
 Run `bumbo update` with the tag that it names, which starts the update's supervisor again and follows it to its end.
 On a Mac:
 
