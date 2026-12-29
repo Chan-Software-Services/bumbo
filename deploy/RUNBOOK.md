@@ -293,12 +293,13 @@ sudo journalctl _UID=$(id -u bumbo) --since today
 Bumbo installs each new release by itself, and there is nothing to do.
 It looks for one once the machine has been awake for ten minutes, and then every 30 minutes that it is awake.
 `#activity` says `Updating from <the old tag> to <tag>.`, and some minutes later `Updated from <the old tag> to <tag>.` with a link to what changed.
-What you write to Bumbo in between is answered afterwards.
+A message that Bumbo had received but not answered when it stopped for the switch is answered afterwards.
+What you write while it is stopped is not, so write that again.
 Publishing a release is all it takes, so a release that is not to be installed is not published.
 
 Some releases do not go in by themselves, and a card in `#needs-you` says so and why.
 A release may change files that only the install may write, or Bumbo may not be able to stop and start itself on this machine.
-The card has the three commands to run, and the old release runs until you have run them.
+The card has the three commands to run, and the old release runs until you have run them, or until Bumbo finds that nothing holds the new one any more.
 The card closes itself afterwards.
 
 When the bot is down, update from the terminal.

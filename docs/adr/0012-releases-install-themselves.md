@@ -21,10 +21,10 @@ A host may sleep at any time, and a Mac with its lid closed wakes for moments on
 - The engine looks for a newer release while the host is awake, and begins its update by itself.
 - A supervisor, a separate process outside the engine, installs it beside the running one, copies the database, switches, and waits for the new release's self-check.
   When the check fails or does not come, it puts the previous release and database back by itself.
-- A sleep of the host is no failure of a release: the supervisor counts awake minutes only, and an update that failed over a sleep is begun again.
+- A sleep of the host is no failure of a release: the supervisor's wait for the self-check counts awake minutes only, and an update that failed over a sleep is begun again, unless the new release failed its probe.
 - An update that failed before the new release ran, or over a sleep, is begun again by itself, three times in all.
   A release that ran and failed with the host awake is not, and Daniel gets one card that says why, with Try again, or Install anyway when only the model's check failed.
-- A release that changes what only the install may write does not go in by itself, nor does any on a host that is not as the install leaves it.
+- A release that changes what only the install may write does not go in by itself, nor does any on a host where Bumbo's service, or its right to start and stop it, is not as the install leaves it.
   Daniel gets one card with the commands.
   Bumbo's user is given no right to write those files, which would make it root (0011).
 - `bumbo update <tag>` in a terminal is the fallback when Bumbo is down.
@@ -41,4 +41,4 @@ A host may sleep at any time, and a Mac with its lid closed wakes for moments on
 - An update that stands still while Bumbo is down is told to nobody.
 - A change to what the install writes costs Daniel a step at the host, so it is made only when it must be.
 - The first meeting of a change with the real Discord is a release Daniel approved, where 0008 says one they tap.
-- The harness versions are part of a release, and their own updating is off.
+- The harness versions are part of a release, and Claude Code's own updating is off.
