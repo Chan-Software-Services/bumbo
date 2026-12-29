@@ -360,8 +360,9 @@ export function updates(deps: UpdatesDeps) {
   }
 
   /**
-   * Whether the release's last failure was never told, so that `tries` does not count it: another
-   * update replaced it in `update.json` first, and it may have been one that is not tried again.
+   * Whether the release's last failure was never told, so that `tries` does not count it: an update
+   * to another release replaced it in `update.json` first, and it may have been one that is not
+   * tried again.
    */
   function failedUncounted(tag: string): boolean {
     const row = rowOf(tag);
@@ -513,9 +514,23 @@ export function updates(deps: UpdatesDeps) {
       row.reason !== update.reason ||
       row.update_id !== update.updateId
     ) {
+      // A failure that was never told and that this update replaces may have been one that is not
+      // tried again, so the release is given up on.
       db.prepare(
-        "UPDATE releases SET commit_sha = ?, state = ?, reason = ?, update_id = ?, at = ? WHERE tag = ?",
-      ).run(update.commit, is, update.reason, update.updateId, stamp(), update.tag);
+        `UPDATE releases SET commit_sha = ?, state = ?, reason = ?, update_id = ?, at = ?,
+           tries = CASE WHEN state = 'failed' AND update_id IS NOT ?
+             AND reported_update_id IS NOT update_id THEN ? ELSE tries END
+         WHERE tag = ?`,
+      ).run(
+        update.commit,
+        is,
+        update.reason,
+        update.updateId,
+        stamp(),
+        update.updateId,
+        GIVEN_UP,
+        update.tag,
+      );
     }
     return rowOf(update.tag) as ReleaseRow;
   }
