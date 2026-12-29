@@ -41,6 +41,11 @@ export interface Message {
    * links out. An adapter does not read this.
    */
   untrusted?: boolean;
+  /**
+   * A message that this one points to. The adapter writes the link at the text's end, past the
+   * outbound guard, which would take it out of an untrusted text.
+   */
+  link?: MessageRef;
 }
 
 export interface Modal {
@@ -82,10 +87,14 @@ export type DoorEvent =
       userId: string;
       /** Its `channelId` is the thread the message is in, or `#chat` for a top-level one. */
       ref: MessageRef;
+      /** When it was written, by the door's clock. */
+      at: Date;
       text: string;
       /** In `#chat` itself, not in a thread. */
       topLevel: boolean;
     }
+  /** The door is back after a time whose messages it will not hand on: `writtenSince` has them. */
+  | { kind: "gap" }
   | {
       kind: "command";
       userId: string;
@@ -127,6 +136,25 @@ export interface OwnPost {
   threadId?: string;
 }
 
+/** A message that is in the door's history, from anyone. */
+export interface Written {
+  ref: MessageRef;
+  /** When it was written, by the door's clock. */
+  at: Date;
+  userId: string;
+  text: string;
+  /** Whether it was changed after it was posted. */
+  edited: boolean;
+  /** In `#chat` itself, not in a thread. */
+  topLevel: boolean;
+  /** Whether Bumbo wrote it. */
+  own: boolean;
+  /** The thread that is on it, if it has one. */
+  threadId?: string;
+  /** Whether it is in a thread that Bumbo opened. */
+  ours: boolean;
+}
+
 /** What `edit` throws when the door no longer has the message: it, or its channel, was deleted. */
 export class MessageGone extends Error {}
 
@@ -147,20 +175,32 @@ export interface DoorTraits {
 
 export interface Door {
   readonly traits: DoorTraits;
-  /** Logs in and hands every event from then on to `onEvent`. */
+  /**
+   * Logs in and hands every event from then on to `onEvent`. What was written before it, or while
+   * the connection was gone for good, comes only from `writtenSince`: a `gap` says when to ask.
+   */
   connect(onEvent: (event: DoorEvent) => Promise<void>): Promise<void>;
   close(): Promise<void>;
   post(channel: ChannelName, message: Message): Promise<MessageRef>;
   edit(ref: MessageRef, message: Message): Promise<void>;
   /** Whether a message is still there. Rejects when the door cannot be asked. */
   has(ref: MessageRef): Promise<boolean>;
-  /** Opens a thread on a message and returns the thread's id. */
+  /**
+   * Opens a thread on a message and returns the thread's id: that of the thread it has, when it has
+   * one already.
+   */
   startThread(ref: MessageRef, name: string): Promise<string>;
   reply(threadId: string, message: Message): Promise<MessageRef>;
   /** Shows the typing indicator for as long as the door's `typingLasts`. */
   typing(threadId: string): Promise<void>;
   /** Bumbo's own latest posts in a channel, newest first. */
   recentOwnPosts(channel: ChannelName, limit: number): Promise<OwnPost[]>;
+  /**
+   * All that is written at `since` or later in `#chat` and in the threads of the four channels,
+   * archived public ones too, oldest first. Bumbo's own posts are among it only in threads. It rejects
+   * when any part of it cannot be read, so that a part is never taken for the whole.
+   */
+  writtenSince(since: Date): Promise<Written[]>;
   registerCommands(commands: CommandSpec[]): Promise<void>;
 }
 

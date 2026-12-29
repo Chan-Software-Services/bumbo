@@ -21,6 +21,12 @@ interface Waiting {
 /** Replaces a job's payload in the store, with how far it has come. */
 export type Keep = (payload: unknown) => void;
 
+/** A job that is in the store and does not run yet. */
+export interface Queued {
+  id: number;
+  job: Job;
+}
+
 /** A job the engine had not ended when it last stopped. */
 export interface LeftJob {
   /** As the job last kept it. */
@@ -64,35 +70,50 @@ export function jobQueue(store: Store, clock: Clock, atOnce: () => number) {
     }
   }
 
+  /** Stores a job, for `run` to run. Safe inside a transaction, which is what it is apart for. */
+  function put(job: Job): Queued {
+    const { lastInsertRowid } = db
+      .prepare(
+        "INSERT INTO jobs (kind, priority, payload, state, enqueued_at) VALUES (?, ?, ?, 'queued', ?)",
+      )
+      .run(job.kind, job.priority, JSON.stringify(job.payload), now());
+    return { id: Number(lastInsertRowid), job };
+  }
+
+  /**
+   * Runs `work` when the turn of its job comes, and ends as it ends. What `work` keeps is the payload
+   * a start after a crash is given.
+   */
+  function run({ id, job }: Queued, work: (keep: Keep) => Promise<void>): Promise<void> {
+    // After a stop the job is left in the store for the next start.
+    if (stopped) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      const start = async () => {
+        try {
+          started.run(now(), id);
+          await work((payload) => kept.run(JSON.stringify(payload), id));
+          ended.run("done", now(), null, id);
+          resolve();
+        } catch (error) {
+          ended.run("failed", now(), (error as Error).message, id);
+          reject(error);
+        }
+      };
+      waiting.push({ job, start, leave: resolve });
+      startNext();
+    });
+  }
+
   return {
-    /**
-     * Runs `work` when its turn comes, and ends as it ends. What `work` keeps is the payload a start
-     * after a crash is given.
-     */
-    add(job: Job, work: (keep: Keep) => Promise<void>): Promise<void> {
-      const { lastInsertRowid: id } = db
-        .prepare(
-          "INSERT INTO jobs (kind, priority, payload, state, enqueued_at) VALUES (?, ?, ?, 'queued', ?)",
-        )
-        .run(job.kind, job.priority, JSON.stringify(job.payload), now());
-      // After a stop the job is left in the store for the next start.
-      if (stopped) return Promise.resolve();
-      return new Promise((resolve, reject) => {
-        const start = async () => {
-          try {
-            started.run(now(), id);
-            await work((payload) => kept.run(JSON.stringify(payload), id));
-            ended.run("done", now(), null, id);
-            resolve();
-          } catch (error) {
-            ended.run("failed", now(), (error as Error).message, id);
-            reject(error);
-          }
-        };
-        waiting.push({ job, start, leave: resolve });
-        startNext();
-      });
-    },
+    put,
+    run,
+
+    /** Stores a job and runs it. */
+    add: (job: Job, work: (keep: Keep) => Promise<void>): Promise<void> => run(put(job), work),
+
+    /** The payloads of the jobs of `kind` that `takeLeft` would give. */
+    left: (kind: string): unknown[] =>
+      left.filter((row) => row.kind === kind).map((row) => JSON.parse(String(row.payload))),
 
     /**
      * The jobs of `kind` that the engine left undone when it last stopped, in the order they came.

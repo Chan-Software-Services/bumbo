@@ -10,14 +10,15 @@ import {
   Events,
   GatewayIntentBits,
   type Guild,
+  type Message as Heard,
   type Interaction,
   InteractionResponseType,
   MessageFlags,
   MessageType,
   RESTJSONErrorCodes,
   Routes,
+  SnowflakeUtil,
   ThreadAutoArchiveDuration,
-  type Message as Written,
 } from "discord.js";
 import type { Settings } from "../../home/settings.ts";
 import {
@@ -29,6 +30,7 @@ import {
   type MessageRef,
   type ModalRespond,
   type OwnPost,
+  type Written,
 } from "../port.ts";
 import { TRAITS } from "./traits.ts";
 import { commandBody, messageBody, modalBody, pings } from "./wire.ts";
@@ -59,9 +61,10 @@ export interface DiscordDoorOptions {
 
 type Unanswered<E> = E extends unknown ? Omit<E, "respond"> : never;
 
-/** An event to raise: a message whole, anything else without its `respond`, which the door makes. */
+/** An event to raise: a message or a gap whole, anything else without its `respond`, which the door makes. */
 export type Raisable =
-  Extract<DoorEvent, { kind: "message" }> | Unanswered<Extract<DoorEvent, { respond: unknown }>>;
+  | Extract<DoorEvent, { kind: "message" | "gap" }>
+  | Unanswered<Extract<DoorEvent, { respond: unknown }>>;
 
 /** One use of a raised event's `respond`. */
 export interface Use {
@@ -213,12 +216,21 @@ function heard(interaction: Interaction): DoorEvent | undefined {
   return undefined;
 }
 
+/** When Discord made what has this id: the id itself tells it. */
+const timeOf = (id: string): Date => new Date(SnowflakeUtil.timestampFrom(id));
+
+/** Whether someone wrote it: Discord keeps its notes of a thread started or a message pinned beside it. */
+const isWriting = (type: MessageType): boolean =>
+  type === MessageType.Default || type === MessageType.Reply;
+
 // What someone wrote, when it is in `#chat` itself or in a thread on one of the four channels.
-// The bot hears its own posts too, and Discord's notes of a thread started or a message pinned:
-// none of those is anyone writing to Bumbo.
-function written(message: Written, channels: Record<ChannelName, string>): DoorEvent | undefined {
+// The bot hears its own posts too, and those are not anyone writing to Bumbo.
+function heardMessage(
+  message: Heard,
+  channels: Record<ChannelName, string>,
+): DoorEvent | undefined {
   if (message.author.id === message.client.user.id) return undefined;
-  if (message.type !== MessageType.Default && message.type !== MessageType.Reply) return undefined;
+  if (!isWriting(message.type)) return undefined;
   const { channel } = message;
   const topLevel = !channel.isThread();
   const here = topLevel ? channel.id === channels.chat : isOneOf(channels, channel.parentId);
@@ -227,6 +239,7 @@ function written(message: Written, channels: Record<ChannelName, string>): DoorE
     kind: "message",
     userId: message.author.id,
     ref: { channelId: channel.id, messageId: message.id },
+    at: timeOf(message.id),
     text: message.content,
     topLevel,
   };
@@ -238,10 +251,13 @@ const isOneOf = (channels: Record<ChannelName, string>, id: string | null) =>
 /** Discord's codes for a message that is not there, and for the channel it was in. */
 const GONE: unknown[] = [RESTJSONErrorCodes.UnknownMessage, RESTJSONErrorCodes.UnknownChannel];
 
+/** Discord's code for a message that has a thread already. */
+const THREAD_THERE = RESTJSONErrorCodes.ThreadAlreadyCreatedForMessage;
+
 const isGone = (error: unknown): error is DiscordAPIError =>
   error instanceof DiscordAPIError && GONE.includes(error.code);
 
-/** How many messages Discord lists at once, at most. */
+/** How many messages, or archived threads, Discord lists at once, at most. */
 const PAGE = 100;
 
 /** A message as Discord lists it, as far as the door reads it. */
@@ -250,7 +266,17 @@ interface Listed {
   type: MessageType;
   author: { id: string };
   content: string;
+  edited_timestamp: string | null;
   thread?: { id: string };
+}
+
+/** A thread as Discord lists it, as far as the door reads it. */
+interface ListedThread {
+  id: string;
+  parent_id?: string | null;
+  owner_id?: string;
+  last_message_id?: string | null;
+  thread_metadata?: { archive_timestamp: string };
 }
 
 export function discordDoor(options: DiscordDoorOptions): DiscordDoor {
@@ -278,8 +304,9 @@ export function discordDoor(options: DiscordDoorOptions): DiscordDoor {
   }
 
   async function send(channelId: string, message: Message): Promise<MessageRef> {
-    const sent = (await now().client.rest.post(Routes.channelMessages(channelId), {
-      body: messageBody(message),
+    const { client, guildId } = now();
+    const sent = (await client.rest.post(Routes.channelMessages(channelId), {
+      body: messageBody(message, guildId),
     })) as { id: string };
     return { channelId, messageId: sent.id };
   }
@@ -289,6 +316,65 @@ export function discordDoor(options: DiscordDoorOptions): DiscordDoor {
     now().client.rest.get(Routes.channelMessages(channelId), {
       query: new URLSearchParams({ limit: `${PAGE}`, ...(before && { before }) }),
     }) as Promise<Listed[]>;
+
+  // The active threads on the four channels, and the archived public ones in which anything may
+  // have been written at `since` or later.
+  // Archiving a thread stamps the time on it, so that those archived before `since` hold nothing.
+  async function threadsSince(since: Date): Promise<ListedThread[]> {
+    const { client, guildId, channels } = now();
+    const { threads: active } = (await client.rest.get(Routes.guildActiveThreads(guildId))) as {
+      threads: ListedThread[];
+    };
+    const found = new Map(
+      active
+        .filter(({ parent_id }) => isOneOf(channels, parent_id ?? null))
+        .map((thread) => [thread.id, thread]),
+    );
+    for (const channelId of Object.values(channels)) {
+      for (let before: string | undefined, more = true; more; ) {
+        const listed = (await client.rest.get(Routes.channelThreads(channelId, "public"), {
+          query: new URLSearchParams({ limit: `${PAGE}`, ...(before && { before }) }),
+        })) as { threads: ListedThread[]; has_more: boolean };
+        for (const thread of listed.threads) found.set(thread.id, thread);
+        before = listed.threads.at(-1)?.thread_metadata?.archive_timestamp;
+        more = listed.has_more && before !== undefined && new Date(before) >= since;
+      }
+    }
+    return [...found.values()].filter(
+      ({ last_message_id }) => !last_message_id || timeOf(last_message_id) >= since,
+    );
+  }
+
+  // What was written in a channel or a thread at `since` or later.
+  async function writtenIn(
+    channelId: string,
+    since: Date,
+    where: Pick<Written, "topLevel" | "ours">,
+  ): Promise<Written[]> {
+    const { client } = now();
+    const found: Written[] = [];
+    let before: string | undefined;
+    for (;;) {
+      const listed = await page(channelId, before);
+      for (const { id, type, author, content, edited_timestamp, thread } of listed) {
+        const at = timeOf(id);
+        if (at < since) return found;
+        if (!isWriting(type)) continue;
+        found.push({
+          ref: { channelId, messageId: id },
+          at,
+          userId: author.id,
+          text: content,
+          edited: edited_timestamp !== null,
+          own: author.id === client.user.id,
+          ...where,
+          ...(thread && { threadId: thread.id }),
+        });
+      }
+      before = listed.at(-1)?.id;
+      if (listed.length < PAGE) return found;
+    }
+  }
 
   return {
     traits: TRAITS,
@@ -319,9 +405,28 @@ export function discordDoor(options: DiscordDoorOptions): DiscordDoor {
         );
       };
       client.on(Events.InteractionCreate, (interaction) => hand(heard(interaction)));
-      // A message that arrives before the start is over finds no listener, and is let go.
+      // The messages that arrive while the connection is on its way back. They wait for Discord to
+      // say whether it replays the gap, so that none is handed on before word of one that is lost.
+      let waiting: DoorEvent[] | undefined;
+      const backAgain = (first: DoorEvent[]) => {
+        const held = waiting ?? [];
+        waiting = undefined;
+        for (const event of [...first, ...held]) hand(event);
+      };
+      client.on(Events.ShardReconnecting, () => {
+        if (connected) waiting ??= [];
+      });
+      client.on(Events.ShardResume, () => backAgain([]));
+      // The first login comes here too, before the start is over: its gap is the caller's to ask for.
+      client.on(Events.ShardReady, () => {
+        if (connected) backAgain([{ kind: "gap" }]);
+      });
+      // A message that arrives before the start is over is let go: it is in the gap that the caller
+      // asks for.
       client.on(Events.MessageCreate, (message) => {
-        if (connected) hand(written(message, connected.channels));
+        const event = connected && heardMessage(message, connected.channels);
+        if (event && waiting) waiting.push(event);
+        else hand(event);
       });
       const ready = new Promise<Client<true>>((resolve) =>
         client.once(Events.ClientReady, resolve),
@@ -355,9 +460,10 @@ export function discordDoor(options: DiscordDoorOptions): DiscordDoor {
       return send(now().channels[channel], message);
     },
     async edit({ channelId, messageId }, message) {
+      const { client, guildId } = now();
       try {
-        await now().client.rest.patch(Routes.channelMessage(channelId, messageId), {
-          body: messageBody(message),
+        await client.rest.patch(Routes.channelMessage(channelId, messageId), {
+          body: messageBody(message, guildId),
         });
       } catch (error) {
         if (!isGone(error)) throw error;
@@ -374,10 +480,16 @@ export function discordDoor(options: DiscordDoorOptions): DiscordDoor {
       }
     },
     async startThread({ channelId, messageId }, name) {
-      const thread = (await now().client.rest.post(Routes.threads(channelId, messageId), {
-        body: { name, auto_archive_duration: ThreadAutoArchiveDuration.OneDay },
-      })) as { id: string };
-      return thread.id;
+      try {
+        const thread = (await now().client.rest.post(Routes.threads(channelId, messageId), {
+          body: { name, auto_archive_duration: ThreadAutoArchiveDuration.OneDay },
+        })) as { id: string };
+        return thread.id;
+      } catch (error) {
+        // The thread on a message has the message's own id.
+        if (error instanceof DiscordAPIError && error.code === THREAD_THERE) return messageId;
+        throw error;
+      }
     },
     reply: send,
     async typing(threadId) {
@@ -401,6 +513,21 @@ export function discordDoor(options: DiscordDoorOptions): DiscordDoor {
       }
       return own.slice(0, limit);
     },
+    async writtenSince(since) {
+      const { client, channels } = now();
+      const found = await writtenIn(channels.chat, since, { topLevel: true, ours: false });
+      const written = found.filter(({ own }) => !own);
+      for (const { id, owner_id } of await threadsSince(since)) {
+        try {
+          const ours = owner_id === client.user.id;
+          written.push(...(await writtenIn(id, since, { topLevel: false, ours })));
+        } catch (error) {
+          // A thread that was deleted since it was listed has nothing to answer.
+          if (!isGone(error)) throw error;
+        }
+      }
+      return written.sort((a, b) => Number(BigInt(a.ref.messageId) - BigInt(b.ref.messageId)));
+    },
     async registerCommands(commands) {
       const { client, guildId } = now();
       await client.rest.put(Routes.applicationGuildCommands(client.application.id, guildId), {
@@ -410,7 +537,8 @@ export function discordDoor(options: DiscordDoorOptions): DiscordDoor {
     async raise(event) {
       const uses: Use[] = [];
       const respond = recording(uses);
-      await now().onEvent(event.kind === "message" ? event : ({ ...event, respond } as DoorEvent));
+      const whole = event.kind === "message" || event.kind === "gap";
+      await now().onEvent(whole ? event : ({ ...event, respond } as DoorEvent));
       return { uses };
     },
   };

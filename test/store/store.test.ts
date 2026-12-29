@@ -73,7 +73,7 @@ describe("a database of an older schema", () => {
       briefs: before.briefs.map((brief) => ({ ...brief, gone_at: null })),
       releases: before.releases.map((release) => ({ ...release, tries: null })),
     });
-    expect(store.meta.get("schema_version")).toBe("4");
+    expect(store.meta.get("schema_version")).toBe("5");
     store.close();
   });
 
@@ -87,7 +87,7 @@ describe("a database of an older schema", () => {
       briefs: before.briefs,
       releases: before.releases.map((release) => ({ ...release, tries: null })),
     });
-    expect(store.meta.get("schema_version")).toBe("4");
+    expect(store.meta.get("schema_version")).toBe("5");
     store.close();
   });
 
@@ -100,7 +100,22 @@ describe("a database of an older schema", () => {
       ...before,
       releases: before.releases.map((release) => ({ ...release, tries: null })),
     });
-    expect(store.meta.get("schema_version")).toBe("4");
+    expect(store.meta.get("schema_version")).toBe("5");
+    store.close();
+  });
+
+  it("of the fourth opens with its rows as they were", () => {
+    const { home, before } = oldHome([
+      "001-slice-1",
+      "002-owed-edits",
+      "003-gone-cards",
+      "004-update-tries",
+    ]);
+
+    const store = openStore(home);
+
+    expect(rows(store.db)).toEqual(before);
+    expect(store.meta.get("schema_version")).toBe("5");
     store.close();
   });
 });
@@ -117,7 +132,7 @@ describe("a release on a newer release's database", () => {
     const store = openStore(home);
 
     expect(log.mock.calls).toEqual([
-      ["Database schema 99 is newer than this release's 4; running without migrating."],
+      ["Database schema 99 is newer than this release's 5; running without migrating."],
     ]);
     const version = store.db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get();
     expect(version?.value).toBe("99");

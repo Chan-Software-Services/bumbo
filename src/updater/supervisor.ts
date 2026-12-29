@@ -5,6 +5,7 @@ import { existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync } f
 import { join } from "node:path";
 import type { Paths } from "../cli/paths.ts";
 import { overslept } from "../engine/awake.ts";
+import { archivedCommit } from "../engine/release.ts";
 import { point } from "../host/link.ts";
 import type { Host } from "./port.ts";
 import { rollBack, undoneOf } from "./rollback.ts";
@@ -48,7 +49,9 @@ async function clone(start: Start): Promise<void> {
   const release = releaseOf(start, tag);
   const partial = `${release}.partial`;
   if (existsSync(release)) {
-    if (source.head(release) === commit) return;
+    // A release the install made is no clone, and tells the start of its commit's name.
+    const at = source.head(release) ?? archivedCommit(release);
+    if (at !== undefined && commit.startsWith(at)) return;
     // A release that runs, or that the rollback puts back, is never removed.
     for (const link of ["current", "previous"] as const) {
       if (linked(start.paths[link]) !== tag) continue;

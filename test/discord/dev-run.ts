@@ -96,6 +96,7 @@ export function liveServer(live: LiveDoor): Server {
         kind: "message",
         userId: MADE_UP_DANIEL,
         ref,
+        at: new Date(),
         text,
         topLevel: true,
       });

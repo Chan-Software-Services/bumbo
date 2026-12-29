@@ -37,6 +37,7 @@ export function guardDoor(door: Door, { danielUserId }: Omit<GuardOptions, "trai
   const guardEvent = (event: DoorEvent): DoorEvent => {
     switch (event.kind) {
       case "message":
+      case "gap":
         return event;
       case "command":
       case "button":
@@ -58,6 +59,7 @@ export function guardDoor(door: Door, { danielUserId }: Omit<GuardOptions, "trai
     reply: (threadId, message) => send(message, (piece) => door.reply(threadId, piece)),
     typing: (threadId) => door.typing(threadId),
     recentOwnPosts: (channel, limit) => door.recentOwnPosts(channel, limit),
+    writtenSince: (since) => door.writtenSince(since),
     registerCommands: (commands) => door.registerCommands(commands),
   };
 }

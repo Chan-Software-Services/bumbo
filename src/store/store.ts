@@ -53,6 +53,19 @@ function migrations(): string[] {
     .map((name) => readFileSync(new URL(name, MIGRATIONS), "utf8"));
 }
 
+/** Runs `work` with all that it writes stored, or none of it when it throws. */
+export function transaction<T>(db: DatabaseSync, work: () => T): T {
+  db.exec("BEGIN");
+  try {
+    const result = work();
+    db.exec("COMMIT");
+    return result;
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
 function migrate(db: DatabaseSync): void {
   const all = migrations();
   // A write transaction even with nothing to apply: it is what takes the lock.

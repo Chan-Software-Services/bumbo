@@ -58,14 +58,21 @@ async function connected(first: (server: FakeServer) => void = () => {}) {
       channelId: server.channels.needsYou,
     },
     /** The next event, of the kind the test expects. */
-    async next<K extends DoorEvent["kind"]>(kind: K): Promise<Extract<DoorEvent, { kind: K }>> {
-      await vi.waitFor(() => expect(events).not.toEqual([]));
+    async next<K extends DoorEvent["kind"]>(
+      kind: K,
+      timeout = 1000,
+    ): Promise<Extract<DoorEvent, { kind: K }>> {
+      await vi.waitFor(() => expect(events).not.toEqual([]), { timeout });
       const event = events.shift();
       if (event?.kind !== kind) throw new Error(`A ${event?.kind} event arrived, not a ${kind}`);
       return event as Extract<DoorEvent, { kind: K }>;
     },
   };
 }
+
+/** When a message was written, as Discord has it. */
+const writtenAt = (channelId: string, id: string) =>
+  new Date(discord.messages(channelId).find((each) => each.id === id)?.timestamp ?? "");
 
 /** What the door sent in answer to interactions: these requests alone carry no token of the bot's. */
 const answers = () =>
@@ -283,6 +290,7 @@ describe("what someone writes in Discord", () => {
       kind: "message",
       userId: discord.someone.id,
       ref: { channelId: server.channels.chat, messageId: id },
+      at: writtenAt(server.channels.chat, id),
       text: "[test] Add buy twine",
       topLevel: true,
     });
@@ -301,6 +309,7 @@ describe("what someone writes in Discord", () => {
       kind: "message",
       userId: discord.someone.id,
       ref: { channelId: threadId, messageId: id },
+      at: writtenAt(threadId, id),
       text: "[test] Drop 22",
       topLevel: false,
     });
@@ -320,6 +329,7 @@ describe("what someone writes in Discord", () => {
       kind: "message",
       userId: discord.someone.id,
       ref: { channelId: threadId, messageId: id },
+      at: writtenAt(threadId, id),
       text: "[test] On Friday",
       topLevel: false,
     });
@@ -341,6 +351,177 @@ describe("what someone writes in Discord", () => {
     const id = discord.say(server.channels.chat, "[test] The one that counts", { by });
 
     expect((await next("message")).ref.messageId).toBe(id);
+  });
+});
+
+describe("what was written while the Discord door did not listen", () => {
+  const SINCE = new Date("2026-11-02T08:00:00Z");
+  const BEFORE = "2026-11-02T07:00:00.000Z";
+  const texts = async (door: ReturnType<typeof discordDoor>, since = SINCE) =>
+    (await door.writtenSince(since)).map(({ text }) => text);
+
+  it("lists what was written in #chat and in the threads, oldest first, each with what it is", async () => {
+    const by = discord.someone;
+    const { door, server } = await connected();
+    const { chat, brief } = server.channels;
+    discord.say(chat, "[test] Before the time asked for", { by, at: BEFORE });
+    const own = discord.say(brief, "[test] Today");
+    const theirs = discord.say(chat, "[test] Add buy twine", { by });
+    const ours = discord.thread(brief, own);
+    const drop = discord.say(ours, "[test] Drop 22", { by });
+    const answer = discord.say(ours, "[test] Dropped.");
+    discord.say(chat, "[test] A post of Bumbo's");
+    discord.say(chat, "", { by, type: 6 });
+    const thread = discord.thread(chat, theirs, { by });
+    const friday = discord.say(thread, "[test] On Friday", { by });
+
+    expect(await door.writtenSince(SINCE)).toEqual([
+      {
+        ref: { channelId: chat, messageId: theirs },
+        at: writtenAt(chat, theirs),
+        userId: by.id,
+        text: "[test] Add buy twine",
+        edited: false,
+        topLevel: true,
+        own: false,
+        threadId: thread,
+        ours: false,
+      },
+      {
+        ref: { channelId: ours, messageId: drop },
+        at: writtenAt(ours, drop),
+        userId: by.id,
+        text: "[test] Drop 22",
+        edited: false,
+        topLevel: false,
+        own: false,
+        ours: true,
+      },
+      {
+        ref: { channelId: ours, messageId: answer },
+        at: writtenAt(ours, answer),
+        userId: expect.any(String),
+        text: "[test] Dropped.",
+        edited: false,
+        topLevel: false,
+        own: true,
+        ours: true,
+      },
+      {
+        ref: { channelId: thread, messageId: friday },
+        at: writtenAt(thread, friday),
+        userId: by.id,
+        text: "[test] On Friday",
+        edited: false,
+        topLevel: false,
+        own: false,
+        ours: false,
+      },
+    ]);
+  });
+
+  it("reads past the hundred messages that Discord lists at once, in #chat and in a thread", async () => {
+    const by = discord.someone;
+    const { door, server } = await connected();
+    const { chat } = server.channels;
+    const many = Array.from({ length: 230 }, (_, i) => `[test] Note ${i}`);
+    for (const text of many) discord.say(chat, text, { by });
+    const thread = discord.thread(chat, discord.say(chat, "[test] The last", { by }));
+    const more = Array.from({ length: 120 }, (_, i) => `[test] Reply ${i}`);
+    for (const text of more) discord.say(thread, text, { by });
+
+    expect(await texts(door)).toEqual([...many, "[test] The last", ...more]);
+  });
+
+  it("reads the archived threads of every page, and none outside the four channels", async () => {
+    discord.archivedPage = 2;
+    const by = discord.someone;
+    const { door, server } = await connected();
+    const { activity } = server.channels;
+    const inThread = (channelId: string, text: string, at?: string) => {
+      const more = { archived: true, ...(at && { at }) };
+      const thread = discord.thread(channelId, discord.say(channelId, "[test] Start"), more);
+      discord.say(thread, text, { by, ...(at && { at }) });
+      return thread;
+    };
+    const old = inThread(activity, "[test] Long ago", BEFORE);
+    const wanted = [1, 2, 3, 4, 5].map((n) => `[test] In thread ${n}`);
+    for (const text of wanted) inThread(activity, text);
+    inThread(discord.channel(server.guildId, "general"), "[test] Elsewhere");
+
+    expect(await texts(door)).toEqual(wanted);
+    // A thread that was archived before the time asked for is not read at all.
+    expect(discord.requests.filter(({ path }) => path.includes(`/${old}/messages`))).toEqual([]);
+  });
+
+  it("lists what was written between the login and the end of the start", async () => {
+    const server = discord.server();
+    const { door } = open();
+    const events: DoorEvent[] = [];
+    discord.loggedIn = () => {
+      discord.say(server.channels.chat, "[test] Add buy twine", { by: discord.someone });
+    };
+    await door.connect(async (event) => void events.push(event));
+
+    // discord.js may hand it on as well, once the start is over: the engine takes it in once.
+    expect(await texts(door)).toEqual(["[test] Add buy twine"]);
+    expect(events.every(({ kind }) => kind === "message")).toBe(true);
+  });
+
+  it("lets go a thread that was deleted meanwhile, and fails when anything else is not read", async () => {
+    const by = discord.someone;
+    const { door, server } = await connected();
+    const { chat } = server.channels;
+    const thread = discord.thread(chat, discord.say(chat, "[test] Add buy twine", { by }));
+    discord.say(thread, "[test] On Friday", { by });
+    const messages = new RegExp(`^/channels/${thread}/messages`);
+
+    discord.fail("GET", messages, 403, 1);
+    await expect(door.writtenSince(SINCE)).rejects.toThrow();
+    const release = discord.hold("GET", messages);
+    const listing = texts(door);
+    await vi.waitFor(() =>
+      expect(discord.requests.filter(({ path }) => messages.test(path))).toHaveLength(2),
+    );
+    await fetch(`${discord.api}/v10/channels/${thread}`, {
+      method: "DELETE",
+      headers: { authorization: `Bot ${discord.token}` },
+    });
+    release();
+    expect(await listing).toEqual(["[test] Add buy twine"]);
+
+    discord.fail("GET", /threads\/archived/, 403, 1);
+    await expect(door.writtenSince(SINCE)).rejects.toThrow();
+    discord.fail("GET", /threads\/active/, 403, 1);
+    await expect(door.writtenSince(SINCE)).rejects.toThrow();
+  });
+
+  it("hands on what a connection that resumes is sent again, and says of no gap", async () => {
+    const by = discord.someone;
+    const { server, next } = await connected();
+    const { chat } = server.channels;
+
+    discord.hangUp(4000);
+    discord.say(chat, "[test] While it was away", { by });
+    expect((await next("message")).text).toBe("[test] While it was away");
+    discord.say(chat, "[test] Once it was back", { by });
+    expect((await next("message")).text).toBe("[test] Once it was back");
+  });
+
+  it("says that there is a gap when it could not resume, before anything written later", async () => {
+    const by = discord.someone;
+    const { door, server, next } = await connected();
+    const { chat } = server.channels;
+    discord.resumes = false;
+    discord.loggedIn = () => void discord.say(chat, "[test] As it came back", { by });
+
+    discord.hangUp(4000);
+    discord.say(chat, "[test] While it was away", { by });
+
+    // discord.js leaves over five seconds between two logins.
+    expect(await next("gap", 15_000)).toEqual({ kind: "gap" });
+    expect((await next("message")).text).toBe("[test] As it came back");
+    expect(await texts(door)).toEqual(["[test] While it was away", "[test] As it came back"]);
   });
 });
 
@@ -535,6 +716,29 @@ describe("an answer through the Discord door", () => {
 });
 
 describe("what the Discord door sends", () => {
+  it("puts the message's link at the end of its text, on a post and on an edit", async () => {
+    const { door, server } = await connected();
+    const { chat, needsYou } = server.channels;
+    const link = { channelId: chat, messageId: "1000000000000000099" };
+    const url = `https://discord.com/channels/${server.guildId}/${chat}/${link.messageId}`;
+
+    const ref = await door.post("needsYou", { text: "[test] The first is", link });
+    expect(discord.messages(needsYou).at(-1)?.content).toBe(`[test] The first is ${url}`);
+    await door.edit(ref, { text: "[test] It is", link });
+    expect(discord.messages(needsYou).at(-1)?.content).toBe(`[test] It is ${url}`);
+  });
+
+  it("tells the thread there is when someone else started one on the message", async () => {
+    const { door, server } = await connected();
+    const { chat } = server.channels;
+    const ref = { channelId: chat, messageId: discord.say(chat, "[test] Add buy twine") };
+    const there = discord.thread(chat, ref.messageId, { by: discord.someone });
+
+    expect(await door.startThread(ref, "[test] A thread")).toBe(there);
+    discord.fail("POST", /threads$/, 403, 1);
+    await expect(door.startThread(ref, "[test] A thread")).rejects.toThrow();
+  });
+
   /** What the door asked Discord to change. */
   const sent = () => discord.requests.filter((request) => request.method !== "GET");
 
@@ -833,6 +1037,16 @@ describe("what the Discord door sends", () => {
 });
 
 describe("an event raised at the Discord door", () => {
+  it("hands on a raised gap as it is", async () => {
+    discord.server();
+    const { door } = open();
+    const got: DoorEvent[] = [];
+    await door.connect(async (event) => void got.push(event));
+
+    expect(await door.raise({ kind: "gap" })).toEqual({ uses: [] });
+    expect(got).toEqual([{ kind: "gap" }]);
+  });
+
   it("reaches the listener with a respond that records its use, and sends Discord nothing", async () => {
     discord.server();
     const { door } = open();
@@ -866,6 +1080,7 @@ describe("an event raised at the Discord door", () => {
       kind: "message" as const,
       userId: DANIEL,
       ref: { channelId: server.channels.chat, messageId: "1000000000000000099" },
+      at: new Date("2026-11-02T09:00:00Z"),
       text: "[test] Add buy twine",
       topLevel: true,
     };

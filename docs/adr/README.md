@@ -1,18 +1,19 @@
 # Architecture decision records
 
-One file per decision, named `NNNN-short-title.md`, numbered in the order the decisions are taken.
+One file per decision, named `YYYY-MM-DD-short-title.md` by the day it is taken.
+The first twelve are numbered instead, `NNNN-short-title.md`, and keep their names.
 A record is not rewritten when a decision changes: a new record replaces it, and the old one's status says which.
 
 ## Format
 
 ```markdown
-# NNNN: The decision in a few words
+# The decision in a few words
 
 Date: YYYY-MM-DD
 
 ## Status
 
-Accepted, or "Replaced by NNNN".
+Accepted, or "Replaced by" and the record that does.
 
 ## Context
 
@@ -43,3 +44,4 @@ The words used are those of [`CONTEXT.md`](../../CONTEXT.md).
 - [0010](0010-host-and-door-are-ports.md): The host and the door are ports.
 - [0011](0011-own-os-user-and-home-on-either-host.md): Bumbo has its own OS user and home, on either host.
 - [0012](0012-releases-install-themselves.md): Bumbo installs each release by itself.
+- [2026-12-29](2026-12-29-messages-are-taken-in-once.md): Messages are taken in once, and what was missed is caught up.

@@ -6,12 +6,14 @@ import {
   readdirSync,
   readFileSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Paths } from "../../src/cli/paths.ts";
+import { readWindow } from "../../src/store/restored.ts";
 import { STEPS, writeUpdate } from "../../src/updater/update.ts";
 import { emptyDir } from "../support/home.ts";
 import {
@@ -502,6 +504,30 @@ describe("the copy that 5-copy makes", () => {
     expect(alone).toBe(updateOf(paths).attemptId);
     expect(database(paths).marker).toBe(alone);
     expect(existsSync(restore)).toBe(false);
+  });
+});
+
+describe("what 5-copy writes of the time that bumbo.db then knows nothing of", () => {
+  it("is from the copy that 3-copy made to the one put back, for this attempt alone", async () => {
+    const paths = installed(freshTo(repo));
+    const fake = hostOf(paths);
+    const from = new Date(fake.clock.now().getTime() - 60_000);
+    let to: Date | undefined;
+    fake.heard = (logged) => {
+      if (logged.startsWith("step 3-copy is made")) {
+        utimesSync(join(paths.state, `bumbo-before-${TAG}.db`), from, from);
+      }
+      if (logged.startsWith("step 5-copy is made")) to = fake.clock.now();
+    };
+
+    await supervised(fake, paths);
+
+    const opened = new DatabaseSync(databaseOf(paths), { readOnly: true });
+    const found = opened.prepare("SELECT value FROM meta WHERE key = 'restored_window'").get();
+    opened.close();
+    const text = String(found?.value);
+    expect(readWindow(text, updateOf(paths).attemptId)).toEqual({ from, to });
+    expect(readWindow(text, "another-attempt")).toBeUndefined();
   });
 });
 

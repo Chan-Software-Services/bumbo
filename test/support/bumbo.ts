@@ -91,6 +91,7 @@ export async function start(
   } = {},
 ) {
   doors.add(door);
+  door.now = clock.now;
   const bumbo = await startBumbo({
     homeDir,
     // The fake door takes any id.

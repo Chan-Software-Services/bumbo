@@ -295,7 +295,8 @@ Bumbo installs each new release by itself, and there is nothing to do.
 It looks for one once the machine has been awake for ten minutes, and then every 30 minutes that it is awake.
 `#activity` says `Updating from <the old tag> to <tag>.`, and some minutes later `Updated from <the old tag> to <tag>.` with a link to what changed.
 A message that Bumbo had received but not answered when it stopped for the switch is answered afterwards.
-What you write while it is stopped is not, so write that again.
+What you write while it is stopped is answered too, oldest first, once Bumbo is up again.
+What was written more than a day before Bumbo came up is not answered: one message in `#needs-you` says how many such messages there are, and links the first.
 Publishing a release is all it takes, so a release that is not to be installed is not published.
 
 Some releases do not go in by themselves, and a card in `#needs-you` says so and why.
@@ -323,11 +324,6 @@ It refuses a newer release that needs the install.
 To go back to an older release, run the same command with its tag.
 It leaves the files that only the install writes as they are, and Bumbo does not install the release you left again by itself.
 
-The command cannot go back to the release that ran before the last update that went in, when the install had put that release in.
-A held release that you installed after that update does not change which one it is.
-Going back to it fails with `step 1: releases/<tag> is the previous release at another commit`, and the release that runs stays.
-The install does not go back to an older release either, so this runbook has no way back to that one: send the team what is wrong with the release that runs, and it publishes a new version.
-
 ### When an update fails
 
 A card in `#needs-you` says that the update failed and why, and which release runs, which is mostly the old one.
@@ -340,6 +336,11 @@ When the card says that no self-check was written, or that the self-check failed
 When the card says that the disk has too few bytes free, or that the download failed, press the button once there is room or the network is back.
 When it fails again, or for another reason, send the team the card's words, and install nothing over the release that runs.
 The team then publishes a new version, and never the same tag again.
+
+When Bumbo goes back to the old release, it looks up what you wrote to the new one.
+A message that has no answer there may already have changed the list, so Bumbo does not work on it a second time.
+It says in that message's thread that it can't think right now, or, when the message is more than a day old, tells of it in `#needs-you`.
+Look at the list then, and write again what is missing.
 
 ### An update that does not end
 
@@ -552,6 +553,7 @@ Then restart Bumbo as "Restart, stop and start" above says.
 
 While a Mac sleeps, Bumbo answers nothing and posts nothing.
 A brief that was due comes within a minute of waking, late.
+What you wrote meanwhile is answered once Bumbo has its connection back, unless it is more than a day old by then.
 A closed lid puts the Mac to sleep.
 
 To keep it awake while it charges with the lid open, look first at the number that is set now, and note the one after `sleep` under `AC Power`, to put it back later:

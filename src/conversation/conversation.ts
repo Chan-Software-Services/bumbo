@@ -1,21 +1,22 @@
 // Talk about the to-do: a thread for each conversation, its stored turns and a model turn for each
 // message of Daniel's. A message is stored as it arrives, and its job outlasts a stop of the engine.
 import { readFileSync } from "node:fs";
-import type { Door, DoorEvent } from "../door/port.ts";
+import type { Door } from "../door/port.ts";
 import type { Log } from "../engine/activity.ts";
 import type { Board } from "../engine/board.ts";
 import type { Clock } from "../engine/clock.ts";
-import type { JobQueue, Keep } from "../engine/jobs.ts";
+import type { JobQueue, Keep, Queued } from "../engine/jobs.ts";
+import type { Pinger } from "../engine/ping.ts";
 import { RESUMABLE } from "../engine/prune.ts";
-import { queue } from "../engine/queue.ts";
 import { isUnsafe, lastSelfCheck } from "../engine/selfcheck.ts";
 import { type Answer, HarnessError, type HarnessFactory } from "../harness/port.ts";
 import type { Home } from "../home/home.ts";
-import type { Store } from "../store/store.ts";
-import { type Origin, turnOrigin, turnRole } from "../store/values.ts";
+import { type Store, transaction } from "../store/store.ts";
 import type { Todo } from "../todo/todo.ts";
 import type { ToolServer } from "../tools/server.ts";
 import { bumboTools } from "../tools/tools.ts";
+import { type Ask, intake } from "./intake.ts";
+import { receiptOf, type Turn, transcript } from "./transcript.ts";
 
 const INSTRUCTIONS = readFileSync(new URL("./instructions.md", import.meta.url), "utf8");
 
@@ -24,29 +25,6 @@ const KIND = "conversation";
 const PRIORITY = 0;
 /** How long before the typing indicator ends it is shown again, in milliseconds. */
 const TYPING_AHEAD = 2000;
-const NAME_LENGTH = 40;
-
-type Said = Extract<DoorEvent, { kind: "message" }>;
-
-/** One stored turn: what Daniel said, what Bumbo answered, or the receipt under an answer. */
-interface Turn {
-  role: ReturnType<typeof turnRole>;
-  origin: Origin;
-  text: string;
-}
-
-/**
- * A conversation job: the thread, and the stored turn of the message it answers. As its turn goes
- * on it keeps what a start after a crash has to say for it.
- */
-interface Ask {
-  threadId: string;
-  turn: number;
-  /** What the turn has changed so far, in the receipt's words. */
-  changes?: string[];
-  /** The stored turn of the answer, once there is one. */
-  answer?: number;
-}
 
 export interface ConversationDeps {
   store: Store;
@@ -57,6 +35,7 @@ export interface ConversationDeps {
   todo: Todo;
   board: Board;
   jobs: JobQueue;
+  pings: Pinger;
   tools: ToolServer;
   harnessFactory: HarnessFactory;
 }
@@ -78,84 +57,17 @@ function replayed(history: Turn[], said: string): string {
 const cannotThink = (why: string) =>
   `I can't think right now (${why}). Your list still works with the buttons and /todo.`;
 
-/** The receipt of a turn's changes, and nothing for a turn that made none. */
-const receiptOf = (changes: string[]) =>
-  changes.length > 0 ? `Changes: ${changes.join("; ")}` : "";
+/** What a turn that a stop cut off is answered with. */
+const CUT_OFF = cannotThink("unavailable");
 
 /** An answer as its thread is told it, the receipt under the words. */
-const posted = (words: string, receipt: string) => [words, receipt].filter(Boolean).join("\n\n");
+const posted = (words: string, changes: string[]) =>
+  [words, receiptOf(changes)].filter(Boolean).join("\n\n");
 
 export function conversation(deps: ConversationDeps) {
-  const { store, home, door, clock, log, todo, board, jobs, tools, harnessFactory } = deps;
+  const { store, home, door, clock, log, todo, board, jobs, pings, tools, harnessFactory } = deps;
   const { db } = store;
-  // So that two messages reach the job queue in the order they came.
-  const inOrder = queue();
-
-  const rowOf = (threadId: string) =>
-    db
-      .prepare(
-        "SELECT id, harness, harness_session, tainted, last_at FROM conversations WHERE thread_id = ?",
-      )
-      .get(threadId);
-
-  /** The thread a message is to be answered in, if it is talk to Bumbo at all. */
-  async function threadOf({ ref, text, topLevel }: Said): Promise<string | undefined> {
-    if (topLevel) {
-      const name = [...text.replace(/\s+/g, " ")].slice(0, NAME_LENGTH).join("");
-      return door.startThread(ref, name);
-    }
-    const known =
-      rowOf(ref.channelId) ??
-      db.prepare("SELECT 1 FROM day_posts WHERE thread_id = ?").get(ref.channelId);
-    return known ? ref.channelId : undefined;
-  }
-
-  function open(threadId: string): void {
-    const at = clock.now().toISOString();
-    db.prepare(
-      "INSERT INTO conversations (thread_id, harness, tainted, created_at, last_at) VALUES (?, ?, 0, ?, ?) ON CONFLICT (thread_id) DO NOTHING",
-    ).run(threadId, home.settings.harness, at, at);
-  }
-
-  /** What was said before the message of turn `ask`, and what was answered since it came. */
-  function historyOf(id: number, ask: number): Turn[] {
-    return db
-      .prepare(
-        "SELECT role, origin, text FROM turns WHERE conversation_id = ? AND (id < ? OR role != 'daniel') ORDER BY id",
-      )
-      .all(id, ask)
-      .map((row) => ({
-        role: turnRole(row.role),
-        origin: turnOrigin(row.origin),
-        text: String(row.text),
-      }));
-  }
-
-  /** Stores an answer and its receipt, with what else is to be stored with them or not at all. */
-  function recordAnswer(id: number, answer: Turn, receipt: string, also: (turn: number) => void) {
-    db.exec("BEGIN");
-    try {
-      const turn = record(id, answer);
-      if (receipt) record(id, { role: "tool", origin: answer.origin, text: receipt });
-      also(turn);
-      db.exec("COMMIT");
-    } catch (error) {
-      db.exec("ROLLBACK");
-      throw error;
-    }
-  }
-
-  /** Stores a turn and says which it is. */
-  function record(id: number, { role, origin, text }: Turn): number {
-    const { lastInsertRowid } = db
-      .prepare("INSERT INTO turns (conversation_id, at, role, origin, text) VALUES (?, ?, ?, ?, ?)")
-      .run(id, clock.now().toISOString(), role, origin, text);
-    return Number(lastInsertRowid);
-  }
-
-  const markTainted = (id: number): void => {
-    db.prepare("UPDATE conversations SET tainted = 1 WHERE id = ?").run(id);
-  };
+  const turns = transcript({ store, home, clock });
 
   function instructions(): string {
     let soul = "";
@@ -196,13 +108,13 @@ export function conversation(deps: ConversationDeps) {
 
   async function answer(job: Ask, keep: Keep, answered: () => void): Promise<void> {
     const { threadId, turn: ask } = job;
-    const row = rowOf(threadId);
+    const row = turns.rowOf(threadId);
     const id = Number(row?.id);
-    const history = historyOf(id, ask);
+    const history = turns.historyOf(id, ask);
     const said = String(db.prepare("SELECT text FROM turns WHERE id = ?").get(ask)?.text);
 
     let tainted = row?.tainted !== 0 || history.some(({ origin }) => origin === "outside");
-    if (tainted) markTainted(id);
+    if (tainted) turns.markTainted(id);
     const changes: string[] = [];
     const settings = home.settings;
     const turn = tools.open({
@@ -219,7 +131,7 @@ export function conversation(deps: ConversationDeps) {
       }),
       taint: () => {
         tainted = true;
-        markTainted(id);
+        turns.markTainted(id);
       },
     });
 
@@ -261,11 +173,10 @@ export function conversation(deps: ConversationDeps) {
     }
 
     const words = reply?.text ?? cannotThink(failure ?? "unavailable");
-    const receipt = receiptOf(changes);
     // A tainted session chose what the receipt names, so it is no more to be trusted than the reply.
     const origin = tainted ? "outside" : "code";
-    recordAnswer(id, { role: "bumbo", origin, text: words }, receipt, (turn) => {
-      keep({ ...job, changes, answer: turn });
+    transaction(db, () => {
+      keep({ ...job, changes, answer: turns.recordAnswer(id, { origin, text: words }, changes) });
       // A turn that failed leaves no session: it may hold half of the turn, or none of it, and the
       // next one is told everything by replay.
       db.prepare(
@@ -276,7 +187,7 @@ export function conversation(deps: ConversationDeps) {
     answered();
     // Said before the reply, which may fail too.
     if (failure !== undefined) await log("turn-failed", `A turn failed: ${failure}.`);
-    await send(threadId, posted(words, receipt), tainted);
+    await send(threadId, posted(words, changes), tainted);
   }
 
   /**
@@ -286,63 +197,47 @@ export function conversation(deps: ConversationDeps) {
    * the receipt of what the turn had changed.
    */
   async function pickUp({ threadId, changes = [], answer }: Ask): Promise<void> {
-    const row = rowOf(threadId);
+    const row = turns.rowOf(threadId);
     const id = Number(row?.id);
     const tainted = row?.tainted !== 0;
-    const receipt = receiptOf(changes);
     const stored = db
       .prepare("SELECT text FROM turns WHERE id = ? AND conversation_id = ?")
       .get(answer ?? null, id);
-    if (stored) return send(threadId, posted(String(stored.text), receipt), tainted);
+    if (stored) return send(threadId, posted(String(stored.text), changes), tainted);
 
-    const text = cannotThink("unavailable");
-    recordAnswer(id, { role: "bumbo", origin: tainted ? "outside" : "code", text }, receipt, () => {
-      db.prepare("UPDATE conversations SET harness_session = NULL WHERE id = ?").run(id);
-    });
+    transaction(db, () => turns.recordCutOff(id, CUT_OFF, changes));
     await log("turn-failed", "A turn failed: the engine stopped in the middle of it.");
-    await send(threadId, posted(text, receipt), tainted);
+    await send(threadId, posted(CUT_OFF, changes), tainted);
   }
 
-  /** Queues the answer to a stored message, and ends when it is posted or left for the next start. */
-  function enqueue(ask: Ask): Promise<void> {
+  /** Runs a queued job, and ends when its answer is posted or left for the next start. */
+  function run(ask: Ask, queued: Queued): Promise<void> {
+    // Its answer is stored already, and only the post is left.
+    if (ask.answer !== undefined) return jobs.run(queued, () => pickUp(ask));
     const answered = typing(ask.threadId);
-    const job = { kind: KIND, priority: PRIORITY, key: ask.threadId, payload: ask };
-    return jobs.add(job, (keep) => answer(ask, keep, answered)).finally(answered);
+    return jobs.run(queued, (keep) => answer(ask, keep, answered)).finally(answered);
   }
 
-  return {
-    /** Answers, or queues, what the engine left unanswered when it last stopped. */
-    resume(): Promise<unknown> {
-      // Taken and queued before anything new can be.
-      const answers = jobs.takeLeft(KIND).map(({ payload, begun }) => {
-        const ask = payload as Ask;
-        return begun ? pickUp(ask) : enqueue(ask);
-      });
-      return Promise.allSettled(answers).then((ends) => {
-        for (const end of ends) {
-          if (end.status === "rejected") {
-            console.error(`Could not answer a message: ${(end.reason as Error).message}`);
-          }
-        }
-      });
-    },
+  const put = (ask: Ask): Queued =>
+    jobs.put({ kind: KIND, priority: PRIORITY, key: ask.threadId, payload: ask });
 
-    async message(message: Said): Promise<void> {
-      const said = message.text.trim();
-      if (!said) return;
-      // In a box, so that the order waits for the message to be queued and not for its answer.
-      const queued = await inOrder(async () => {
-        const threadId = await threadOf(message).catch(async (error: unknown) => {
-          await log("thread-failed", "A message got no answer: its thread could not be opened.");
-          throw error;
-        });
-        if (threadId === undefined) return undefined;
-        open(threadId);
-        const id = Number(rowOf(threadId)?.id);
-        const turn = record(id, { role: "daniel", origin: "daniel", text: said });
-        return { done: enqueue({ threadId, turn }) };
-      });
-      await queued?.done;
+  const { resume, message, gap, flush, stop } = intake({
+    store,
+    home,
+    door,
+    clock,
+    log,
+    pings,
+    transcript: turns,
+    answers: {
+      put,
+      run,
+      goOn: ({ ask, begun }) => (begun ? pickUp(ask) : run(ask, put(ask))),
+      left: () => jobs.left(KIND) as Ask[],
+      takeLeft: () =>
+        jobs.takeLeft(KIND).map(({ payload, begun }) => ({ ask: payload as Ask, begun })),
     },
-  };
+    apology: CUT_OFF,
+  });
+  return { resume, message, gap, flush, stop };
 }

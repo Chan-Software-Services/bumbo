@@ -1,7 +1,7 @@
 // Which release the running code is.
 import { execFileSync } from "node:child_process";
-import { realpathSync } from "node:fs";
-import { basename, dirname } from "node:path";
+import { readFileSync, realpathSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export interface Release {
@@ -16,6 +16,8 @@ const HERE = () => realpathSync(fileURLToPath(import.meta.url));
 // puts the commit's short name here, as the `.gitattributes` beside this file tells it to. A
 // checkout, and the clone an update makes, keep the placeholder.
 const ARCHIVED = "$Format:%h$";
+// The line above as the supervisor of another release reads it, so it stays as it is written.
+const ARCHIVED_LINE = /^const ARCHIVED = "([0-9a-f]{4,40})";$/m;
 
 /** The directory the running code's tree is in: a release's, or a checkout's. */
 export function releaseRoot(module = HERE()): string {
@@ -34,6 +36,15 @@ export function runningRelease(): Release {
     tag: releaseTag(),
     commit: ARCHIVED.startsWith("$") ? commitOf(releaseRoot()) : ARCHIVED,
   };
+}
+
+/** The short name of the commit the install wrote the release in `root` from, if it tells one. */
+export function archivedCommit(root: string): string | undefined {
+  try {
+    return ARCHIVED_LINE.exec(readFileSync(join(root, "src/engine/release.ts"), "utf8"))?.[1];
+  } catch {
+    return undefined;
+  }
 }
 
 function commitOf(root: string): string {

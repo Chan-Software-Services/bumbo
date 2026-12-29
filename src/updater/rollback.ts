@@ -1,5 +1,5 @@
 // Step 5, the rollback: the old release is put back, and the database as it was before the update.
-import { existsSync, renameSync, rmSync } from "node:fs";
+import { existsSync, renameSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { point } from "../host/link.ts";
 import {
@@ -59,8 +59,10 @@ async function stopOrKill(start: Start): Promise<void> {
 async function copyBack(start: Start): Promise<void> {
   const restore = restoreOf(start);
   removeDatabase(restore);
+  // The saved copy was made after the older release stopped and before the newer one ran.
+  const from = statSync(savedOf(start)).mtime;
   await copyWhole(start, savedOf(start), restore, (partial) =>
-    start.host.disk.mark(partial, start.update.attemptId),
+    start.host.disk.mark(partial, start.update.attemptId, { from, to: start.host.clock.now() }),
   );
 }
 

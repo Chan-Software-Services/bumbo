@@ -32,6 +32,8 @@ export interface SweepDeps {
   todo: Todo;
   board: Board;
   pings: Pinger;
+  /** Tries again to take in what Daniel wrote, when that failed. */
+  catchUp: () => Promise<void>;
   sessions: SessionPaths;
 }
 
@@ -41,7 +43,7 @@ export interface SweepDeps {
  * or was cut short is tried again. It also prunes old sessions, at the first call and once a day.
  */
 export function sweeper(deps: SweepDeps): () => Promise<void> {
-  const { store, home, door, clock, startedAt, log, todo, board, pings, sessions } = deps;
+  const { store, home, door, clock, startedAt, log, todo, board, pings, catchUp, sessions } = deps;
   const { db } = store;
   let last: { wall: number; monotonic: number } | undefined;
   // The day of the last prune, which needs no row: deleting again deletes nothing more.
@@ -203,6 +205,7 @@ export function sweeper(deps: SweepDeps): () => Promise<void> {
       if (briefed) await attempt("Asking about old items", () => askAbout(day));
     }
     await attempt("Bringing the door up to date", () => board.mend());
+    await attempt("Catching up on messages", catchUp);
     await attempt("Sending a held ping", () => pings.flush());
     if (pruned !== day) {
       await attempt("Pruning old sessions", async () => {

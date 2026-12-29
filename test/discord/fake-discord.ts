@@ -82,17 +82,20 @@ export interface FakeDiscord {
   channel(guildId: string, name: string): string;
   /** Adds one server with the four channels. */
   server(): FakeServer;
-  /** Puts a message in a channel or thread, the bot's unless `by` says whose, an ordinary one unless `type` says. */
+  /**
+   * Puts a message in a channel or thread, the bot's unless `by` says whose, an ordinary one
+   * unless `type` says, written now unless `at` says.
+   */
   say(
     channelId: string,
     content: string,
     more?: { by?: FakeUser; at?: string; type?: number },
   ): string;
-  /** Puts a thread on a message, the bot's unless `by` says whose. */
+  /** Puts a thread on a message, the bot's unless `by` says whose, archived at `at` if it is. */
   thread(
     channelId: string,
     messageId: string,
-    more?: { by?: FakeUser; archived?: boolean; name?: string },
+    more?: { by?: FakeUser; archived?: boolean; name?: string; at?: string },
   ): string;
   /** Deletes a message, as someone in the server would. */
   remove(channelId: string, messageId: string): void;
@@ -121,6 +124,10 @@ export interface FakeDiscord {
   archivedPage: number;
   /** Whether the gateway says hello to who connects: a client that gets none waits for it. */
   greets: boolean;
+  /** Whether a client that comes back may resume: it is then sent the events it missed. */
+  resumes: boolean;
+  /** Called when a client has logged in on the gateway, before it is sent its servers. */
+  loggedIn: () => void;
   /** Sends a gateway event to everyone connected. */
   dispatch(type: string, data: unknown): void;
   /** Closes the gateway on everyone connected, with a close code as Discord gives one. */
@@ -128,6 +135,8 @@ export interface FakeDiscord {
   close(): Promise<void>;
 }
 
+/** The time from which Discord's ids count theirs. */
+const DISCORD_EPOCH = 1_420_070_400_000;
 const WEBSOCKET_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const VERSION = "/api/v10";
 
@@ -175,15 +184,18 @@ export async function fakeDiscord(): Promise<FakeDiscord> {
   const slowed: { method: string; path: RegExp; ms: number }[] = [];
   const holds: { method: string; path: RegExp; released: Promise<void> }[] = [];
   const sockets = new Set<Duplex>();
+  /** The connections that are logged in: only these are sent events. */
+  const listening = new Set<Duplex>();
+  const events: { s: number }[] = [];
   let connections = 0;
   let sequence = 0;
-  let last = 1_000_000_000_000_000_000n;
+  let last = 0n;
   let clock = Date.parse("2026-11-02T09:00:00.000Z");
 
-  // Ids grow, as Discord's do, so that "before this id" means "older than it".
-  function nextId(): string {
+  // An id tells its time, as Discord's do, so that "before this id" means "older than it".
+  function nextId(at = clock): string {
     last += 1n;
-    return String(last);
+    return String((BigInt(at - DISCORD_EPOCH) << 22n) + last);
   }
 
   function nextTime(): string {
@@ -211,12 +223,13 @@ export async function fakeDiscord(): Promise<FakeDiscord> {
     more: Partial<FakeMessage> = {},
     by: FakeUser = bot,
   ): FakeMessage {
+    const timestamp = more.timestamp ?? nextTime();
     const message: FakeMessage = {
-      id: nextId(),
+      id: nextId(Date.parse(timestamp)),
       channel_id: channelId,
       author: by,
       content,
-      timestamp: nextTime(),
+      timestamp,
       edited_timestamp: null,
       tts: false,
       mention_everyone: false,
@@ -233,10 +246,13 @@ export async function fakeDiscord(): Promise<FakeDiscord> {
     const list = messages.get(channelId);
     if (!list) throw new Error(`The fake Discord has no channel ${channelId}`);
     list.push(message);
+    list.sort((a, b) => Number(BigInt(a.id) - BigInt(b.id)));
+    const channel = channels.get(channelId);
+    if (channel?.type === 11) channel.last_message_id = message.id;
     // Whoever is connected hears of every message, the bot's own included.
     fake.dispatch("MESSAGE_CREATE", {
       ...message,
-      guild_id: channels.get(channelId)?.guild_id,
+      guild_id: channel?.guild_id,
       member: {
         roles: [],
         joined_at: "2026-11-01T00:00:00.000000+00:00",
@@ -259,6 +275,7 @@ export async function fakeDiscord(): Promise<FakeDiscord> {
     name: string,
     by: FakeUser,
     archived: boolean,
+    at = nextTime(),
   ): FakeChannel {
     const parent = channels.get(channelId);
     const starter = messages.get(channelId)?.find((message) => message.id === messageId);
@@ -271,14 +288,14 @@ export async function fakeDiscord(): Promise<FakeDiscord> {
       type: 11,
       parent_id: channelId,
       owner_id: by.id,
-      thread_metadata: { archived, archive_timestamp: nextTime(), auto_archive_duration: 1440 },
+      thread_metadata: { archived, archive_timestamp: at, auto_archive_duration: 1440 },
       message_count: 0,
       member_count: 1,
     });
     starter.thread = thread;
     fake.dispatch("THREAD_CREATE", { ...thread, newly_created: true });
     // Its first message stands for the one it was started on, and is that one's author's.
-    keep(thread.id, "", { type: 21 }, starter.author);
+    keep(thread.id, "", { type: 21, timestamp: at }, starter.author);
     return thread;
   }
 
@@ -420,6 +437,7 @@ export async function fakeDiscord(): Promise<FakeDiscord> {
         }
         if (body.components) found.components = body.components as unknown[];
         if (typeof body.flags === "number") found.flags = body.flags;
+        found.edited_timestamp = nextTime();
         return { status: 200, json: found };
       },
     ],
@@ -440,6 +458,10 @@ export async function fakeDiscord(): Promise<FakeDiscord> {
       ([channelId, messageId], _, body) => {
         const found = messages.get(channelId as string)?.find((each) => each.id === messageId);
         if (!found) return missing("Message");
+        if (found.thread) {
+          const message = "A thread has already been created for this message";
+          return { status: 400, json: { message, code: 160004 } };
+        }
         return {
           status: 201,
           json: startThread(channelId as string, found.id, String(body.name), bot, false),
@@ -593,25 +615,37 @@ export async function fakeDiscord(): Promise<FakeDiscord> {
   }
 
   const tell = (socket: Duplex, payload: unknown): void => {
-    if (!socket.destroyed) socket.write(frame(1, Buffer.from(JSON.stringify(payload))));
+    if (!socket.destroyed && socket.writable)
+      socket.write(frame(1, Buffer.from(JSON.stringify(payload))));
   };
 
   function hangUp(socket: Duplex, code: number): void {
     const close = Buffer.alloc(2);
     close.writeUInt16BE(code);
+    listening.delete(socket);
     socket.write(frame(8, close));
     socket.end();
   }
 
-  function event(type: string, data: unknown): unknown {
+  function event(type: string, data: unknown): { s: number } {
     sequence += 1;
-    return { op: 0, t: type, s: sequence, d: data };
+    return { op: 0, t: type, s: sequence, d: data } as { s: number };
   }
 
-  function hear(socket: Duplex, payload: { op: number; d?: { token?: string } }): void {
+  function hear(
+    socket: Duplex,
+    payload: { op: number; d?: { token?: string; seq?: number } },
+  ): void {
     if (payload.op === 1) return void tell(socket, { op: 11 });
-    if (payload.op !== 2) return;
+    if (payload.op !== 2 && payload.op !== 6) return;
     if (payload.d?.token !== token) return void hangUp(socket, 4004);
+    if (payload.op === 6) {
+      if (!fake.resumes) return void tell(socket, { op: 9, d: false });
+      const seen = payload.d.seq ?? 0;
+      for (const missed of events.filter(({ s }) => s > seen)) tell(socket, missed);
+      listening.add(socket);
+      return void tell(socket, event("RESUMED", {}));
+    }
     tell(
       socket,
       event("READY", {
@@ -623,6 +657,8 @@ export async function fakeDiscord(): Promise<FakeDiscord> {
         application: { id: applicationId, flags: 0 },
       }),
     );
+    listening.add(socket);
+    fake.loggedIn();
     for (const guild of guilds.values()) {
       const inGuild = [...channels.values()].filter((channel) => channel.guild_id === guild.id);
       tell(
@@ -658,8 +694,12 @@ export async function fakeDiscord(): Promise<FakeDiscord> {
     );
     connections += 1;
     sockets.add(socket);
-    socket.on("close", () => sockets.delete(socket));
-    socket.on("error", () => sockets.delete(socket));
+    const gone = () => {
+      sockets.delete(socket);
+      listening.delete(socket);
+    };
+    socket.on("close", gone);
+    socket.on("error", gone);
 
     let pending = Buffer.alloc(0);
     socket.on("data", (chunk: Buffer) => {
@@ -720,6 +760,8 @@ export async function fakeDiscord(): Promise<FakeDiscord> {
     },
     archivedPage: 50,
     greets: true,
+    resumes: true,
+    loggedIn: () => {},
     guild(name = "Bumbo") {
       const id = nextId();
       guilds.set(id, { id, name });
@@ -745,7 +787,8 @@ export async function fakeDiscord(): Promise<FakeDiscord> {
     },
     thread(channelId, messageId, more = {}) {
       const name = more.name ?? "A made-up thread";
-      return startThread(channelId, messageId, name, more.by ?? bot, more.archived ?? false).id;
+      const { by = bot, archived = false, at } = more;
+      return startThread(channelId, messageId, name, by, archived, at).id;
     },
     remove(channelId, messageId) {
       const list = messages.get(channelId) ?? [];
@@ -778,7 +821,8 @@ export async function fakeDiscord(): Promise<FakeDiscord> {
     },
     dispatch(type, data) {
       const payload = event(type, data);
-      for (const socket of sockets) tell(socket, payload);
+      events.push(payload);
+      for (const socket of listening) tell(socket, payload);
     },
     hangUp(code) {
       for (const socket of sockets) hangUp(socket, code);
