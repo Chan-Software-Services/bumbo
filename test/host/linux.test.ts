@@ -163,7 +163,7 @@ describe("the user's bus", () => {
     vi.stubEnv("DBUS_SESSION_BUS_ADDRESS", undefined);
     vi.stubEnv("PATH", `${bin}${delimiter}${process.env.PATH}`);
 
-    const checks = linuxHost().checks(PATHS);
+    const checks = linuxHost().checks();
 
     expect(checks.map(({ fault }) => fault)).toEqual([undefined, undefined]);
   });

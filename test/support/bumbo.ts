@@ -5,10 +5,10 @@ import { type FakeDoor, fakeDoor } from "../../src/door/fake.ts";
 import { type Bumbo, type BumboOptions, startBumbo } from "../../src/engine/bumbo.ts";
 import { fakeHarness } from "../../src/harness/fake.ts";
 import type { HarnessFactory } from "../../src/harness/port.ts";
-import { openHome } from "../../src/home/home.ts";
 import { openTodo } from "../../src/todo/todo.ts";
 import type { FakeClock } from "./clock.ts";
 import { DANIEL } from "./daniel.ts";
+import { openedHome } from "./home.ts";
 import { fakeUnits } from "./updates.ts";
 
 const running: Bumbo[] = [];
@@ -127,7 +127,7 @@ export async function say(door: FakeDoor, text: string, threadId?: string): Prom
 
 /** Puts items on the to-do as of `time`, before any Bumbo runs. */
 export function addAt(home: string, time: string, texts: string[]): void {
-  openTodo(openHome(home), () => new Date(time)).add(texts);
+  openTodo(openedHome(home), () => new Date(time)).add(texts);
 }
 
 export const texts = (messages: { text: string }[]): string[] => messages.map(({ text }) => text);

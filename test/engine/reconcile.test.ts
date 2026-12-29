@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { type FakeDoor, fakeDoor } from "../../src/door/fake.ts";
-import { openHome } from "../../src/home/home.ts";
 import { openTodo } from "../../src/todo/todo.ts";
 import { addAt, start, texts } from "../support/bumbo.ts";
 import { fakeClock } from "../support/clock.ts";
 import { home, press, receipt, said } from "../support/daniel.ts";
+import { openedHome } from "../support/home.ts";
 
 // Every time is Taipei's, the home's zone.
 const at = (day: number, time: string) => `2026-12-${day}T${time}+08:00`;
@@ -41,7 +41,7 @@ function behindItsBack(
   time: string,
   change: (todo: ReturnType<typeof openTodo>) => void,
 ) {
-  change(openTodo(openHome(dir), () => new Date(time)));
+  change(openTodo(openedHome(dir), () => new Date(time)));
 }
 
 /** A Bumbo that was killed just after its post to `channel`, at 08:00 on the 18th. */

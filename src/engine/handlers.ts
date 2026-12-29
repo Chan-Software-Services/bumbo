@@ -28,7 +28,7 @@ const AT_MOST = 20;
 
 const OUT_OF_DATE = "This card is out of date.";
 
-const ADD_BOX: Modal = {
+const addBox = (traits: DoorTraits): Modal => ({
   customId: writeId({ of: "brief", action: "add" }),
   title: "Add to the to-do",
   fields: [
@@ -37,10 +37,10 @@ const ADD_BOX: Modal = {
       label: `One item per line, at most ${AT_MOST}`,
       style: "paragraph",
       required: true,
-      maxLength: 4000,
+      maxLength: traits.fieldLength,
     },
   ],
-};
+});
 
 const DATE_BOX: Modal = {
   customId: writeId({ of: "brief", action: "date" }),
@@ -319,7 +319,7 @@ export function handlers({
         if (!id) return unknown(event, "button");
         if (id.of === "card") return onCard(event, id);
         if (id.of === "release") return releasePress(event, id);
-        return event.respond.openModal(id.action === "add" ? ADD_BOX : DATE_BOX);
+        return event.respond.openModal(id.action === "add" ? addBox(traits) : DATE_BOX);
       }
       case "select": {
         const id = readMenu(event.customId);

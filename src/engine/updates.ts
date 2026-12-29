@@ -25,6 +25,7 @@ import { compareTags, isVersion, type Release } from "./release.ts";
 const CHECK = { first: 10, every: 30 };
 /** The `tries` of a release that Bumbo does not begin by itself again. */
 const GIVEN_UP = 3;
+const isGivenUp = (tries: number | null) => tries === null || tries >= GIVEN_UP;
 const FOLLOW_EVERY = MINUTE;
 const READ_EVERY = 5000;
 /** How far back a card that the store lost is looked for. */
@@ -204,17 +205,8 @@ export function updates(deps: UpdatesDeps) {
   const { db } = store;
   // Everything that reads the rows and then writes them or the door, one at a time.
   const inTurn = queue();
-  // What the door puts around the id in a mention.
-  const [opens = "", closes = ""] = door.traits.mention("\0").split("\0");
-  /**
-   * A message's words without the mention a ping put before them, whoever's it is: the settings may
-   * name another user by now.
-   */
-  const unpinged = (text: string): string => {
-    const end = text.indexOf(`${closes} `, opens.length);
-    if (!text.startsWith(opens) || end < 0 || /\s/.test(text.slice(opens.length, end))) return text;
-    return text.slice(end + closes.length + 1);
-  };
+  // A ping's words without its mention, whoever's it is: the settings may name another user by now.
+  const { unmentioned } = door.traits;
   const stop = new AbortController();
   let closed = false;
   let cancelFollow: (() => void) | undefined;
@@ -318,7 +310,7 @@ export function updates(deps: UpdatesDeps) {
    */
   function lastWords(card: Card, row: ReleaseRow, recent: RecentPosts): string {
     const post = recent.find(({ ref }) => ref.messageId === card.ref.messageId);
-    if (post) return unpinged(post.text);
+    if (post) return unmentioned(post.text);
     if (card.kind === "needs-install") return heldWords(row.tag, row.reason);
     if (card.kind === "update-failed") return failureWords(row.tag, row.reason);
     return offerWords(row.tag, row.commit);
@@ -356,24 +348,23 @@ export function updates(deps: UpdatesDeps) {
     if (compareTags(tag, current()) <= 0 || compareTags(tag, highest()) < 0) return false;
     const row = rowOf(tag);
     if (!row || row.state === "offered" || row.state === "held") return true;
-    return row.state === "failed" && row.tries !== null && row.tries < GIVEN_UP;
+    return row.state === "failed" && !isGivenUp(row.tries);
   }
 
-  /**
-   * Whether the release's last failure was never told, so that `tries` does not count it: an update
-   * to another release replaced it in `update.json` first, and it may have been one that is not
-   * tried again.
-   */
-  function failedUncounted(tag: string): boolean {
-    const row = rowOf(tag);
-    return row?.state === "failed" && row.reported !== row.updateId;
+  /** Tells how the last update ended, or throws. False while one runs, or once this is closed. */
+  async function settled(): Promise<boolean> {
+    const update = readUpdate(state);
+    if (closed || update?.state === "running") return false;
+    if (update) await record(update);
+    return true;
   }
 
   async function check(): Promise<void> {
     const clearBefore = foundClear;
     // Whatever ends this check early, or finds the release held, begins the count anew.
     foundClear = undefined;
-    if (readUpdate(state)?.state === "running") return;
+    // One that cannot be told ends the check: it is told before the next is begun.
+    if (!(await inTurn(settled))) return;
     const now = linked(deps.current);
     if (now === undefined || !isVersion(now)) return;
     if (!faultSaid) {
@@ -396,12 +387,8 @@ export function updates(deps: UpdatesDeps) {
     );
     const fault = changesInstall ? undefined : host.fault();
     await inTurn(async () => {
-      if (closed) return;
-      const update = readUpdate(state);
-      if (update?.state === "running") return;
-      // One that cannot be told ends the check here: its row does not count the failure yet.
-      if (update) await record(update);
-      if (!isWanted(latest.tag) || failedUncounted(latest.tag)) return;
+      // Another may have ended since.
+      if (!(await settled()) || !isWanted(latest.tag)) return;
       if (changesInstall || fault !== undefined) {
         await hold(latest.tag, commit, fault ?? null);
       } else if (rowOf(latest.tag)?.state === "held" && clearBefore !== latest.tag) {
@@ -425,7 +412,7 @@ export function updates(deps: UpdatesDeps) {
     const later = `Release ${tag} needs the install.`;
     // One that was sent, and whose answer was lost, or a crash came before its row was written.
     const sent = (await recentPosts()).find(
-      ({ ref, text }) => unpinged(text) === words && !hasRow(ref),
+      ({ ref, text }) => unmentioned(text) === words && !hasRow(ref),
     );
     // Before the row says so: a release that could not be told of is held anew by the next check.
     const ref = sent?.ref ?? (await pings.card({ text: words }, later));
@@ -439,7 +426,7 @@ export function updates(deps: UpdatesDeps) {
     await supersede(tag);
     await refreshBoard();
     // One sent in quiet hours mentions nobody, and its ping was not held when its answer was lost.
-    if (sent && unpinged(sent.text) === sent.text) await pings.ping(later);
+    if (sent && unmentioned(sent.text) === sent.text) await pings.ping(later);
   }
 
   async function beginByItself(tag: string, commit: string): Promise<void> {
@@ -498,41 +485,45 @@ export function updates(deps: UpdatesDeps) {
 
   // `update.json`, copied and reported.
 
+  /**
+   * The `tries` of the release's row once it holds `update`. A failure is counted as the row turns
+   * to `failed`, whether or not it is told then, so that reading it again counts nothing more.
+   */
+  function triesWith(update: Update, row: ReleaseRow | undefined): number | null {
+    const same = row?.updateId === update.updateId;
+    // A row that is still `installing` for another update is of one that ended and was never read.
+    const unread = !same && row?.state === "installing";
+    const before = unread ? (row.tries ?? 0) + 1 : (row?.tries ?? null);
+    if (update.state !== "failed") return before;
+    // One that left its release the current one is given up on too: a way back by hand from it
+    // must not have it begun again.
+    if (!isBlameless(update) || compareTags(update.tag, current()) <= 0) return GIVEN_UP;
+    const counted = same && row?.state === "failed" && before !== null;
+    return counted ? before : (before ?? 0) + 1;
+  }
+
   function writeRow(update: Update): ReleaseRow {
+    const { tag, commit, reason, updateId } = update;
     const is = update.state === "running" ? "installing" : update.state;
-    const row = db
-      .prepare("SELECT commit_sha, state, reason, update_id FROM releases WHERE tag = ?")
-      .get(update.tag);
-    if (!row) {
-      db.prepare(
-        "INSERT INTO releases (tag, commit_sha, state, reason, update_id, at) VALUES (?, ?, ?, ?, ?, ?)",
-      ).run(update.tag, update.commit, is, update.reason, update.updateId, stamp());
-    } else if (
+    const row = rowOf(tag);
+    const tries = triesWith(update, row);
+    if (
       // The tag may have moved since the row was written, and Try again asks for the row's commit.
-      row.commit_sha !== update.commit ||
+      row?.commit !== commit ||
       row.state !== is ||
-      row.reason !== update.reason ||
-      row.update_id !== update.updateId
+      row.reason !== reason ||
+      row.updateId !== updateId ||
+      row.tries !== tries
     ) {
-      // A failure that was never told and that this update replaces may have been one that is not
-      // tried again, so the release is given up on.
       db.prepare(
-        `UPDATE releases SET commit_sha = ?, state = ?, reason = ?, update_id = ?, at = ?,
-           tries = CASE WHEN state = 'failed' AND update_id IS NOT ?
-             AND reported_update_id IS NOT update_id THEN ? ELSE tries END
-         WHERE tag = ?`,
-      ).run(
-        update.commit,
-        is,
-        update.reason,
-        update.updateId,
-        stamp(),
-        update.updateId,
-        GIVEN_UP,
-        update.tag,
-      );
+        `INSERT INTO releases (tag, commit_sha, state, reason, update_id, tries, at)
+          VALUES (?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT (tag) DO UPDATE SET commit_sha = excluded.commit_sha, state = excluded.state,
+            reason = excluded.reason, update_id = excluded.update_id, tries = excluded.tries,
+            at = excluded.at`,
+      ).run(tag, commit, is, reason, updateId, tries, stamp());
     }
-    return rowOf(update.tag) as ReleaseRow;
+    return rowOf(tag) as ReleaseRow;
   }
 
   async function reportChecked(row: ReleaseRow, { tag, from }: Update): Promise<void> {
@@ -577,24 +568,11 @@ export function updates(deps: UpdatesDeps) {
     if (rowOf(tag)?.reported === updateId) return;
     const row = writeRow(update);
     if (update.state === "running") return;
-    let { tries } = row;
-    if (update.state === "checked") {
-      await reportChecked(row, update);
-    } else {
-      // One that left its release the current one is given up on too: a way back by hand from it
-      // must not have it begun again.
-      const mayGoIn = isBlameless(update) && compareTags(tag, current()) > 0;
-      tries = mayGoIn ? (tries ?? 0) + 1 : GIVEN_UP;
-      if (tries < GIVEN_UP) await reportAgain(row, update);
-      else await reportFailed(row, update);
-    }
-    // Only now: a crash before this posts the outcome a second time, and never loses it. In one
-    // statement, so that a failure is counted once.
-    db.prepare("UPDATE releases SET reported_update_id = ?, tries = ? WHERE tag = ?").run(
-      updateId,
-      tries,
-      tag,
-    );
+    if (update.state === "checked") await reportChecked(row, update);
+    else if (isGivenUp(row.tries)) await reportFailed(row, update);
+    else await reportAgain(row, update);
+    // Only now: a crash before this posts the outcome a second time, and never loses it.
+    db.prepare("UPDATE releases SET reported_update_id = ? WHERE tag = ?").run(updateId, tag);
     await closeBehind();
     await refreshBoard();
   }
@@ -684,7 +662,7 @@ export function updates(deps: UpdatesDeps) {
 
   const isCardOf = (tag: string, text: string) =>
     [`Release ${tag} is ready (commit `, `Update to ${tag} failed: `].some((start) =>
-      unpinged(text).startsWith(start),
+      unmentioned(text).startsWith(start),
     );
 
   /**
@@ -710,7 +688,7 @@ export function updates(deps: UpdatesDeps) {
     // One message that cannot be rewritten must not leave the others their buttons.
     for (const { ref, text } of recent) {
       if (!kept.has(ref.messageId) && isCardOf(tag, text)) {
-        await board.takeButtons(ref, unpinged(text));
+        await board.takeButtons(ref, unmentioned(text));
       }
     }
     await refreshBoard();

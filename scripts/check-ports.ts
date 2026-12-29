@@ -6,7 +6,14 @@ import { execFileSync } from "node:child_process";
 import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-const READ = ["src/", "bin/", "scripts/", "deploy/install.sh", "deploy/uninstall.sh"];
+const READ = [
+  "src/",
+  "bin/",
+  "scripts/",
+  "deploy/install.sh",
+  "deploy/uninstall.sh",
+  "deploy/shared.sh",
+];
 
 const SYSTEMS = [
   "linux",

@@ -32,7 +32,7 @@ import { fakeClock } from "../support/clock.ts";
 import { DANIEL } from "../support/daniel.ts";
 import { fakeGitHub, REPO } from "../support/github.ts";
 import { notedGroups, notedHost, soundHost } from "../support/groups.ts";
-import { emptyDir, read, write } from "../support/home.ts";
+import { commits, emptyDir, read, write } from "../support/home.ts";
 import { settled } from "../support/updater.ts";
 import { fakeUnits } from "../support/updates.ts";
 
@@ -585,6 +585,20 @@ describe("bumbo run", () => {
 });
 
 describe("bumbo todo import", () => {
+  it("imports nothing into a home whose settings hold an id that is none of the door's", async () => {
+    const root = installed();
+    const home = join(root, "home");
+    write(home, "settings/bumbo.json", JSON.stringify({ danielUserId: "@daniel" }));
+    const before = commits(home);
+
+    const { code, out, err } = await bumbo(root, ["todo", "import", HAND_KEPT]);
+
+    expect(err).toEqual(["settings/bumbo.json: danielUserId: not a Discord id"]);
+    expect(out).toEqual([]);
+    expect(code).toBe(1);
+    expect(commits(home)).toEqual(before);
+  });
+
   it("fills the home's list from the hand-kept one, and prints what it imported", async () => {
     const root = installed();
 

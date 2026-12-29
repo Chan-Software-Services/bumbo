@@ -4,4 +4,7 @@ import { openTodo } from "../../src/todo/todo.ts";
 
 const [, , home = "", time = "", text = ""] = process.argv;
 
-openTodo(openHome(home), () => new Date(time)).add([text]);
+openTodo(
+  openHome(home, () => {}),
+  () => new Date(time),
+).add([text]);

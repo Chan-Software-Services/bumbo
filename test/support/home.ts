@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach } from "vitest";
-import { createHome, type NewHome } from "../../src/home/home.ts";
+import { createHome, type Home, type NewHome, openHome } from "../../src/home/home.ts";
 
 /** The author of every commit Bumbo makes. */
 export const BUMBO = "Bumbo <bumbo@localhost>";
@@ -25,6 +25,11 @@ export function freshHome(settings: NewHome["settings"] = {}): string {
   const dir = emptyDir();
   createHome(dir, { soul: "You are Bumbo, a made-up voice.\n", settings });
   return dir;
+}
+
+/** The home opened for a door that refuses no id. */
+export function openedHome(dir: string): Home {
+  return openHome(dir, () => {});
 }
 
 export function read(home: string, path: string): string {

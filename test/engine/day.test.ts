@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Raised } from "../../src/door/fake.ts";
+import { fakeDoor, type Raised } from "../../src/door/fake.ts";
 import { addAt, start, texts } from "../support/bumbo.ts";
 import { fakeClock } from "../support/clock.ts";
 import { command, home, pick, press, receipt, said, submit } from "../support/daniel.ts";
@@ -59,6 +59,16 @@ describe("the brief", () => {
 });
 
 describe("the brief's controls", () => {
+  it("add in a box that takes as long a text as the door's boxes do", async () => {
+    const { door } = await start(home(), fakeClock(at(18, "08:00")), {
+      door: fakeDoor({ fieldLength: 300 }),
+    });
+
+    expect((await press(door, "brief:add")).uses).toMatchObject([
+      { name: "openModal", args: [{ fields: [{ id: "items", maxLength: 300 }] }] },
+    ]);
+  });
+
   it("add, mark done, drop and date, each with its receipt and the brief edited", async () => {
     const dir = home();
     addAt(dir, at(17, "12:00"), ["Oil the gate"]);

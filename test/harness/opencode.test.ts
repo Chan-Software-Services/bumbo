@@ -18,7 +18,6 @@ import { fetchOpencode, opencodePin } from "../../scripts/fetch-opencode.ts";
 import { fakeDoor } from "../../src/door/fake.ts";
 import { startBumbo } from "../../src/engine/bumbo.ts";
 import { type OpencodePaths, opencodeHarness } from "../../src/harness/opencode/opencode.ts";
-import { openHome } from "../../src/home/home.ts";
 import type { ProcessGroups } from "../../src/host/port.ts";
 import { thisHost } from "../../src/host/this-host.ts";
 import { harnessContract } from "../contract/harness.ts";
@@ -26,7 +25,7 @@ import { answeringChecks, say, texts } from "../support/bumbo.ts";
 import { fakeClock } from "../support/clock.ts";
 import { DANIEL } from "../support/daniel.ts";
 import { notedGroups, oneProgram } from "../support/groups.ts";
-import { emptyDir, freshHome } from "../support/home.ts";
+import { emptyDir, freshHome, openedHome } from "../support/home.ts";
 import { answeringLate } from "../support/late-server.ts";
 import { scriptedOpencode } from "../support/opencode.ts";
 import { toolTurn } from "../support/turn.ts";
@@ -140,8 +139,9 @@ describe("the OpenCode adapter", () => {
 
   test("leaves no process of a turn that takes too long", async () => {
     opencode.script({});
-    // A turn waits at most a quarter of its time for its tools, here 6 s: late ones still come.
-    const request = await job("hello", 24_000);
+    // A turn waits at most a quarter of its time for its tools, here 10 s: late ones still come. The
+    // rest is for a start that is slow, as when the whole suite runs beside this.
+    const request = await job("hello", 40_000);
 
     const answer = opencode.harness.runJob({
       ...request,
@@ -156,7 +156,7 @@ describe("the OpenCode adapter", () => {
           started = descendants();
           return started.length;
         },
-        { timeout: 8_000 },
+        { timeout: 25_000 },
       )
       .toBeGreaterThanOrEqual(2);
     await timedOut;
@@ -165,7 +165,7 @@ describe("the OpenCode adapter", () => {
     // A second is not always enough for them to go when the whole suite runs beside this.
     await expect.poll(() => started.flatMap(argv), { timeout: 8_000 }).toEqual([]);
     expect(readdirSync(opencode.paths.turns)).toEqual([]);
-  }, 60_000);
+  }, 90_000);
 
   const talk = async (message: string, resume?: string) => ({
     ...(await job(message)),
@@ -294,7 +294,7 @@ describe("the OpenCode adapter", () => {
       writeFileSync(claude, `#!/bin/sh\nexec '${process.execPath}' '${stub}' "$@"\n`, {
         mode: 0o755,
       });
-      const { settings } = openHome(freshHome({ model: { opencode: model } }));
+      const { settings } = openedHome(freshHome({ model: { opencode: model } }));
       let now = new Date("2027-01-01T12:00:00Z");
       const harness = opencodeHarness({ ...opencode.paths, claude }, () => now)(settings);
       const { access: tools, names } = await toolTurn();
@@ -331,7 +331,7 @@ describe("the OpenCode adapter", () => {
     ["of a provider without a connection", "openai/gpt-5"],
   ])("a model %s has no route, and the words say what to do about it", async (_case, model) => {
     vi.stubEnv("OPENAI_API_KEY", undefined);
-    const { settings } = openHome(freshHome({ model: { opencode: model } }));
+    const { settings } = openedHome(freshHome({ model: { opencode: model } }));
     const { access: tools } = await toolTurn();
 
     await expect(
@@ -402,7 +402,7 @@ describe("what OpenCode is given", () => {
       turns: join(dir, "turns"),
       databases: join(dir, "databases"),
       secrets: ["DISCORD_TOKEN"],
-    })(openHome(freshHome()).settings);
+    })(openedHome(freshHome()).settings);
 
     const answer = harness.runJob({
       instructions: "You are Bumbo.",
@@ -445,7 +445,7 @@ describe("what OpenCode's answer means", () => {
       paths,
       undefined,
       groups,
-    )(openHome(freshHome()).settings).runJob({
+    )(openedHome(freshHome()).settings).runJob({
       instructions: "You are Bumbo.",
       message: "hello",
       tools: { url: "http://127.0.0.1:9/mcp", token: "made-up" },

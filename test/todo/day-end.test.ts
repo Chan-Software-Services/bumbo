@@ -1,9 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { openHome } from "../../src/home/home.ts";
 import { threeDayItems } from "../../src/todo/rules.ts";
 import { openTodo } from "../../src/todo/todo.ts";
 import { fakeClock } from "../support/clock.ts";
-import { BUMBO, commits, freshHome, read, write } from "../support/home.ts";
+import { BUMBO, commits, freshHome, openedHome, read, write } from "../support/home.ts";
 
 // Noon in Taipei on a day of December 2026.
 const noon = (day: number) => `2026-12-${day}T04:00:00Z`;
@@ -11,7 +10,7 @@ const noon = (day: number) => `2026-12-${day}T04:00:00Z`;
 function todoOn(day: number) {
   const home = freshHome();
   const clock = fakeClock(noon(day));
-  const handle = openHome(home);
+  const handle = openedHome(home);
   return { home, clock, todo: openTodo(handle, clock.now), list: () => handle.list("todo") };
 }
 
@@ -130,9 +129,9 @@ Next: 4
     const home = freshHome();
     // 02:00 on the 19th in Taipei, which is still the 18th in Vancouver.
     const clock = fakeClock("2026-12-18T18:00:00Z");
-    openTodo(openHome(home), clock.now).add(["Oil the gate"]);
+    openTodo(openedHome(home), clock.now).add(["Oil the gate"]);
     write(home, "settings/bumbo.json", '{ "zone": "America/Vancouver" }\n');
-    const handle = openHome(home);
+    const handle = openedHome(home);
     const todo = openTodo(handle, clock.now);
 
     expect(todo.endDay()).toBe(false);

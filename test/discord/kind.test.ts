@@ -18,7 +18,7 @@ afterEach(async () => {
 
 /** Opens the door on a home of these settings, with the token under the name the kind gives it. */
 function open(given: SettingsInput = {}) {
-  const home = openHome(freshHome(given));
+  const home = openHome(freshHome(given), DISCORD.checkIds);
   const secrets: Record<string, string> = { DISCORD_TOKEN: discord.token };
   const door = DISCORD.open({
     secret: (name) => secrets[name] ?? "",

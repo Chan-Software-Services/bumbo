@@ -32,7 +32,7 @@ const WAIT_FOR_CLOCK = 10 * 60_000;
 
 export interface BumboOptions {
   homeDir: string;
-  /** Throws when an id among the settings is none of the door's: asked before any are saved. */
+  /** Throws when an id among the settings is none of the door's: asked each time they are read. */
   checkIds: (settings: Settings) => void;
   /** Makes the door, which may keep what it finds in the home's settings. */
   door: (home: Home) => Door;
@@ -104,8 +104,7 @@ async function run(store: Store, options: BumboOptions): Promise<Bumbo> {
   // By the monotonic clock, so that a wall clock put right since the start moves this time with it.
   const startedAt = () => new Date(clock.now().getTime() - (clock.monotonic() - launched));
   // Under the store's lock, as `openHome` asks.
-  const home = openHome(homeDir, settings, options.checkIds);
-  // As soon as the home is open, since it refuses an id among the settings that is none of the door's.
+  const home = openHome(homeDir, options.checkIds, settings);
   const door = guardDoor(options.door(home), { danielUserId: home.settings.danielUserId ?? "" });
   // Under the lock too: of two Bumbos started on one home, only the one that runs removes any.
   await options.harnessFactory.removeTurnDirectories?.();

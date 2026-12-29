@@ -1,9 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { openHome } from "../../src/home/home.ts";
 import { parseDayFile } from "../../src/todo/format.ts";
 import { openTodo } from "../../src/todo/todo.ts";
 import { type FakeClock, fakeClock } from "../support/clock.ts";
-import { BUMBO, commits, freshHome, git, read } from "../support/home.ts";
+import { BUMBO, commits, freshHome, git, openedHome, read } from "../support/home.ts";
 
 // Noon on Friday the 18th in Taipei.
 const NOON = "2026-12-18T04:00:00Z";
@@ -15,7 +14,7 @@ function todoAt(now: string = NOON): {
 } {
   const home = freshHome();
   const clock = fakeClock(now);
-  return { home, clock, todo: openTodo(openHome(home), clock.now) };
+  return { home, clock, todo: openTodo(openedHome(home), clock.now) };
 }
 
 describe("adding", () => {

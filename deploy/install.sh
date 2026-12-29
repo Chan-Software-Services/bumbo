@@ -16,10 +16,11 @@
 # It is the same on every system it installs on, and names none: what is one system's own is in that
 # system's file of `deploy/host/`, which says of each of its functions what this may expect of it.
 # Nor does it name the door that Daniel talks to Bumbo through: what it asks and says of that is in
-# the file of `deploy/door/` that `deploy/door/chosen` names.
+# the file of `deploy/door/` that `deploy/door/chosen` names. What this and the removal both hold is
+# in `deploy/shared.sh`.
 # So this keeps to bash 3.2 and to what every such system's tools know. The manual pages that have
-# the options used here: bash(1), curl(1), date(1), git(1), grep(1), ln(1), mkdir(1), mktemp(1),
-# rm(1), sort(1), sudo(8), tail(1), tar(1), tr(1) and uname(1).
+# the options used here and in `deploy/shared.sh`: bash(1), curl(1), date(1), git(1), grep(1), ln(1),
+# mkdir(1), mktemp(1), rm(1), sort(1), sudo(8), tail(1), tar(1), tr(1) and uname(1).
 #
 # Under the home of `bumbo`, root makes or changes that directory itself and nothing else, and what
 # it reads there it only compares: none of it goes on to a file or to the terminal. Every other write
@@ -29,11 +30,6 @@
 set -euo pipefail
 
 USAGE='Usage: sudo ./deploy/install.sh [--import <file> | --home <archive>] [--ci] [--check]'
-
-fail() {
-  echo "$1" >&2
-  exit 1
-}
 
 ci=false
 check=false
@@ -68,17 +64,6 @@ if [[ -n "$import" && -n "$archive" ]]; then
   echo "$USAGE" >&2
   exit 2
 fi
-
-# Prints where this system's own file is, or would be.
-host_file() {
-  local PATH=/usr/bin:/bin
-  echo "$checkout/deploy/host/$(uname -s | tr '[:upper:]' '[:lower:]').sh"
-}
-
-need_host() {
-  [[ -f "$HOST_FILE" ]] ||
-    fail "Bumbo does not install on this host: deploy/host/ has no file for $(uname -s)."
-}
 
 # What the host's checks say. A check that passed, or that only warns, is told with `--check` alone,
 # and one that failed always, with what to do about it.
@@ -148,6 +133,8 @@ watch_failures() {
 # The host's file comes before any other program is run, since it may say where programs are looked
 # for. Until then that is only where a system keeps its own.
 checkout="$(cd "$(PATH=/usr/bin:/bin dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=deploy/shared.sh
+source "$checkout/deploy/shared.sh"
 HOST_FILE="$(host_file)"
 # shellcheck source=/dev/null # Which file it is depends on the host, and each is checked by itself.
 if [[ -f "$HOST_FILE" ]]; then source "$HOST_FILE"; fi
@@ -302,18 +289,19 @@ bumbo_release() {
   mv "$partial" "$releases/$name"
 }
 
-# Points `current` at the release, and makes the state directory. Each link is replaced by a rename,
-# which is Node's: `mv` would move the new link into the directory that the old one names.
-bumbo_point() {
-  local app="$HOME/app" node="$2/node"
-  local rename='require("node:fs").renameSync(process.argv[1], process.argv[2])'
-  ln -sfn "$app/releases/$1" "$app/current.new"
-  "$node" -e "$rename" "$app/current.new" "$app/current"
-  mkdir -p "$HOME/.local/bin"
-  ln -sfn "$app/current/bin/bumbo" "$HOME/.local/bin/bumbo.new"
-  "$node" -e "$rename" "$HOME/.local/bin/bumbo.new" "$HOME/.local/bin/bumbo"
-  mkdir -p "$app/state"
-  chmod 700 "$app/state"
+# Has the first of these two names under the home be a link to the second, in the place of the link
+# that is there. The rename is Node's, from the directory that comes third: `mv` would move the new
+# link into the directory that the old one names.
+bumbo_link() {
+  local link="$HOME/$1"
+  mkdir -p "$(dirname "$link")"
+  ln -sfn "$HOME/$2" "$link.new"
+  "$3/node" -e 'require("node:fs").renameSync(process.argv[1], process.argv[2])' "$link.new" "$link"
+}
+
+bumbo_state() {
+  mkdir -p "$HOME/app/state"
+  chmod 700 "$HOME/app/state"
 }
 
 # Puts the home of the archive on its stdin in place, once it is seen to be one. No name that starts
@@ -369,12 +357,6 @@ later() {
     "$(printf '%s\n' "$1" "$2" | sort -V | tail -n 1)" == "$1" ]]
 }
 
-# Whether an update is recorded as one that has not ended.
-updating() {
-  local record="$APP/state/update.json"
-  [[ -f "$record" && "$(tr -d ' \n' <"$record")" == *'"state":"running"'* ]]
-}
-
 # Stops the install where step 2 may not move `current`, and reads into step_release's `current`
 # what it names. An update moves it itself, so the install moves it neither under one nor back past
 # one.
@@ -406,7 +388,9 @@ step_release() {
   if [[ "$current" != "$RELEASE" ||
     "$(readlink "$BUMBO" 2>/dev/null || true)" != "$APP/current/bin/bumbo" ||
     "$(mode_of "$APP/state" 2>/dev/null || true)" != 700 ]]; then
-    as_bumbo bumbo_point "$name" "$NODE_BIN"
+    as_bumbo bumbo_link app/current "app/releases/$name" "$NODE_BIN"
+    as_bumbo bumbo_link .local/bin/bumbo app/current/bin/bumbo "$NODE_BIN"
+    as_bumbo bumbo_state
     changed=true
   fi
   step 2 "Node $node_version and the release $name" "$(outcome "$changed")"

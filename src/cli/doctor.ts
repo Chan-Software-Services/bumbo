@@ -36,7 +36,7 @@ function mode(path: string, wanted: number): Check {
 export function doctor(paths: Paths, host: HostSystem, out: (line: string) => void): number {
   const checks = [
     pinnedNode(paths, host),
-    ...host.checks(paths),
+    ...host.checks(),
     mode(paths.root, 0o700),
     mode(paths.secrets, 0o600),
     mode(paths.state, 0o700),

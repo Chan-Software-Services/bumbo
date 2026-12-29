@@ -1,9 +1,19 @@
-import { readdirSync, rmSync } from "node:fs";
+import { existsSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { git as homeGit } from "../../src/home/git.ts";
 import { createHome, openHome } from "../../src/home/home.ts";
-import { BUMBO, commits, emptyDir, freshHome, git, read, write } from "../support/home.ts";
+import type { Settings } from "../../src/home/settings.ts";
+import {
+  BUMBO,
+  commits,
+  emptyDir,
+  freshHome,
+  git,
+  openedHome,
+  read,
+  write,
+} from "../support/home.ts";
 
 function directories(dir: string, under = ""): string[] {
   return readdirSync(join(dir, under), { withFileTypes: true })
@@ -75,7 +85,7 @@ describe("a fresh home", () => {
   it("writes the settings it is given over the defaults", () => {
     const home = freshHome({ zone: "America/Vancouver", danielUserId: "100000000000000001" });
 
-    expect(openHome(home).settings).toMatchObject({
+    expect(openedHome(home).settings).toMatchObject({
       zone: "America/Vancouver",
       danielUserId: "100000000000000001",
       briefTime: "08:00",
@@ -92,19 +102,19 @@ describe("a fresh home", () => {
     // Daniel's uncommitted words are not passed off as Bumbo's own write.
     expect(commits(home)).toEqual([`${BUMBO}: home: create`]);
     expect(git(home, "status", "--porcelain")).toBe(" M SOUL.md\n");
-    expect(openHome(home).settings.zone).toBe("America/Vancouver");
+    expect(openedHome(home).settings.zone).toBe("America/Vancouver");
   });
 });
 
 describe("opening a home", () => {
   it("refuses a directory that is not a home", () => {
-    expect(() => openHome(emptyDir())).toThrow("is not a Bumbo home");
+    expect(() => openedHome(emptyDir())).toThrow("is not a Bumbo home");
   });
 
   it("commits nothing when nothing changed", () => {
     const home = freshHome();
 
-    openHome(home);
+    openedHome(home);
 
     expect(commits(home)).toEqual([`${BUMBO}: home: create`]);
   });
@@ -116,7 +126,7 @@ describe("opening a home", () => {
     git(home, "add", "INDEX.md");
     git(home, "commit", "-qm", "old");
 
-    openHome(home);
+    openedHome(home);
 
     expect(read(home, "INDEX.md")).toBe(index);
     expect(commits(home)[0]).toBe(`${BUMBO}: home: index`);
@@ -126,7 +136,7 @@ describe("opening a home", () => {
     const home = freshHome();
     rmSync(join(home, "playbooks"), { recursive: true });
 
-    openHome(home);
+    openedHome(home);
 
     expect(directories(home)).toContain("playbooks/");
   });
@@ -136,7 +146,7 @@ describe("opening a home", () => {
     write(home, "SOUL.md", "Edited while Bumbo was stopped.\n");
     write(home, "notes.md", "A new file.\n");
 
-    openHome(home);
+    openedHome(home);
 
     expect(commits(home)[0]).toBe(`${BUMBO}: recover: uncommitted change found at start`);
     expect(git(home, "status", "--porcelain")).toBe("");
@@ -158,16 +168,30 @@ describe("opening a home", () => {
     write(home, "settings/bumbo.json", JSON.stringify(settings));
     write(home, "INDEX.md", "An old index.\n");
 
-    expect(() => openHome(home)).toThrow(new RegExp(`^settings/bumbo\\.json: .*${key}`));
+    expect(() => openedHome(home)).toThrow(new RegExp(`^settings/bumbo\\.json: .*${key}`));
     expect(read(home, "INDEX.md")).toBe("An old index.\n");
     expect(commits(home)).toHaveLength(1);
+  });
+
+  it("changes nothing when the door refuses an id among the settings", () => {
+    const home = freshHome({ guildId: "bumbo" });
+    write(home, "SOUL.md", "Edited while Bumbo was stopped.\n");
+    write(home, ".git/index.lock", "");
+    const checkIds = ({ guildId }: Settings) => {
+      throw new Error(`guildId: ${guildId} is refused`);
+    };
+
+    expect(() => openHome(home, checkIds)).toThrow("guildId: bumbo is refused");
+
+    expect(existsSync(join(home, ".git/index.lock"))).toBe(true);
+    expect(commits(home)).toEqual([`${BUMBO}: home: create`]);
   });
 
   it("names a settings file that is not JSON", () => {
     const home = freshHome();
     write(home, "settings/bumbo.json", "{ zone:");
 
-    expect(() => openHome(home)).toThrow(/^settings\/bumbo\.json: /);
+    expect(() => openedHome(home)).toThrow(/^settings\/bumbo\.json: /);
   });
 
   it("takes any id without a space, whichever door it is of", () => {
@@ -177,7 +201,7 @@ describe("opening a home", () => {
       channels: { brief: "C1", needsYou: "+15550100", chat: "-100200", activity: "#activity" },
     };
 
-    expect(openHome(freshHome(ids)).settings).toMatchObject(ids);
+    expect(openedHome(freshHome(ids)).settings).toMatchObject(ids);
   });
 });
 
@@ -215,11 +239,11 @@ describe("the settings of v0.1.0", () => {
     const home = freshHome();
     write(home, "settings/bumbo.json", AS_V0_1_0_WRITES);
 
-    expect(openHome(home).settings).toEqual(JSON.parse(AS_V0_1_0_WRITES));
+    expect(openedHome(home).settings).toEqual(JSON.parse(AS_V0_1_0_WRITES));
   });
 
   it("have every key of the ones written now, in the same shape", () => {
-    const home = openHome(freshHome());
+    const home = openedHome(freshHome());
 
     home.save(JSON.parse(AS_V0_1_0_WRITES));
 

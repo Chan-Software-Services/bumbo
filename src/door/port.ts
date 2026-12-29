@@ -165,12 +165,16 @@ export interface DoorTraits {
   /** The most options of a select, and the longest label of one. */
   selectOptions: number;
   optionLength: number;
+  /** The longest text that a field of a modal takes, in characters. */
+  fieldLength: number;
   /** How long the typing indicator shows, in milliseconds. */
   typingLasts: number;
   /** What the door links without a scheme, as the source of a pattern. */
   bareLinks: string;
   /** The words that mention a user. */
   mention(userId: string): string;
+  /** A text without the mention before it, whoever's it is. Any other text comes back as it is. */
+  unmentioned(text: string): string;
 }
 
 export interface Door {
@@ -224,7 +228,7 @@ export interface DoorKind {
   secrets: readonly string[];
   /** Throws a `SettingsError`, naming the keys, when an id among the settings is none of the door's. */
   checkIds(settings: Settings): void;
-  /** Makes the door, not yet connected. Throws as `checkIds` does. */
+  /** Makes the door, not yet connected, from settings that `checkIds` takes. */
   open(options: DoorOptions): Door;
   /** The link that lets the bot into Daniel's server. */
   inviteUrl(access: DoorAccess): Promise<string>;

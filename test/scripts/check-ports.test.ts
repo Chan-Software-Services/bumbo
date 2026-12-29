@@ -115,14 +115,21 @@ describe("check-ports", () => {
     ]);
   });
 
-  it("reads the code, the command, the scripts and the two scripts of the install", () => {
-    const paths = ["bin/bumbo", "deploy/install.sh", "deploy/uninstall.sh", "scripts/tool.ts"];
+  it("reads the code, the command, the scripts and the three files of the install", () => {
+    const paths = [
+      "bin/bumbo",
+      "deploy/install.sh",
+      "deploy/shared.sh",
+      "deploy/uninstall.sh",
+      "scripts/tool.ts",
+    ];
     const repo = makeRepo(Object.fromEntries(paths.map((path) => [path, "# systemd\n"])));
 
     // From a directory inside the repository as well.
     expect(check(join(repo, "scripts")).faults).toEqual([
       "bin/bumbo:1: names systemd, which belongs to src/host/",
       "deploy/install.sh:1: names systemd, which belongs to deploy/host/",
+      "deploy/shared.sh:1: names systemd, which belongs to deploy/host/",
       "deploy/uninstall.sh:1: names systemd, which belongs to deploy/host/",
       "scripts/tool.ts:1: names systemd, which belongs to src/host/",
     ]);
@@ -166,14 +173,15 @@ describe("check-ports", () => {
     });
   });
 
-  it("says that the door's name in the two scripts of the install belongs to deploy/door/", () => {
-    const paths = ["deploy/install.sh", "deploy/uninstall.sh"];
+  it("says that the door's name in the three files of the install belongs to deploy/door/", () => {
+    const paths = ["deploy/install.sh", "deploy/shared.sh", "deploy/uninstall.sh"];
     const repo = makeRepo(Object.fromEntries(paths.map((path) => [path, "DISCORD_TOKEN\n"])));
 
     expect(check(repo)).toMatchObject({
       status: 1,
       faults: [
         "deploy/install.sh:1: names DISCORD, which belongs to deploy/door/",
+        "deploy/shared.sh:1: names DISCORD, which belongs to deploy/door/",
         "deploy/uninstall.sh:1: names DISCORD, which belongs to deploy/door/",
       ],
     });

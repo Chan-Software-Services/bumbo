@@ -210,9 +210,9 @@ export function standInMac() {
       return lines;
     },
     /**
-     * Runs these lines after `deploy/host/darwin.sh`, the door's file and the install's own
-     * functions, in a shell as strict as the install's, with the stand-ins first on its `PATH` and
-     * the Mac's paths here.
+     * Runs these lines after `deploy/host/darwin.sh`, the door's file, `deploy/shared.sh` and the
+     * install's own functions, in a shell as strict as the install's, with the stand-ins first on
+     * its `PATH` and the Mac's paths here.
      * Without `--norc` bash would read this machine's startup files: its stdin is a socket.
      */
     run(lines: string[], vars: Record<string, string> = {}) {
@@ -220,6 +220,7 @@ export function standInMac() {
       const script = [
         `source '${join(CHECKOUT, "deploy/host/darwin.sh")}'`,
         `source '${join(CHECKOUT, `deploy/door/${CHOSEN}.sh`)}'`,
+        `source '${join(CHECKOUT, "deploy/shared.sh")}'`,
         ...(install.match(/^\w+\(\) \{$[\s\S]*?^\}$/gm) ?? []),
         ...Object.entries(paths).map(([name, path]) => `${name}='${path}'`),
         "NEEDED_PROGRAMS=(/bin/sh)",

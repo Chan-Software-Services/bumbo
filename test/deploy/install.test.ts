@@ -15,10 +15,10 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { CHOSEN, DOOR } from "../../src/door/doors.ts";
 import { commit, git } from "../../src/home/git.ts";
-import { createHome, openHome } from "../../src/home/home.ts";
+import { createHome } from "../../src/home/home.ts";
 import { openTodo } from "../../src/todo/todo.ts";
 import { freshUpdate, type Update } from "../../src/updater/update.ts";
-import { emptyDir } from "../support/home.ts";
+import { emptyDir, openedHome } from "../support/home.ts";
 
 const CHECKOUT = fileURLToPath(new URL("../..", import.meta.url));
 const HAND_KEPT = readFileSync(new URL("../fixtures/hand-kept-today.md", import.meta.url), "utf8");
@@ -27,13 +27,23 @@ function tracked(path: string): string {
   return readFileSync(join(CHECKOUT, path), "utf8");
 }
 
-/** A made-up checkout with one commit and no tag, holding the install script and the door's file. */
+/** What the install and the removal both hold. */
+const SHARED = "deploy/shared.sh";
+
+/** Copies what the install reads before it asks git for a tag, but for the host's own file. */
+function copyInstall(checkout: string): void {
+  mkdirSync(join(checkout, "deploy"));
+  for (const path of ["deploy/install.sh", SHARED]) {
+    cpSync(join(CHECKOUT, path), join(checkout, path));
+  }
+  cpSync(DOORS, join(checkout, "deploy/door"), { recursive: true });
+}
+
+/** A made-up checkout with one commit and no tag, holding the install script. */
 function untaggedCheckout(): string {
   const dir = emptyDir();
   git(dir, "init", "--quiet", "--initial-branch=main");
-  mkdirSync(join(dir, "deploy"));
-  cpSync(join(CHECKOUT, "deploy/install.sh"), join(dir, "deploy/install.sh"));
-  cpSync(DOORS, join(dir, "deploy/door"), { recursive: true });
+  copyInstall(dir);
   writeFileSync(join(dir, ".nvmrc"), tracked(".nvmrc"));
   commit(dir, "a made-up commit", ["deploy", ".nvmrc"]);
   return dir;
@@ -117,9 +127,10 @@ const DOOR_CONSTANTS = [
 /** The two scripts that Daniel runs, and that name no system and no door. */
 const SCRIPTS = ["deploy/install.sh", "deploy/uninstall.sh"];
 
-/** The script's functions, as a shell takes them. */
+/** The script's functions and the shared ones, as a shell takes them. */
 function scriptFunctions(): string[] {
-  return tracked("deploy/install.sh").match(/^\w+\(\) \{$[\s\S]*?^\}$/gm) ?? [];
+  const scripts = tracked(SHARED) + tracked("deploy/install.sh");
+  return scripts.match(/^\w+\(\) \{$[\s\S]*?^\}$/gm) ?? [];
 }
 
 /** What a test sources before the script's functions, which call the host's. */
@@ -253,7 +264,7 @@ describe("deploy/door/chosen", () => {
 
   it.each(SCRIPTS)("names the file of deploy/door/ that %s reads", (script) => {
     const checkout = emptyDir();
-    cpSync(join(CHECKOUT, script), join(checkout, script));
+    for (const file of [script, SHARED]) cpSync(join(CHECKOUT, file), join(checkout, file));
     cpSync(HOSTS, join(checkout, "deploy/host"), { recursive: true });
     mkdirSync(join(checkout, "deploy/door"));
     writeFileSync(join(checkout, "deploy/door/chosen"), "pigeon\n");
@@ -352,7 +363,7 @@ describe("deploy/host/linux.sh", () => {
       "manager_runs",
       "user_systemctl",
     ]);
-    for (const script of SCRIPTS) {
+    for (const script of [...SCRIPTS, SHARED]) {
       const words = tracked(script).split(/\W+/);
       expect(own.filter((name) => words.includes(name))).toEqual([]);
     }
@@ -620,7 +631,7 @@ describe("deploy/install.sh --home", () => {
     const { stdout, stderr, status, userHome, home } = stepAnswers(archiveOf());
 
     expect({ stdout, stderr, status }).toEqual({ stdout: DONE, stderr: "", status: 0 });
-    expect(openHome(home).settings.zone).toBe("Etc/UTC");
+    expect(openedHome(home).settings.zone).toBe("Etc/UTC");
     expect(git(home, "log", "--format=%s").trim()).toBe("home: create");
     expect(git(home, "status", "--porcelain")).toBe("");
     expect(readdirSync(userHome).sort()).toEqual(["home", "secrets.env"]);
@@ -677,7 +688,7 @@ describe("deploy/install.sh --home", () => {
       status: 0,
     });
     expect(git(home, "status", "--porcelain")).toBe("?? since.md\n");
-    expect(openHome(home).settings.zone).toBe("Etc/UTC");
+    expect(openedHome(home).settings.zone).toBe("Etc/UTC");
   });
 
   it("unpacks none of the `._` files that a Mac's tar puts beside a file", () => {
@@ -775,12 +786,12 @@ describe("deploy/install.sh and the system it runs on", () => {
     });
   });
 
-  it.each(SCRIPTS)("%s calls no program that only some systems have", (name) => {
+  it.each([...SCRIPTS, SHARED])("%s calls no program that only some systems have", (name) => {
     const script = tracked(name);
     const words = /\b(useradd|userdel|groupdel|getent|sha256sum|shasum)\b|\bstat -|\bmv -T/g;
 
     expect(script.match(words) ?? []).toEqual([]);
-    expect(script.split("\n")[0]).toBe("#!/bin/bash");
+    if (name !== SHARED) expect(script.split("\n")[0]).toBe("#!/bin/bash");
   });
 });
 
@@ -810,23 +821,32 @@ describe("deploy/install.sh as the user bumbo", () => {
   it("points `current` and the command at a release in the place of the ones that are there", () => {
     const userHome = emptyDir();
     const app = join(userHome, "app");
+    const link = (name: string, target: string) =>
+      expect(
+        asBumbo(userHome, "bumbo_link", [name, target, dirname(process.execPath)]),
+      ).toMatchObject({ stdout: "", stderr: "", status: 0 });
     for (const release of ["v0.1.0", "v0.2.0"]) {
       mkdirSync(join(app, "releases", release, "bin"), { recursive: true });
     }
 
     for (const release of ["v0.1.0", "v0.2.0"]) {
-      expect(asBumbo(userHome, "bumbo_point", [release, dirname(process.execPath)])).toMatchObject({
-        stdout: "",
-        stderr: "",
-        status: 0,
-      });
+      link("app/current", `app/releases/${release}`);
+      link(".local/bin/bumbo", "app/current/bin/bumbo");
       expect(readlinkSync(join(app, "current"))).toBe(join(app, "releases", release));
     }
 
     expect(readlinkSync(join(userHome, ".local/bin/bumbo"))).toBe(join(app, "current/bin/bumbo"));
-    expect(readdirSync(app).sort()).toEqual(["current", "releases", "state"]);
+    expect(readdirSync(app).sort()).toEqual(["current", "releases"]);
     expect(readdirSync(join(app, "releases/v0.1.0"))).toEqual(["bin"]);
-    expect(modeOf(join(app, "state"))).toBe("700");
+    expect(readdirSync(join(userHome, ".local/bin"))).toEqual(["bumbo"]);
+  });
+
+  it("makes a directory for the updates' records that only its owner can look into", () => {
+    const userHome = emptyDir();
+
+    expect(asBumbo(userHome, "bumbo_state", [])).toMatchObject({ stderr: "", status: 0 });
+
+    expect(modeOf(join(userHome, "app/state"))).toBe("700");
   });
 
   it("writes a private file that only its owner can read, whatever its directory gives new files", () => {
@@ -856,7 +876,7 @@ describe("deploy/install.sh as the user bumbo", () => {
 
     expect(asBumbo(userHome, "bumbo_imported", []).status).toBe(1);
 
-    openTodo(openHome(home), () => new Date("2026-12-29T03:00:00Z")).import(HAND_KEPT);
+    openTodo(openedHome(home), () => new Date("2026-12-29T03:00:00Z")).import(HAND_KEPT);
 
     expect(asBumbo(userHome, "bumbo_imported", [])).toMatchObject({ status: 0, stderr: "" });
   });
@@ -940,7 +960,12 @@ describe("deploy/install.sh's step 2", () => {
       record: record("failed"),
     });
 
-    expect(ran).toEqual(["bumbo_release v0.2.0", "bumbo_point v0.2.0"]);
+    expect(ran).toEqual([
+      "bumbo_release v0.2.0",
+      "bumbo_link app/current",
+      "bumbo_link .local/bin/bumbo",
+      "bumbo_state",
+    ]);
     expect(status).toBe(0);
   });
 
@@ -1002,9 +1027,7 @@ describe("deploy/install.sh on a self-check's file", () => {
 describe.skipIf(process.getuid?.() === 0)("deploy/install.sh", () => {
   it("says what git says of a checkout that is none, and not that a tag is missing", () => {
     const dir = emptyDir();
-    mkdirSync(join(dir, "deploy"));
-    cpSync(join(CHECKOUT, "deploy/install.sh"), join(dir, "deploy/install.sh"));
-    cpSync(DOORS, join(dir, "deploy/door"), { recursive: true });
+    copyInstall(dir);
 
     const { status, stdout, stderr } = install(dir, []);
 

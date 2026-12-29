@@ -823,7 +823,7 @@ describe("the paths of deploy/uninstall.sh", () => {
         body,
       ]),
     );
-  const script = tracked("deploy/uninstall.sh");
+  const script = tracked("deploy/shared.sh") + tracked("deploy/uninstall.sh");
 
   it("are constants, and the ones the install has", () => {
     // Only the shell itself, and where `uname` and `dirname` are on every system.
@@ -876,12 +876,4 @@ describe("the paths of deploy/uninstall.sh", () => {
       }
     },
   );
-
-  it("belong to functions that both scripts have alike", () => {
-    const [install, removal] = [functions("deploy/install.sh"), functions("deploy/uninstall.sh")];
-    for (const name of ["fail", "host_file", "need_host", "updating"]) {
-      expect(removal.get(name)).toBeTruthy();
-      expect(removal.get(name)).toBe(install.get(name));
-    }
-  });
 });

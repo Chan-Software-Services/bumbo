@@ -26,9 +26,7 @@ function checkIds({ danielUserId, guildId, channels }: Settings): void {
 export const DISCORD: DoorKind = {
   secrets: [TOKEN],
   checkIds,
-  open({ secret, settings, save, address }) {
-    checkIds(settings);
-    return discordDoor({ token: secret(TOKEN), settings, save, rest: address });
-  },
+  open: ({ secret, settings, save, address }) =>
+    discordDoor({ token: secret(TOKEN), settings, save, rest: address }),
   inviteUrl: ({ secret, address }) => inviteUrl({ token: secret(TOKEN), rest: address }),
 };

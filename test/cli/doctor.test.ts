@@ -1,4 +1,12 @@
-import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -268,7 +276,7 @@ describe("bumbo doctor on a Mac", () => {
    * A Mac as the install leaves it, but for its two files being this user's, with a `sudo` and a
    * `launchctl` first on the PATH. `sudo` only ever says what it would allow.
    */
-  function mac({ sudo = "exit 0", launchctl = "exit 0" } = {}) {
+  function mac({ sudo = "exit 0", launchctl = "exit 0", owner = process.getuid?.() } = {}) {
     const bin = emptyDir();
     script(join(bin, "sudo"), ['[ "$1 $2" = "-n -l" ] || exit 64', sudo]);
     script(join(bin, "launchctl"), [`[ "$*" = "${PRINT}" ] || exit 64`, launchctl]);
@@ -279,10 +287,7 @@ describe("bumbo doctor on a Mac", () => {
     const adapter = macosHost("arm64");
     const host = {
       ...adapter,
-      checks: (paths: Parameters<typeof adapter.checks>[0]) => [
-        jobsInPlace(jobs, process.getuid?.()),
-        ...adapter.checks(paths).slice(1),
-      ],
+      checks: () => [jobsInPlace(jobs, owner), ...adapter.checks().slice(1)],
     };
     return { root, jobs, doctor: () => doctor(root, { host }) };
   }
@@ -313,14 +318,39 @@ describe("bumbo doctor on a Mac", () => {
     });
   });
 
-  it("fails when the file of a job is missing", async () => {
+  it.each<[string, (job: string) => void, string]>([
+    ["is missing", (job) => rmSync(job), "is missing"],
+    [
+      "may be written by others",
+      (job) => chmodSync(job, 0o664),
+      "is not in place: others may write the file there",
+    ],
+    [
+      "is a link",
+      (job) => {
+        renameSync(job, `${job}.there`);
+        symlinkSync(`${job}.there`, job);
+      },
+      "is not in place: what is there is not a file",
+    ],
+  ])("fails when the file of a job %s, and says so", async (_, change, wrong) => {
     const { root, jobs, doctor } = mac();
-    rmSync(jobs[1] as string);
+    change(jobs[1] as string);
 
-    const missing = `FAIL  Bumbo's launchd job ${jobs[1]} is missing`;
+    const line = `FAIL  Bumbo's launchd job ${jobs[1]} ${wrong}`;
     expect(await doctor()).toEqual({
       code: 1,
-      out: but(allRightOnMac(root), "Bumbo's launchd jobs", missing),
+      out: but(allRightOnMac(root), "Bumbo's launchd jobs", line),
+    });
+  });
+
+  it("fails when the file of a job is not root's, and says so", async () => {
+    const { root, jobs, doctor } = mac({ owner: (process.getuid?.() as number) + 1 });
+
+    const line = `FAIL  Bumbo's launchd job ${jobs[0]} is not in place: the file there is not root's`;
+    expect(await doctor()).toEqual({
+      code: 1,
+      out: but(allRightOnMac(root), "Bumbo's launchd jobs", line),
     });
   });
 

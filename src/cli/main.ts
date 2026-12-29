@@ -196,7 +196,7 @@ async function starting(at: Surroundings): Promise<Bumbo> {
     current: paths.current,
     service: at.service ?? system.service(programs(groups), paths),
     github: (repo) => gitHubApi(repo, { api: at.github }),
-    host: { installFiles: system.installFiles, fault: () => hostFault(system.checks(paths)) },
+    host: { installFiles: system.installFiles, fault: () => hostFault(system.checks()) },
     clock: at.clock,
   });
 }
@@ -219,7 +219,7 @@ function withStore<T>(paths: Paths, work: (home: Home) => T): T {
     throw new Refused("Bumbo is running; stop it first: bumbo service stop");
   }
   try {
-    return work(openHome(paths.home));
+    return work(openHome(paths.home, DOOR.checkIds));
   } finally {
     store.close();
   }
@@ -300,7 +300,7 @@ async function update(at: Surroundings, tag: string): Promise<number> {
   const paths = pathsOf(at.root);
   if (!underWay(readUpdate(paths.state), tag)) {
     const { checks, installFiles } = at.host ?? thisHost();
-    const fault = hostFault(checks(paths));
+    const fault = hostFault(checks());
     if (fault !== undefined) {
       throw new Refused(`An update cannot be made on this host: ${fault}. Run the install again.`);
     }

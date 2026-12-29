@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { fakeDoor } from "../../src/door/fake.ts";
 import { pinger } from "../../src/engine/ping.ts";
-import { openHome } from "../../src/home/home.ts";
 import { openStore, type Store } from "../../src/store/store.ts";
 import { start, texts } from "../support/bumbo.ts";
 import { fakeClock } from "../support/clock.ts";
 import { DANIEL, home } from "../support/daniel.ts";
+import { openedHome } from "../support/home.ts";
 
 // Every time is Taipei's, the home's zone, whose quiet hours are 22:00 to 08:00.
 const at = (day: number, time: string) => `2026-12-${day}T${time}+08:00`;
@@ -27,7 +27,7 @@ function setUp(time: string, dir = home()) {
   stores.add(store);
   const door = fakeDoor();
   const clock = fakeClock(time);
-  const pings = pinger({ store, home: openHome(dir), door, clock });
+  const pings = pinger({ store, home: openedHome(dir), door, clock });
   return { dir, store, door, clock, pings };
 }
 

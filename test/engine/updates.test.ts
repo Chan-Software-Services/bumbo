@@ -1386,7 +1386,10 @@ describe("an update that ended", () => {
   });
 
   it("failed is pinged with the door's own mention, which the card's last words are without", async () => {
-    const door = fakeDoor({ mention: (userId) => `@[${userId}]` });
+    const door = fakeDoor({
+      mention: (userId) => `@[${userId}]`,
+      unmentioned: (text) => text.replace(/^@\[\d+\] /, ""),
+    });
     const { paths } = await failing({ door });
     expect(shown(door)).toEqual([[`@[${DANIEL}] ${FAILED}`, "Try again"]]);
     runs(paths, NEWER);
@@ -1549,6 +1552,27 @@ describe("an update that failed through no fault of its release's", () => {
     ]);
   });
 
+  it("is counted and begun again though it was never told and an update to another release replaced it", async () => {
+    const { door, paths, units, clock, bumbo } = await updating();
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    refuses(door, "did not go through");
+    fails(paths, units, untouched);
+    await passes(clock, MINUTE);
+    expect(logged).toHaveBeenCalledWith("Could not follow update.json: No route to host");
+
+    // `bumbo update v0.1.5`.
+    updateIs(paths, { tag: "v0.1.5", state: "checked", step: "4" });
+    runs(paths, "v0.1.5");
+    await passes(clock, HALF_AN_HOUR);
+
+    expect(await begun(paths)).toMatchObject({ tag: TAG, state: "running" });
+    expect(units.started).toHaveLength(2);
+    await bumbo.close();
+    expect(recorded(paths.home).releases).toContainEqual(
+      expect.objectContaining({ tag: TAG, state: "installing", tries: 1 }),
+    );
+  });
+
   it("is counted once, whenever the engine is started again", async () => {
     const first = await updating();
     await first.bumbo.close();
@@ -1698,6 +1722,22 @@ describe("an update that is not tried again", () => {
     // `bumbo update v0.2.0`.
     updateIs(paths, { state: "failed", db: "untouched", reason: REASON });
     takes();
+    await passes(clock, 2 * HALF_AN_HOUR);
+
+    expect(units.started).toHaveLength(2);
+    expect(await only(door)).toBeDefined();
+  });
+
+  it("is not begun again when its failure was never read and another update to it has replaced it", async () => {
+    const { door, paths, units, clock } = await updating();
+    fails(paths, units, { db: "untouched" });
+    await passes(clock, MINUTE);
+    await passes(clock, HALF_AN_HOUR);
+    expect(units.started).toHaveLength(2);
+    fails(paths, units, { step: "5-end", db: "restored" });
+
+    // `bumbo update v0.2.0`, before Bumbo has looked at the update file again.
+    updateIs(paths, { state: "failed", db: "untouched", reason: REASON });
     await passes(clock, 2 * HALF_AN_HOUR);
 
     expect(units.started).toHaveLength(2);
