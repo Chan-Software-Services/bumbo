@@ -150,7 +150,7 @@ describe("the self-check at a start", () => {
     expect(harness.requests).toHaveLength(1);
   });
 
-  it("says a failure's plain words with the way out, in the channel and in its file", async () => {
+  it("says a failure's plain words, in the channel and in its file", async () => {
     const state = join(emptyDir(), "state");
     const harness = fakeHarness();
     harness.script(() => {

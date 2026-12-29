@@ -90,11 +90,14 @@ async function answerAfterWait(outcome: string, { code, stdout, stderr }: Exit):
 /**
  * The configuration's `providers` for a model of the Claude Agent provider. OpenCode uses that
  * provider when its database holds a connection for it or the configuration names it, and each
- * week's new database holds none. The model is named too, since a new database has no list of them.
+ * week's new database holds none. The model is named too, with the variant after its `#`, since a
+ * new database has no list of them. A variant of this provider is an effort, as its own list has it.
  */
 function claudeAgent(model: string) {
-  const [, name] = /^claude-agent\/([^#]+)/.exec(model) ?? [];
-  return name === undefined ? {} : { "claude-agent": { models: { [name]: {} } } };
+  const [, name, effort] = /^claude-agent\/([^#]+)(?:#(.+))?/.exec(model) ?? [];
+  if (name === undefined) return {};
+  const variants = effort === undefined ? [] : [{ id: effort, settings: { effort } }];
+  return { "claude-agent": { models: { [name]: { variants } } } };
 }
 
 function config(

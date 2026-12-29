@@ -9,7 +9,7 @@ export type HarnessErrorKind = "unavailable" | "refused" | "timeout" | "bad-outp
 
 export class HarnessError extends Error {
   readonly kind: HarnessErrorKind;
-  /** Words for Daniel with the way out, where the harness knows one: the message is for the log. */
+  /** Words for Daniel on what to do, where the harness knows it: the message is for the log. */
   readonly plain: string | undefined;
 
   constructor(kind: HarnessErrorKind, message: string = kind, plain?: string) {

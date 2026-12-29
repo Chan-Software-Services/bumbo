@@ -21,10 +21,16 @@ function kindOf(type: string): HarnessErrorKind {
   return REFUSED.test(type) ? "refused" : "unavailable";
 }
 
-/** What to say of a model that no provider OpenCode can use offers. */
+/**
+ * How OpenCode's message of a model that none of its usable providers offers begins. The type of that
+ * error, `provider.no-route`, is also that of a variant it does not know and of a provider that does
+ * not start.
+ */
+const UNAVAILABLE = "Model unavailable: ";
+/** What to say of such a model. */
 const NO_ROUTE =
   "OpenCode has no connection for the model, or does not know it; name another as " +
-  `model.opencode in ${SETTINGS_PATH}, or switch with /harness set`;
+  `model.opencode in ${SETTINGS_PATH} and restart Bumbo, or switch with /harness set`;
 
 function events(stdout: string): Event[] {
   return stdout
@@ -45,7 +51,8 @@ export function answerOf(code: number | null, stdout: string, stderr: string): A
   const failed = printed.find((event) => event.type === "error")?.error;
   if (failed) {
     const type = failed.type ?? "unknown";
-    const plain = type === "provider.no-route" ? NO_ROUTE : undefined;
+    const noRoute = type === "provider.no-route" && failed.message?.startsWith(UNAVAILABLE);
+    const plain = noRoute ? NO_ROUTE : undefined;
     throw new HarnessError(kindOf(type), `OpenCode: ${type}: ${failed.message}`, plain);
   }
   if (code !== 0) {

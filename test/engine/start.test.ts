@@ -5,12 +5,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { fakeDoor } from "../../src/door/fake.ts";
 import { systemClock } from "../../src/engine/clock.ts";
 import { claudeCodeHarness } from "../../src/harness/claude-code/claude-code.ts";
+import { fakeHarness } from "../../src/harness/fake.ts";
 import { opencodeHarness } from "../../src/harness/opencode/opencode.ts";
+import { SETTINGS_PATH, type Settings } from "../../src/home/settings.ts";
 import { linuxHost } from "../../src/host/linux/linux.ts";
-import { activity, addAt, start, texts } from "../support/bumbo.ts";
+import { activity, addAt, say, start, texts } from "../support/bumbo.ts";
 import { fakeClock } from "../support/clock.ts";
 import { command, home, receipt, said } from "../support/daniel.ts";
-import { emptyDir, freshHome, write } from "../support/home.ts";
+import { emptyDir, freshHome, read, write } from "../support/home.ts";
 
 const EIGHT = "2026-12-18T08:00:00+08:00";
 
@@ -95,6 +97,28 @@ describe("a start", () => {
     await start(freshHome(), fakeClock(EIGHT), { harnessFactory: harnessOn(turns) });
 
     expect(readdirSync(turns)).toEqual([]);
+  });
+
+  it("is when a hand edit of the model is taken up, and not before", async () => {
+    const homeDir = home();
+    const harness = fakeHarness();
+    const asked: string[] = [];
+    const harnessFactory = ({ model }: Settings) => {
+      asked.push(model.opencode);
+      return harness;
+    };
+    const { bumbo, door } = await start(homeDir, fakeClock(EIGHT), { harnessFactory });
+    const settings = JSON.parse(read(homeDir, SETTINGS_PATH));
+    settings.model.opencode = "made-up/model";
+    write(homeDir, SETTINGS_PATH, JSON.stringify(settings));
+
+    await say(door, "one");
+    expect(asked.at(-1)).toBe("claude-agent/sonnet");
+    await bumbo.close();
+
+    const again = await start(homeDir, fakeClock(EIGHT), { harnessFactory });
+    await say(again.door, "two");
+    expect(asked.at(-1)).toBe("made-up/model");
   });
 
   it("closes the door it connected when it fails after that", async () => {

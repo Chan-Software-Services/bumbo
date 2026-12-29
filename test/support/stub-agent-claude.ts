@@ -1,6 +1,6 @@
 // A stand-in for the `claude` that OpenCode's Claude Agent provider runs, as a process: it speaks the
-// Agent SDK's messages, one JSON a line both ways, and answers each prompt with the model it was
-// started for and the tools it is offered.
+// Agent SDK's messages, one JSON a line both ways, and answers each prompt with the model and the
+// effort it was started for and the tools it is offered.
 import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
 
@@ -9,6 +9,7 @@ const args = process.argv.slice(2);
 const argument = (flag: string) =>
   args.find((one) => one.startsWith(`${flag}=`))?.slice(flag.length + 1);
 const model = argument("--model");
+const effort = argument("--effort");
 const session = argument("--resume") ?? argument("--session-id") ?? randomUUID();
 
 const say = (message: object) => process.stdout.write(`${JSON.stringify(message)}\n`);
@@ -98,6 +99,6 @@ for await (const line of createInterface({ input: process.stdin })) {
   if (type === "user") askForTools();
   if (type === "control_response") {
     const tools: { name: string }[] = response.response?.mcp_response?.result?.tools ?? [];
-    answer(JSON.stringify({ model, tools: tools.map(({ name }) => name) }));
+    answer(JSON.stringify({ model, effort, tools: tools.map(({ name }) => name) }));
   }
 }
