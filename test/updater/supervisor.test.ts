@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -12,6 +13,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { Paths } from "../../src/cli/paths.ts";
 import { writeUpdate } from "../../src/updater/update.ts";
@@ -64,6 +66,16 @@ function cloned(paths: Paths, of: string): string {
   const release = join(paths.releases, TAG);
   git(emptyDir(), "clone", "--quiet", "--depth", "1", "--branch", of, repo.url, release);
   writeFileSync(join(release, "left-by-an-earlier-start"), "");
+  return release;
+}
+
+/** Leaves the release directory of `TAG` as the install writes one: the tag `of`, with no repository. */
+function archived(paths: Paths, of: string): string {
+  const release = join(paths.releases, TAG);
+  const tar = join(emptyDir(), "release.tar");
+  git(fileURLToPath(repo.url), "archive", "--output", tar, of);
+  mkdirSync(release);
+  execFileSync("tar", ["-xf", tar, "-C", release]);
   return release;
 }
 
@@ -687,24 +699,48 @@ describe("a release directory an earlier start left", () => {
     expect(links(paths)).toEqual({ current: FROM, previous: TAG });
   });
 
-  it("fails the update at once when it is the previous release and the install put it in", async () => {
+  it("is used as it is when it is the previous release and the install put it in", async () => {
     const paths = installed(freshTo(repo));
     const fake = fakeHost(paths, repo);
-    const release = cloned(paths, TAG);
-    // The install writes a release with `git archive`.
-    rmSync(join(release, ".git"), { recursive: true });
+    const release = archived(paths, TAG);
     symlinkSync(release, paths.previous);
 
     expect(await supervised(fake, paths)).toBe(0);
 
-    expect(updateOf(paths)).toMatchObject({
-      state: "failed",
-      db: "untouched",
-      reason: `step 1: releases/${TAG} is the previous release at another commit`,
-    });
-    expect(made(fake)).toEqual(["active"]);
-    expect(links(paths)).toEqual({ current: FROM, previous: TAG });
+    expect(updateOf(paths)).toMatchObject({ state: "checked", reason: null });
+    expect(made(fake)).not.toContain("clone");
+    expect(links(paths)).toEqual({ current: TAG, previous: FROM });
   });
+
+  it.each([
+    ["is at another commit", "v0.2.0", () => {}],
+    [
+      "does not name its commit",
+      TAG,
+      (file: string) => writeFileSync(file, 'const ARCHIVED = "$Format:%h$";\n'),
+    ],
+    ["names an empty commit", TAG, (file: string) => writeFileSync(file, 'const ARCHIVED = "";\n')],
+    ["has no file that names it", TAG, (file: string) => rmSync(file)],
+  ])(
+    "fails the update at once when the previous release the install put in %s",
+    async (_, of, change) => {
+      const paths = installed(freshTo(repo));
+      const fake = fakeHost(paths, repo);
+      const release = archived(paths, of);
+      change(join(release, "src/engine/release.ts"));
+      symlinkSync(release, paths.previous);
+
+      expect(await supervised(fake, paths)).toBe(0);
+
+      expect(updateOf(paths)).toMatchObject({
+        state: "failed",
+        db: "untouched",
+        reason: `step 1: releases/${TAG} is the previous release at another commit`,
+      });
+      expect(made(fake)).toEqual(["active"]);
+      expect(links(paths)).toEqual({ current: FROM, previous: TAG });
+    },
+  );
 
   it("fails the update at once when it is the current release, at another commit", async () => {
     const paths = installed(freshTo(repo));

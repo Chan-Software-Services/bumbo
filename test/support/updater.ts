@@ -2,7 +2,7 @@
 // temporary directory, and a host whose service and time the test holds.
 import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, readlinkSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readlinkSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach } from "vitest";
@@ -31,6 +31,11 @@ export interface ReleaseRepo {
 export function releaseRepo(): ReleaseRepo {
   const work = emptyDir();
   git(work, "init", "--quiet", "--initial-branch=main");
+  // What a release tells its own commit by, as the project has it.
+  mkdirSync(join(work, "src/engine"), { recursive: true });
+  for (const file of ["src/engine/release.ts", "src/engine/.gitattributes"]) {
+    copyFileSync(new URL(`../../${file}`, import.meta.url), join(work, file));
+  }
   const release = (version: string) => {
     writeFileSync(join(work, "package.json"), `${JSON.stringify({ name: "bumbo", version })}\n`);
     git(work, "add", "--all");
