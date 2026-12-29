@@ -19,7 +19,7 @@ A rollback puts back the database saved before the update (0003), which does not
   One that has a record is not taken in again.
 - After each start, and after a gap in the connection, the engine asks the door for all that was written since, and takes in what has no record, oldest first, before anything written later.
   When the door still cannot list it after a few tries, or cannot open its thread, it is tried again each minute, and what is written later no longer waits for it.
-- The first start of a release that does this begins from that start, and answers nothing older.
+- The first start of a release that does this begins from that start, and catches up on nothing older.
 - What is more than a day old by then gets no turn: Daniel is told once how many such messages there are, with a link to the first.
 - A rollback writes into its copy of the database, beside the restore marker, the window in which that copy knows nothing of what was done.
   For a message of that window the door's own history says whether the failed release answered it.

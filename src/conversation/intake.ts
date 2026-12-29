@@ -20,13 +20,13 @@ const TRIES = 5;
 const TRY_AGAIN = 15_000;
 const NAME_LENGTH = 40;
 
-/** The time from which a catch-up asks for what was written: all before it is dealt with. */
+/** All that was written before this time is dealt with, so a catch-up takes in only what is later. */
 const SINCE = "messages_since";
 /** The restore marker whose catch-up is done. */
 const RESTORE_SEEN = "restore_seen";
 /** The restore marker whose saved jobs are settled, which they are before its catch-up is done. */
 const RESTORE_SETTLED = "restore_settled";
-/** The messages that were too old to answer, oldest first, until Daniel is told of them. */
+/** The messages that were too old to answer, as they were set aside, until Daniel is told of them. */
 const LATE = "late_messages";
 
 type Said = Pick<Written, "ref" | "at" | "text" | "topLevel">;
