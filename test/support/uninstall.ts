@@ -93,6 +93,7 @@ export function uninstall(
     script.replace("((EUID == 0))", "((0 == 0))"),
   );
   chmodSync(join(checkout, "deploy/uninstall.sh"), 0o755);
+  cpSync(join(CHECKOUT, "deploy/shared.sh"), join(checkout, "deploy/shared.sh"));
   cpSync(join(CHECKOUT, "deploy/door"), join(checkout, "deploy/door"), { recursive: true });
   cpSync(join(CHECKOUT, "deploy/host", host.file), join(checkout, "deploy/host/real.sh"));
   const programs = join(host.dir, "uninstall-bin");

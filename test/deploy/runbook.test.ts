@@ -183,18 +183,21 @@ describe("the first run on a Mac", () => {
   });
 
   it("has every question of the scripts at the step where it is asked", () => {
-    const questions = ["deploy/install.sh", "deploy/uninstall.sh", "deploy/host/darwin.sh"].flatMap(
-      (path) => {
-        const script = tracked(path);
-        const asked = [
-          ...script.matchAll(/read -\w+ -p (['"])(.*?)\1|printf '([^'\\]+: )'$/gm),
-        ].map(([, , prompt, printed]) => (prompt ?? printed)?.trim());
-        // No `read` asks without words that are found here; a loop's reads the script's own lines.
-        const reads = lines(script).filter((line) => /^(?!.*while IFS= ).*\bread -/.test(line));
-        expect(asked, path).toHaveLength(reads.length);
-        return asked;
-      },
-    );
+    const questions = [
+      "deploy/install.sh",
+      "deploy/uninstall.sh",
+      "deploy/shared.sh",
+      "deploy/host/darwin.sh",
+    ].flatMap((path) => {
+      const script = tracked(path);
+      const asked = [...script.matchAll(/read -\w+ -p (['"])(.*?)\1|printf '([^'\\]+: )'$/gm)].map(
+        ([, , prompt, printed]) => (prompt ?? printed)?.trim(),
+      );
+      // No `read` asks without words that are found here; a loop's reads the script's own lines.
+      const reads = lines(script).filter((line) => /^(?!.*while IFS= ).*\bread -/.test(line));
+      expect(asked, path).toHaveLength(reads.length);
+      return asked;
+    });
     expect(questions).toEqual([
       "$TOKEN_PROMPT",
       "$USER_ID_PROMPT",

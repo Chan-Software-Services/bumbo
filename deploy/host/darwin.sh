@@ -4,7 +4,7 @@
 #
 # What the install and its removal need of a Mac. `deploy/host/linux.sh` says what each constant and
 # function that the two files share is for, and what those may use of the two scripts; here is only
-# what is a Mac's. It also uses the install's `name` and `NODE_BIN`.
+# what is a Mac's. It also uses the install's `name`, `NODE_BIN` and `bumbo_link`.
 #
 # macOS has bash 3.2 and BSD's tools, and the manual pages that have the options used here are:
 # awk(1), chmod(1), chown(8), curl(1), date(1), df(1), dscl(1), git(1), grep(1), id(1), install(1),
@@ -498,14 +498,6 @@ log_name() {
   echo "sudo tail -n 50 $LOGS/service.log"
 }
 
-# This file's own: points `supervisor` at the release, as `bumbo_point` does `current`.
-bumbo_supervisor() {
-  local app="$HOME/app"
-  ln -sfn "$app/releases/$1" "$app/supervisor.new"
-  "$2/node" -e 'require("node:fs").renameSync(process.argv[1], process.argv[2])' \
-    "$app/supervisor.new" "$app/supervisor"
-}
-
 # An update has launchd run the supervisor, which stops and starts Bumbo. With no update recorded it
 # only looks whether it may, and unloads its own job. So the job that goes by itself has shown that
 # the `sudo` rule, the file and the switch in System Settings are all right.
@@ -513,7 +505,7 @@ try_supervisor() {
   local waited=0
   if updating; then return; fi
   unload "$SUPERVISOR"
-  as_bumbo bumbo_supervisor "$name" "$NODE_BIN"
+  as_bumbo bumbo_link app/supervisor "app/releases/$name" "$NODE_BIN"
   bootstrap "$SUPERVISOR_PLIST"
   while loaded "$SUPERVISOR"; do
     if ((waited >= 30)); then

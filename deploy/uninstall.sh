@@ -13,17 +13,13 @@
 #
 # Like the install it names no system and no door: what is one system's own, each path it deletes
 # included, is a constant or a function of that system's file of `deploy/host/`, and what is left of
-# the door is a constant of the file of `deploy/door/` that `deploy/door/chosen` names. So this too
-# keeps to bash 3.2 and to what every such system's tools know. The manual pages that have the
-# options used here: bash(1), grep(1), kill(1), rm(1), tail(1), tar(1), tr(1) and uname(1).
+# the door is a constant of the file of `deploy/door/` that `deploy/door/chosen` names. What this and
+# the install both hold is in `deploy/shared.sh`. So this too keeps to bash 3.2 and to what every such
+# system's tools know. The manual pages that have the options used here and in `deploy/shared.sh`:
+# bash(1), grep(1), kill(1), rm(1), tail(1), tar(1), tr(1) and uname(1).
 set -euo pipefail
 
 USAGE='Usage: sudo ./deploy/uninstall.sh [--save-home <file> | --delete-home] [--yes]'
-
-fail() {
-  echo "$1" >&2
-  exit 1
-}
 
 usage() {
   echo "$USAGE" >&2
@@ -52,22 +48,6 @@ while (($# > 0)); do
   esac
 done
 if [[ -n "$save" ]] && "$delete"; then usage; fi
-
-# Prints where this system's own file is, or would be.
-host_file() {
-  local PATH=/usr/bin:/bin
-  echo "$checkout/deploy/host/$(uname -s | tr '[:upper:]' '[:lower:]').sh"
-}
-
-need_host() {
-  [[ -f "$HOST_FILE" ]] ||
-    fail "Bumbo does not install on this host: deploy/host/ has no file for $(uname -s)."
-}
-
-updating() {
-  local record="$APP/state/update.json"
-  [[ -f "$record" && "$(tr -d ' \n' <"$record")" == *'"state":"running"'* ]]
-}
 
 is_there() {
   [[ -e "$1" || -L "$1" ]]
@@ -292,6 +272,8 @@ ask() {
 }
 
 checkout="$(cd "$(PATH=/usr/bin:/bin dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=deploy/shared.sh
+source "$checkout/deploy/shared.sh"
 HOST_FILE="$(host_file)"
 need_host
 # shellcheck source=/dev/null # Which file it is depends on the host, and each is checked by itself.
