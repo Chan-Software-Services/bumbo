@@ -224,11 +224,12 @@ async function end(start: Start): Promise<number> {
 }
 
 /**
- * Ends an update whose step failed its last try. The reason ends with `SLEPT` when the host slept
- * as the release started, unless its probe failed: such a release is unsafe whenever it is asked.
+ * Ends an update whose step failed its last try. `SLEPT` is put after `why` when the host slept as
+ * the release started, unless its probe failed: such a release is unsafe whenever it is asked.
  */
 async function fail(start: Start, step: Step, why: string, check?: SelfCheckFile): Promise<number> {
-  const slept = start.update.reason === SLEPT && check?.probe !== "fail";
+  // Read here, since the check may be written with no wait of step 4 left to find it.
+  const slept = start.update.reason === SLEPT && readCheck(start)?.probe !== "fail";
   const reason = slept ? `${why}; ${SLEPT}` : why;
   if (UNTOUCHED.includes(step)) {
     start.write({ step: "5-end", reason, db: "untouched", attempts: 0 });

@@ -484,6 +484,26 @@ describe("a host that sleeps while the new release starts", () => {
       });
     }
   });
+
+  it("leaves the words out for a probe that failed, though no wait of step 4 read its check", async () => {
+    for (const step of ["3-start", "4"] as const) {
+      const paths = installed(freshTo(repo));
+      const fake = fakeHost(paths, repo);
+      fake.engine = () => writeSelfCheck(paths, { probe: "fail" });
+      fake.killAt = (logged) => logged.startsWith("step 4, waiting");
+      await expect(supervised(fake, paths)).rejects.toBeInstanceOf(Killed);
+      fake.killAt = undefined;
+      writeUpdate(paths.state, { ...updateOf(paths), step, reason: WORDS, runs: 5 });
+
+      expect(await supervised(fake, paths)).toBe(0);
+
+      expect(updateOf(paths)).toMatchObject({
+        state: "failed",
+        reason: `step ${step}: the supervisor kept stopping`,
+        modelOnly: false,
+      });
+    }
+  });
 });
 
 describe("a try that never returns", () => {

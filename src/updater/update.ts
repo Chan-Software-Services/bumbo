@@ -41,7 +41,7 @@ const Shape = z.strictObject({
   /** The sub-step being made, or the last one made when the update has ended. */
   step: z.enum(STEPS),
   state: z.enum(["running", "checked", "failed"]),
-  /** Why the update failed; while it runs, null or `SLEPT`. */
+  /** Why the update failed; null or `SLEPT` until it has. */
   reason: z.string().nullable(),
   /** Whether it failed for the model alone, so that Daniel may install it anyway. */
   modelOnly: z.boolean(),
@@ -64,8 +64,9 @@ const Shape = z.strictObject({
 export type Update = z.infer<typeof Shape>;
 
 /**
- * What the `reason` says once the host slept while the new release started, and still says at the
- * end of an update that then failed: the failure need not be the release's.
+ * What the `reason` says once the host slept while the new release started. The reason of an update
+ * that then failed has it too, unless the release's probe failed: the failure need not be the
+ * release's.
  */
 export const SLEPT = "the host slept while the new release started";
 
