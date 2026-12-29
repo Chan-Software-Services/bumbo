@@ -140,8 +140,9 @@ describe("the OpenCode adapter", () => {
 
   test("leaves no process of a turn that takes too long", async () => {
     opencode.script({});
-    // A turn waits at most a quarter of its time for its tools, here 6 s: late ones still come.
-    const request = await job("hello", 24_000);
+    // A turn waits at most a quarter of its time for its tools, here 10 s: late ones still come. The
+    // rest is for a start that is slow, as when the whole suite runs beside this.
+    const request = await job("hello", 40_000);
 
     const answer = opencode.harness.runJob({
       ...request,
@@ -156,7 +157,7 @@ describe("the OpenCode adapter", () => {
           started = descendants();
           return started.length;
         },
-        { timeout: 8_000 },
+        { timeout: 25_000 },
       )
       .toBeGreaterThanOrEqual(2);
     await timedOut;
@@ -165,7 +166,7 @@ describe("the OpenCode adapter", () => {
     // A second is not always enough for them to go when the whole suite runs beside this.
     await expect.poll(() => started.flatMap(argv), { timeout: 8_000 }).toEqual([]);
     expect(readdirSync(opencode.paths.turns)).toEqual([]);
-  }, 60_000);
+  }, 90_000);
 
   const talk = async (message: string, resume?: string) => ({
     ...(await job(message)),
