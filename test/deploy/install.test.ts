@@ -30,7 +30,7 @@ function tracked(path: string): string {
 /** What the install and the removal both hold. */
 const SHARED = "deploy/shared.sh";
 
-/** Copies what the install reads before it asks git for a tag. */
+/** Copies what the install reads before it asks git for a tag, but for the host's own file. */
 function copyInstall(checkout: string): void {
   mkdirSync(join(checkout, "deploy"));
   for (const path of ["deploy/install.sh", SHARED]) {
