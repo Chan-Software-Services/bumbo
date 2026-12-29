@@ -201,6 +201,7 @@ The code checks that line and reads nothing else of the answer, so a passed walk
 A line that starts with `Walk failed:` says whether the answer's line is missing, stands more than once or holds a wrong number.
 Read the answer above that line and run the walk once more, since a model words an answer differently each time.
 A line that starts with `Walk not run:` says why, and `Walk: the model turn failed (<kind>).` says that the harness gave no answer.
+When Bumbo knows what to do about that failure, the line says it in plain words after the kind.
 On either of those, or on a second `Walk failed:`, run `/bumbo status` and "Check the host" below, then switch the harness as "When talking stops" below says and run the walk again.
 
 ### 8. Read the first brief
@@ -416,6 +417,7 @@ When Bumbo stops answering in `#chat`, or `#needs-you` marks the harness unsafe 
 
 It switches, runs the self-check on the new harness and says whether it passed.
 `/bumbo status` shows where Bumbo stands at any time.
+When a failure's words ask for another model instead, name it as "Change OpenCode's model" below says.
 
 Both harnesses use the Claude login of the user `bumbo`, so switching does not help when that login has ended.
 On a Mac to which you gave a token of `claude setup-token`, Bumbo uses that token and no login: skip the commands here, and make a new token as "The Claude login on a Mac does not hold" below says.
@@ -499,6 +501,25 @@ sudo systemctl --user -M bumbo@ stop bumbo.service
 sudo systemctl --user -M bumbo@ start bumbo.service
 sudo systemctl --user -M bumbo@ status bumbo.service
 ```
+
+### Change OpenCode's model
+
+The model is in Bumbo's settings, `settings/bumbo.json` in its home, which you edit as the user `bumbo`.
+On a Mac:
+
+```sh
+sudo -e -u bumbo /Users/bumbo/home/settings/bumbo.json
+```
+
+On Linux:
+
+```sh
+sudoedit -u bumbo /home/bumbo/home/settings/bumbo.json
+```
+
+The model is `opencode` under `model`, as `claude-agent/sonnet`; leave the rest as it is.
+Bumbo reads the file as it starts, so restart it as "Restart, stop and start" above says.
+The start's line in `#activity` then names the new model, and the self-check after it says whether the model answers.
 
 ### Change the bot token
 
@@ -651,10 +672,11 @@ It prints the token, which is a secret like the code: send nothing of what it pr
 Copy the token, and give it to this command, which shows nothing while you paste it and press Enter:
 
 ```sh
-sudo -v && (read -rs TOKEN && [ -n "$TOKEN" ] && printf 'CLAUDE_CODE_OAUTH_TOKEN=%s\n' "$TOKEN" | sudo -iu bumbo sh -c 'umask 077; cd .config/bumbo && { grep -v ^CLAUDE_CODE_OAUTH_TOKEN= secrets.env; cat; } >secrets.new && mv secrets.new secrets.env')
+sudo -v && (read -rs TOKEN; [ -n "$TOKEN" ] || { echo 'Nothing was saved.'; exit 1; }; printf 'CLAUDE_CODE_OAUTH_TOKEN=%s\n' "$TOKEN" | sudo -iu bumbo sh -c 'umask 077; cd .config/bumbo && { grep -v ^CLAUDE_CODE_OAUTH_TOKEN= secrets.env; cat; } >secrets.new && mv secrets.new secrets.env')
 ```
 
-The token is then in `secrets.env`, in place of an older one, and in no history and on no command line.
+When it says `Nothing was saved.`, no token was pasted: copy the token and run the command again.
+When it ends without a message, the token is then in `secrets.env`, in place of an older one, and in no history and on no command line.
 Clear Terminal right after, with Command-K.
 
 During an install, run `sudo ./deploy/install.sh` again from the clone.

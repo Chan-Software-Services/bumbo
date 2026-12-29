@@ -37,6 +37,11 @@ vi.setConfig({ testTimeout: 120_000 });
 
 harnessContract("OpenCode", scriptedOpencode);
 
+/** What is said of a model without a route, beside the log's words. */
+const NO_ROUTE =
+  "OpenCode has no connection for the model, or does not know it; name another as " +
+  "model.opencode in settings/bumbo.json and restart Bumbo, or switch with /harness set";
+
 /** The processes this one has started, and those they have: no other process is looked into. */
 function descendants(pid = process.pid): number[] {
   try {
@@ -276,6 +281,74 @@ describe("the OpenCode adapter", () => {
     });
   });
 
+  // The provider Bumbo ships with, for which nothing on the host has made a connection in OpenCode.
+  // Its two turns each make a new database, which takes a busy machine most of a minute.
+  test.each([
+    ["claude-agent/sonnet", { model: "sonnet" }],
+    ["claude-agent/sonnet#high", { model: "sonnet", effort: "high" }],
+  ])(
+    "reaches the Claude login on a fresh home, and again in a new week's database: %s",
+    async (model, started) => {
+      const claude = join(emptyDir(), "claude");
+      const stub = join(import.meta.dirname, "../support/stub-agent-claude.ts");
+      writeFileSync(claude, `#!/bin/sh\nexec '${process.execPath}' '${stub}' "$@"\n`, {
+        mode: 0o755,
+      });
+      const { settings } = openHome(freshHome({ model: { opencode: model } }));
+      let now = new Date("2027-01-01T12:00:00Z");
+      const harness = opencodeHarness({ ...opencode.paths, claude }, () => now)(settings);
+      const { access: tools, names } = await toolTurn();
+      const request = {
+        instructions: "You are Bumbo.",
+        message: "hello",
+        tools,
+        timeoutMs: 120_000,
+      };
+      const said = () =>
+        harness.runJob(request).then(
+          ({ text }) => JSON.parse(text),
+          (error: Error) => error.message,
+        );
+
+      const fresh = await said();
+      now = new Date("2027-01-04T12:00:00Z");
+      const nextWeek = await said();
+
+      const all = {
+        ...started,
+        tools: expect.arrayContaining(names.map((name) => `bumbo_${name}`)),
+      };
+      expect([fresh, nextWeek]).toEqual([all, all]);
+      expect(readdirSync(opencode.paths.databases)).toEqual(
+        expect.arrayContaining(["opencode-2026-W53.db", "opencode-2027-W01.db"]),
+      );
+    },
+    300_000,
+  );
+
+  test.each([
+    ["it does not know", "scripted/unknown"],
+    ["of a provider without a connection", "openai/gpt-5"],
+  ])("a model %s has no route, and the words say what to do about it", async (_case, model) => {
+    vi.stubEnv("OPENAI_API_KEY", undefined);
+    const { settings } = openHome(freshHome({ model: { opencode: model } }));
+    const { access: tools } = await toolTurn();
+
+    await expect(
+      opencodeHarness(opencode.paths)(settings).runJob({
+        instructions: "You are Bumbo.",
+        message: "hello",
+        tools,
+        timeoutMs: 60_000,
+      }),
+    ).rejects.toMatchObject({
+      kind: "unavailable",
+      message: `OpenCode: provider.no-route: Model unavailable: ${model}`,
+      plain: NO_ROUTE,
+    });
+    expect(opencode.model.requests).toEqual([]);
+  });
+
   test("has the engine replay a conversation whose database is gone", async () => {
     const door = fakeDoor();
     const bumbo = await startBumbo({
@@ -374,8 +447,8 @@ describe("what OpenCode's answer means", () => {
       timeoutMs: 60_000,
     });
 
-  const failed = (type: string) =>
-    saying([{ type: "error", sessionID: "ses_1", error: { type, message: "no" } }], 1);
+  const failed = (type: string, message = "no") =>
+    saying([{ type: "error", sessionID: "ses_1", error: { type, message } }], 1);
   const part = (messageID: string, text: string) => ({
     type: "text",
     sessionID: "ses_1",
@@ -420,6 +493,7 @@ describe("what OpenCode's answer means", () => {
     ["provider.content-filter", "refused"],
     ["provider.invalid-output", "bad-output"],
     ["provider.transport", "unavailable"],
+    ["provider.no-route", "unavailable"],
     ["unknown", "unavailable"],
   ])("a %s error is %s", async (type, kind) => {
     // The run left no word of the wait: its own error still comes first.
@@ -427,6 +501,21 @@ describe("what OpenCode's answer means", () => {
 
     await expect(ask(failed(type))).rejects.toMatchObject({ kind, message });
   });
+
+  // OpenCode gives the first two the type of a model without a route, and neither is one.
+  test.each([
+    ["provider.no-route", "Variant unavailable for claude-agent/sonnet: high"],
+    ["provider.no-route", "Cannot initialize claude-agent/sonnet: made up"],
+    ["provider.transport", "Model unavailable: made up"],
+  ])(
+    "a %s error that says %s comes without the words for a model without a route",
+    async (type, message) => {
+      await expect(ask(failed(type, message))).rejects.toMatchObject({
+        message: `OpenCode: ${type}: ${message}`,
+        plain: undefined,
+      });
+    },
+  );
 
   test.each([
     [

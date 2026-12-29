@@ -1,7 +1,15 @@
 // `deploy/RUNBOOK.md`: what it quotes is what the code prints, and what it gives to run does what it
 // says.
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -309,12 +317,31 @@ describe("the commands of the runbook", () => {
       expect(existsSync(join(made.daniel, ".config"))).toBe(false);
     }
   });
+
+  it.each([
+    ["Enter alone", "\n"],
+    ["nothing at all", ""],
+  ])("say that nothing was saved when the token is %s", (_what, input) => {
+    for (const block of all.filter((one) => one.includes("CLAUDE_CODE_OAUTH_TOKEN"))) {
+      const made = runs(block, input);
+      const secrets = join(made.bumbo, ".config/bumbo/secrets.env");
+      chmodSync(secrets, 0o640);
+      const { stdout, status } = made.run();
+      expect(stdout).toBe("Nothing was saved.\n");
+      expect(status).not.toBe(0);
+      expect(readdirSync(join(made.bumbo, ".config/bumbo"))).toEqual(["secrets.env"]);
+      expect(readFileSync(secrets, "utf8")).toBe("DISCORD_TOKEN=made-up\n");
+      // Not 600, which a file that the command wrote anew would have.
+      expect((statSync(secrets).mode & 0o777).toString(8)).toBe("640");
+    }
+  });
 });
 
 describe("the runbook", () => {
   it("names no machine, no person's path and no real id", () => {
     expect(RUNBOOK).not.toMatch(/home PC/i);
-    expect(RUNBOOK).not.toMatch(/\/(home|Users)\/(?!bumbo\b)\w/);
+    // Bumbo's own data is in `home` under the home of the user `bumbo`, which is no person's.
+    expect(RUNBOOK).not.toMatch(/(?<!\/(home|Users)\/bumbo)\/(home|Users)\/(?!bumbo\b)\w/);
     expect(RUNBOOK).not.toMatch(/\d{15,}/);
     expect(RUNBOOK).not.toMatch(/\u2014/);
   });
