@@ -34,6 +34,7 @@ import {
 } from "../support/updater.ts";
 
 const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
 
 let repo: ReleaseRepo;
 
@@ -304,6 +305,23 @@ describe("the self-check the supervisor waits for", () => {
 
     expect(started).toBe(4 * MINUTE);
     expect(updateOf(paths).state).toBe("checked");
+  });
+});
+
+describe("a host that sleeps while the new release starts", () => {
+  it("makes the update by a check that is written after an hour's sleep in step 4", async () => {
+    const paths = installed(freshTo(repo));
+    const fake = fakeHost(paths, repo);
+    fake.engine = () => {
+      fake.clock.after(2 * MINUTE, async () => {
+        fake.clock.sleep(HOUR);
+        fake.clock.after(5 * MINUTE, async () => writeSelfCheck(paths));
+      });
+    };
+
+    expect(await supervised(fake, paths)).toBe(0);
+
+    expect(updateOf(paths)).toMatchObject({ state: "checked", reason: null });
   });
 });
 
