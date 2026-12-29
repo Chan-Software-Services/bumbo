@@ -17,7 +17,7 @@ import type { Paths } from "../cli/paths.ts";
 import { DOOR } from "../door/doors.ts";
 import { systemClock } from "../engine/clock.ts";
 import { plainGitEnv } from "../home/git.ts";
-import { parseSettings, SETTINGS_PATH } from "../home/settings.ts";
+import { readSettings } from "../home/home.ts";
 import { sumKey } from "../host/pins.ts";
 import type { HostSystem } from "../host/port.ts";
 import type { Programs } from "../host/programs.ts";
@@ -190,9 +190,7 @@ export function systemDisk(): Disk {
  * one's card does not ask when its release is already there: the start after it refuses them.
  */
 export function releaseRepo(paths: Paths): string {
-  const settings = parseSettings(readFileSync(join(paths.home, SETTINGS_PATH), "utf8"));
-  DOOR.checkIds(settings);
-  return settings.releaseRepo;
+  return readSettings(paths.home, DOOR.checkIds).releaseRepo;
 }
 
 /** What a supervisor run from the command line reaches `system` through, running `programs`. */

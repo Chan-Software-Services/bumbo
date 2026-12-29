@@ -251,7 +251,7 @@ export async function devRun(server: Server, bench: Bench): Promise<void> {
       model: { opencode: "scripted/model" },
     },
   });
-  openTodo(openHome(homeDir), () => clock.now()).import(LIST);
+  openTodo(openHome(homeDir, DISCORD.checkIds), () => clock.now()).import(LIST);
 
   // The self-check's two turns: the harness answers, and its probe finds nothing to read.
   opencode.script({ reply: "OK" }, { reply: "NONE" });

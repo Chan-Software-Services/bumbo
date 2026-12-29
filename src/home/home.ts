@@ -89,20 +89,33 @@ export function assertHome(dir: string): void {
 }
 
 /**
- * Opens the home at a start. `overrides` are read over the settings file. Invalid settings throw
- * before anything changes, but for an id that only the door refuses, when it is opened; a change
- * found uncommitted is committed, and `INDEX.md` is written again when it is missing or out of date.
- * `checkIds` is the door's, which `save` asks of the file; a caller that saves nothing needs none.
+ * The home's settings, with `overrides` read over the file. Throws when any is invalid, or when
+ * `checkIds`, which is the door's, refuses an id.
+ */
+export function readSettings(
+  dir: string,
+  checkIds: (settings: Settings) => void,
+  overrides?: SettingsInput,
+): Settings {
+  const settings = parseSettings(readFileSync(join(dir, SETTINGS_PATH), "utf8"), overrides);
+  checkIds(settings);
+  return settings;
+}
+
+/**
+ * Opens the home. Its settings are read as `readSettings` does, which throws before anything
+ * changes; a change found uncommitted is committed, and `INDEX.md` is written again when it is
+ * missing or out of date.
  *
  * It removes git's lock files, so the caller holds the store's lock: no other engine may be writing.
  */
 export function openHome(
   dir: string,
+  checkIds: (settings: Settings) => void,
   overrides?: SettingsInput,
-  checkIds?: (settings: Settings) => void,
 ): Home {
   assertHome(dir);
-  let settings = parseSettings(readFileSync(join(dir, SETTINGS_PATH), "utf8"), overrides);
+  let settings = readSettings(dir, checkIds, overrides);
   makeDirectories(dir);
   for (const lock of GIT_LOCKS) rmSync(join(dir, ".git", lock), { force: true });
   commit(dir, "recover: uncommitted change found at start", ["."]);
@@ -113,10 +126,8 @@ export function openHome(
       return settings;
     },
     save: (patch) => {
-      const content = home.read(SETTINGS_PATH);
-      const saved = parseSettings(content, patch);
-      // The file is Daniel's to edit, so it may hold ids that no door has looked at.
-      checkIds?.(saved);
+      // Read anew, since the file is Daniel's to edit while Bumbo runs.
+      const saved = readSettings(dir, checkIds, patch);
       const file = `${JSON.stringify(saved, null, 2)}\n`;
       home.write(SETTINGS_PATH, file, `settings: set ${Object.keys(patch).join(", ")}`);
       // What was just set wins over what was read over the file at the start.

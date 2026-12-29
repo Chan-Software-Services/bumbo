@@ -8,8 +8,7 @@ import {
   type ClaudeCodePaths,
   claudeCodeHarness,
 } from "../../src/harness/claude-code/claude-code.ts";
-import { openHome } from "../../src/home/home.ts";
-import { emptyDir, freshHome } from "./home.ts";
+import { emptyDir, freshHome, openedHome } from "./home.ts";
 import type { CannedTurn, Start } from "./stub-claude.ts";
 
 const STUB = fileURLToPath(new URL("./stub-claude.ts", import.meta.url));
@@ -32,7 +31,7 @@ export function stubbedClaude() {
     turns: join(root, "turns"),
     secrets: ["DISCORD_TOKEN"],
   };
-  const { settings } = openHome(freshHome());
+  const { settings } = openedHome(freshHome());
 
   return {
     paths,

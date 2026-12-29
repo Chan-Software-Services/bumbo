@@ -219,7 +219,7 @@ function withStore<T>(paths: Paths, work: (home: Home) => T): T {
     throw new Refused("Bumbo is running; stop it first: bumbo service stop");
   }
   try {
-    return work(openHome(paths.home));
+    return work(openHome(paths.home, DOOR.checkIds));
   } finally {
     store.close();
   }

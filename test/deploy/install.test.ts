@@ -15,10 +15,10 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { CHOSEN, DOOR } from "../../src/door/doors.ts";
 import { commit, git } from "../../src/home/git.ts";
-import { createHome, openHome } from "../../src/home/home.ts";
+import { createHome } from "../../src/home/home.ts";
 import { openTodo } from "../../src/todo/todo.ts";
 import { freshUpdate, type Update } from "../../src/updater/update.ts";
-import { emptyDir } from "../support/home.ts";
+import { emptyDir, openedHome } from "../support/home.ts";
 
 const CHECKOUT = fileURLToPath(new URL("../..", import.meta.url));
 const HAND_KEPT = readFileSync(new URL("../fixtures/hand-kept-today.md", import.meta.url), "utf8");
@@ -631,7 +631,7 @@ describe("deploy/install.sh --home", () => {
     const { stdout, stderr, status, userHome, home } = stepAnswers(archiveOf());
 
     expect({ stdout, stderr, status }).toEqual({ stdout: DONE, stderr: "", status: 0 });
-    expect(openHome(home).settings.zone).toBe("Etc/UTC");
+    expect(openedHome(home).settings.zone).toBe("Etc/UTC");
     expect(git(home, "log", "--format=%s").trim()).toBe("home: create");
     expect(git(home, "status", "--porcelain")).toBe("");
     expect(readdirSync(userHome).sort()).toEqual(["home", "secrets.env"]);
@@ -688,7 +688,7 @@ describe("deploy/install.sh --home", () => {
       status: 0,
     });
     expect(git(home, "status", "--porcelain")).toBe("?? since.md\n");
-    expect(openHome(home).settings.zone).toBe("Etc/UTC");
+    expect(openedHome(home).settings.zone).toBe("Etc/UTC");
   });
 
   it("unpacks none of the `._` files that a Mac's tar puts beside a file", () => {
@@ -876,7 +876,7 @@ describe("deploy/install.sh as the user bumbo", () => {
 
     expect(asBumbo(userHome, "bumbo_imported", []).status).toBe(1);
 
-    openTodo(openHome(home), () => new Date("2026-12-29T03:00:00Z")).import(HAND_KEPT);
+    openTodo(openedHome(home), () => new Date("2026-12-29T03:00:00Z")).import(HAND_KEPT);
 
     expect(asBumbo(userHome, "bumbo_imported", [])).toMatchObject({ status: 0, stderr: "" });
   });

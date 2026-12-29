@@ -228,7 +228,7 @@ export interface DoorKind {
   secrets: readonly string[];
   /** Throws a `SettingsError`, naming the keys, when an id among the settings is none of the door's. */
   checkIds(settings: Settings): void;
-  /** Makes the door, not yet connected. Throws as `checkIds` does. */
+  /** Makes the door, not yet connected, from settings that `checkIds` takes. */
   open(options: DoorOptions): Door;
   /** The link that lets the bot into Daniel's server. */
   inviteUrl(access: DoorAccess): Promise<string>;

@@ -1,10 +1,9 @@
 // One turn of the bumbo tools on a home of its own, for a test that hands them to a harness.
 import { onTestFinished } from "vitest";
-import { openHome } from "../../src/home/home.ts";
 import { openTodo } from "../../src/todo/todo.ts";
 import { toolServer } from "../../src/tools/server.ts";
 import { bumboTools } from "../../src/tools/tools.ts";
-import { freshHome } from "./home.ts";
+import { freshHome, openedHome } from "./home.ts";
 
 export interface TurnHooks {
   /** Runs while a tool call that changes the to-do does. */
@@ -15,7 +14,7 @@ export interface TurnHooks {
 
 /** Serves the tools until the test ends. */
 export async function toolTurn({ changed = () => {}, called = () => {} }: TurnHooks = {}) {
-  const home = openHome(freshHome());
+  const home = openedHome(freshHome());
   const todo = openTodo(home, () => new Date("2026-12-23T01:00:00Z"));
   const board = { refresh: async () => {}, waitingCards: () => 0 };
   const server = await toolServer(async () => {});

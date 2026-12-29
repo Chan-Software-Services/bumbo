@@ -18,7 +18,6 @@ import { fetchOpencode, opencodePin } from "../../scripts/fetch-opencode.ts";
 import { fakeDoor } from "../../src/door/fake.ts";
 import { startBumbo } from "../../src/engine/bumbo.ts";
 import { type OpencodePaths, opencodeHarness } from "../../src/harness/opencode/opencode.ts";
-import { openHome } from "../../src/home/home.ts";
 import type { ProcessGroups } from "../../src/host/port.ts";
 import { thisHost } from "../../src/host/this-host.ts";
 import { harnessContract } from "../contract/harness.ts";
@@ -26,7 +25,7 @@ import { answeringChecks, say, texts } from "../support/bumbo.ts";
 import { fakeClock } from "../support/clock.ts";
 import { DANIEL } from "../support/daniel.ts";
 import { notedGroups, oneProgram } from "../support/groups.ts";
-import { emptyDir, freshHome } from "../support/home.ts";
+import { emptyDir, freshHome, openedHome } from "../support/home.ts";
 import { answeringLate } from "../support/late-server.ts";
 import { scriptedOpencode } from "../support/opencode.ts";
 import { toolTurn } from "../support/turn.ts";
@@ -295,7 +294,7 @@ describe("the OpenCode adapter", () => {
       writeFileSync(claude, `#!/bin/sh\nexec '${process.execPath}' '${stub}' "$@"\n`, {
         mode: 0o755,
       });
-      const { settings } = openHome(freshHome({ model: { opencode: model } }));
+      const { settings } = openedHome(freshHome({ model: { opencode: model } }));
       let now = new Date("2027-01-01T12:00:00Z");
       const harness = opencodeHarness({ ...opencode.paths, claude }, () => now)(settings);
       const { access: tools, names } = await toolTurn();
@@ -332,7 +331,7 @@ describe("the OpenCode adapter", () => {
     ["of a provider without a connection", "openai/gpt-5"],
   ])("a model %s has no route, and the words say what to do about it", async (_case, model) => {
     vi.stubEnv("OPENAI_API_KEY", undefined);
-    const { settings } = openHome(freshHome({ model: { opencode: model } }));
+    const { settings } = openedHome(freshHome({ model: { opencode: model } }));
     const { access: tools } = await toolTurn();
 
     await expect(
@@ -403,7 +402,7 @@ describe("what OpenCode is given", () => {
       turns: join(dir, "turns"),
       databases: join(dir, "databases"),
       secrets: ["DISCORD_TOKEN"],
-    })(openHome(freshHome()).settings);
+    })(openedHome(freshHome()).settings);
 
     const answer = harness.runJob({
       instructions: "You are Bumbo.",
@@ -446,7 +445,7 @@ describe("what OpenCode's answer means", () => {
       paths,
       undefined,
       groups,
-    )(openHome(freshHome()).settings).runJob({
+    )(openedHome(freshHome()).settings).runJob({
       instructions: "You are Bumbo.",
       message: "hello",
       tools: { url: "http://127.0.0.1:9/mcp", token: "made-up" },
