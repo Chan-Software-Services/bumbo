@@ -323,8 +323,9 @@ It refuses a newer release that needs the install.
 To go back to an older release, run the same command with its tag.
 It leaves the files that only the install writes as they are, and Bumbo does not install the release you left again by itself.
 
-The command cannot go back to the release just before when the install put that one in, as after the first update that follows an install.
-The update then fails with `step 1: releases/<tag> is the previous release at another commit`, and the release that runs stays.
+The command cannot go back to the release that ran before the last update that went in, when the install had put that release in.
+A held release that you installed after that update does not change which one it is.
+Going back to it fails with `step 1: releases/<tag> is the previous release at another commit`, and the release that runs stays.
 The install does not go back to an older release either, so this runbook has no way back to that one: send the team what is wrong with the release that runs, and it publishes a new version.
 
 ### When an update fails
