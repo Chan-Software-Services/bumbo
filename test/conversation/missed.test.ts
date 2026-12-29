@@ -691,6 +691,49 @@ test("after a rollback, a question that was still queued is not answered a secon
   expect(harness.requests).toHaveLength(2);
 });
 
+/** A rollback to a database with two jobs of one thread left: the first has its answer, neither is posted. */
+async function twoLeft() {
+  const all = await running();
+  const { dir, clock, door, bumbo } = all;
+  await clock.advance(MINUTE);
+  const thread = await say(door, "add birdseed");
+  await clock.advance(MINUTE);
+  await say(door, "add twine", thread);
+  await bumbo.close();
+  change(dir, "UPDATE jobs SET state = 'queued'");
+  change(dir, `${UNANSWERED} WHERE id = (SELECT max(id) FROM jobs)`);
+  change(dir, "DELETE FROM turns WHERE text = 'twine it is.'");
+  for (const { own, ref } of await door.writtenSince(new Date(0))) {
+    if (own && ref.channelId === thread) door.remove(ref);
+  }
+  await rolledBack(all, async () => clock.advance(MINUTE));
+  const shown = [
+    "birdseed it is.",
+    expect.stringMatching(/^I can't think right now \(unavailable\).*finish: "add twine"\.$/s),
+  ];
+  return { ...all, thread, shown };
+}
+
+test("after a rollback, a stored answer is posted and the next message of its thread gets an apology", async () => {
+  const { dir, clock, harness, door, thread, shown } = await twoLeft();
+  await start(dir, clock, { door, harness });
+  await settled();
+  expect(texts(door.replies(thread))).toEqual(shown);
+  expect(harness.requests).toHaveLength(2);
+});
+
+test("after a rollback, a second start posts neither a stored answer nor its thread's apology again", async () => {
+  const { dir, clock, harness, door, thread, shown } = await twoLeft();
+  const again = await start(dir, clock, { door, harness });
+  await settled();
+  await again.bumbo.close();
+  await clock.advance(MINUTE);
+  await start(dir, clock, { door, harness });
+  await settled();
+  expect(texts(door.replies(thread))).toEqual(shown);
+  expect(harness.requests).toHaveLength(2);
+});
+
 test("a rollback's catch-up that fails at first settles what is in doubt when it is tried again", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   const { dir, clock, harness, door, bumbo, write } = await running();

@@ -412,8 +412,8 @@ export function intake(deps: IntakeDeps) {
           const old = answered ? [] : doubted.filter(isLate);
           late.push(...old);
           const fresh = doubted.filter((said) => !old.includes(said));
-          const ask = settled(threadId, exchange, { fresh, asks, answered });
-          if (ask) queueAnswer(ask);
+          for (const ask of settled(threadId, exchange, { fresh, asks, answered }))
+            queueAnswer(ask);
         }
       }
       // Whose message is no longer there.
@@ -438,8 +438,7 @@ export function intake(deps: IntakeDeps) {
     threadId: string,
     { asked, answers: given }: Exchange,
     { fresh, asks, answered }: { fresh: Written[]; asks: Ask[]; answered: boolean },
-  ): Ask | undefined {
-    const [stored] = asks.filter(({ answer }) => answer !== undefined);
+  ): Ask[] {
     // The answers come in the order of the messages, and some are stored here already.
     const open = asks.filter(({ answer }) => answer === undefined).map(({ turn }) => turn);
     const known = asked.map((said) => isTaken(said) && !open.includes(takenAs(said) ?? 0));
@@ -454,18 +453,20 @@ export function intake(deps: IntakeDeps) {
       }
       transcript.forgetSession(id);
     }
-    if (answered) return undefined;
-    if (fresh.length === 0 && stored) return stored;
+    if (answered) return [];
+    // An answer that is stored is posted as it is, and the apology is for the other messages.
+    const stored = fresh.length === 0 ? asks.filter(({ answer }) => answer !== undefined) : [];
+    const rest = asks.filter((ask) => !stored.includes(ask));
     const cut = asked.filter((said) => {
       const turn = takenAs(said);
-      return fresh.includes(said) || asks.some((ask) => ask.turn === turn);
+      return fresh.includes(said) || rest.some((ask) => ask.turn === turn);
     });
     const turn = cut.map(takenAs).at(-1);
-    if (turn === undefined) return undefined;
+    if (turn === undefined) return stored;
     // An answer in the thread may be to any of them, so each is named.
     const names = asked.length > 1 ? cut.map(({ text }) => `"${start(text)}"`) : [];
-    const changes = asks.flatMap((ask) => ask.changes ?? []);
-    return cutOff({ threadId, turn }, changes, names);
+    const changes = rest.flatMap((ask) => ask.changes ?? []);
+    return [...stored, cutOff({ threadId, turn }, changes, names)];
   }
 
   /** Stores the word that turns were cut off, and gives the job that posts it. */
