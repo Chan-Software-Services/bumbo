@@ -204,17 +204,8 @@ export function updates(deps: UpdatesDeps) {
   const { db } = store;
   // Everything that reads the rows and then writes them or the door, one at a time.
   const inTurn = queue();
-  // What the door puts around the id in a mention.
-  const [opens = "", closes = ""] = door.traits.mention("\0").split("\0");
-  /**
-   * A message's words without the mention a ping put before them, whoever's it is: the settings may
-   * name another user by now.
-   */
-  const unpinged = (text: string): string => {
-    const end = text.indexOf(`${closes} `, opens.length);
-    if (!text.startsWith(opens) || end < 0 || /\s/.test(text.slice(opens.length, end))) return text;
-    return text.slice(end + closes.length + 1);
-  };
+  // A ping's words without its mention, whoever's it is: the settings may name another user by now.
+  const { unmentioned } = door.traits;
   const stop = new AbortController();
   let closed = false;
   let cancelFollow: (() => void) | undefined;
@@ -318,7 +309,7 @@ export function updates(deps: UpdatesDeps) {
    */
   function lastWords(card: Card, row: ReleaseRow, recent: RecentPosts): string {
     const post = recent.find(({ ref }) => ref.messageId === card.ref.messageId);
-    if (post) return unpinged(post.text);
+    if (post) return unmentioned(post.text);
     if (card.kind === "needs-install") return heldWords(row.tag, row.reason);
     if (card.kind === "update-failed") return failureWords(row.tag, row.reason);
     return offerWords(row.tag, row.commit);
@@ -425,7 +416,7 @@ export function updates(deps: UpdatesDeps) {
     const later = `Release ${tag} needs the install.`;
     // One that was sent, and whose answer was lost, or a crash came before its row was written.
     const sent = (await recentPosts()).find(
-      ({ ref, text }) => unpinged(text) === words && !hasRow(ref),
+      ({ ref, text }) => unmentioned(text) === words && !hasRow(ref),
     );
     // Before the row says so: a release that could not be told of is held anew by the next check.
     const ref = sent?.ref ?? (await pings.card({ text: words }, later));
@@ -439,7 +430,7 @@ export function updates(deps: UpdatesDeps) {
     await supersede(tag);
     await refreshBoard();
     // One sent in quiet hours mentions nobody, and its ping was not held when its answer was lost.
-    if (sent && unpinged(sent.text) === sent.text) await pings.ping(later);
+    if (sent && unmentioned(sent.text) === sent.text) await pings.ping(later);
   }
 
   async function beginByItself(tag: string, commit: string): Promise<void> {
@@ -684,7 +675,7 @@ export function updates(deps: UpdatesDeps) {
 
   const isCardOf = (tag: string, text: string) =>
     [`Release ${tag} is ready (commit `, `Update to ${tag} failed: `].some((start) =>
-      unpinged(text).startsWith(start),
+      unmentioned(text).startsWith(start),
     );
 
   /**
@@ -710,7 +701,7 @@ export function updates(deps: UpdatesDeps) {
     // One message that cannot be rewritten must not leave the others their buttons.
     for (const { ref, text } of recent) {
       if (!kept.has(ref.messageId) && isCardOf(tag, text)) {
-        await board.takeButtons(ref, unpinged(text));
+        await board.takeButtons(ref, unmentioned(text));
       }
     }
     await refreshBoard();

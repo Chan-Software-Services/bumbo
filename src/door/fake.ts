@@ -90,9 +90,11 @@ const TRAITS: DoorTraits = {
   messageLength: 2000,
   selectOptions: 25,
   optionLength: 100,
+  fieldLength: 4000,
   typingLasts: 10_000,
   bareLinks: String.raw`www\.`,
   mention: (userId) => `<@${userId}>`,
+  unmentioned: (text) => text.replace(/^<@[^\s>]+> /, ""),
 };
 
 export function fakeDoor(others: Partial<DoorTraits> = {}): FakeDoor {

@@ -165,12 +165,16 @@ export interface DoorTraits {
   /** The most options of a select, and the longest label of one. */
   selectOptions: number;
   optionLength: number;
+  /** The longest text that a field of a modal takes, in characters. */
+  fieldLength: number;
   /** How long the typing indicator shows, in milliseconds. */
   typingLasts: number;
   /** What the door links without a scheme, as the source of a pattern. */
   bareLinks: string;
   /** The words that mention a user. */
   mention(userId: string): string;
+  /** A text without the mention before it, whoever's it is. Any other text comes back as it is. */
+  unmentioned(text: string): string;
 }
 
 export interface Door {

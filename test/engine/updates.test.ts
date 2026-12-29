@@ -1386,7 +1386,10 @@ describe("an update that ended", () => {
   });
 
   it("failed is pinged with the door's own mention, which the card's last words are without", async () => {
-    const door = fakeDoor({ mention: (userId) => `@[${userId}]` });
+    const door = fakeDoor({
+      mention: (userId) => `@[${userId}]`,
+      unmentioned: (text) => text.replace(/^@\[\d+\] /, ""),
+    });
     const { paths } = await failing({ door });
     expect(shown(door)).toEqual([[`@[${DANIEL}] ${FAILED}`, "Try again"]]);
     runs(paths, NEWER);

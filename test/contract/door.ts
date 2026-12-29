@@ -234,6 +234,18 @@ export function doorContract(name: string, make: () => Subject | Promise<Subject
       expect((await seen(ref)).mentions).toEqual([someone]);
     });
 
+    it("takes the mention before a text off it, whoever's it is, and leaves any other text", () => {
+      const { door, someone } = subject();
+      const { mention, unmentioned } = door.traits;
+
+      for (const user of [someone, "100000000000000009"]) {
+        expect(unmentioned(`${mention(user)} A made-up post.`)).toBe("A made-up post.");
+      }
+      for (const text of ["A made-up post.", `A made-up post for ${mention(someone)} too`, ""]) {
+        expect(unmentioned(text)).toBe(text);
+      }
+    });
+
     it("says how long it shows the typing indicator", () => {
       // Bumbo shows it again 2 seconds before it ends.
       expect(subject().door.traits.typingLasts).toBeGreaterThan(2000);
