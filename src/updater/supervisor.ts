@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { Paths } from "../cli/paths.ts";
+import { overslept } from "../engine/awake.ts";
 import { point } from "../host/link.ts";
 import type { Host } from "./port.ts";
 import { rollBack, undoneOf } from "./rollback.ts";
@@ -15,6 +16,7 @@ import {
   isActive,
   keptStopping,
   linked,
+  MANAGER_ANSWERS_IN,
   MINUTE,
   releaseOf,
   type Start,
@@ -26,12 +28,14 @@ import {
   stopIfActive,
   tried,
 } from "./start.ts";
-import { readUpdate, type SelfCheckFile, type Step, selfCheckFile } from "./update.ts";
+import { readUpdate, type SelfCheckFile, SLEPT, type Step, selfCheckFile } from "./update.ts";
 
 const GIB = 1024 ** 3;
-/** How long step 4 waits for the new release's self-check, and how often it looks. */
+/** How long step 4 waits, awake, for the new release's self-check, and how often it looks. */
 const CHECK_WAIT_MS = 8 * MINUTE;
 const CHECK_EVERY_MS = 1000;
+/** How long `startService` takes at most: a look at the service, and its start. */
+const SERVICE_STARTS_IN = 2 * MANAGER_ANSWERS_IN;
 /** The start from which the supervisor no longer tries the step the update names: it has kept stopping. */
 const LATE_START = 6;
 /** How many copies of the database a made update leaves: its own and the one before. */
@@ -108,11 +112,23 @@ async function switchOver(start: Start): Promise<void> {
 
 const checkFile = (start: Start) => selfCheckFile(start.paths.state, start.update.tag);
 
+/** Records that the host slept, at once: a supervisor started after this one is to know of it. */
+function recordSleep(start: Start): void {
+  if (start.update.reason === SLEPT) return;
+  start.write({ reason: SLEPT });
+  start.host.log(SLEPT);
+}
+
 /** `3-start`: the new release starts, and only the self-check of this start will count. */
 async function startRelease(start: Start): Promise<void> {
   rmSync(checkFile(start), { force: true });
   start.write({ attemptId: randomUUID() });
-  await ask(start, "the start", (service, signal) => service.restart(signal));
+  const slept = overslept(start.host.clock, MANAGER_ANSWERS_IN);
+  try {
+    await ask(start, "the start", (service, signal) => service.restart(signal));
+  } finally {
+    if (slept()) recordSleep(start);
+  }
 }
 
 /** The steps that are tried again when they fail, in order. */
@@ -144,17 +160,27 @@ function readCheck(start: Start): SelfCheckFile | undefined {
 const passes = (check: SelfCheckFile, skipModelCheck: boolean) =>
   check.door === true && (check.model === true || skipModelCheck) && check.probe !== "fail";
 
-/** Step 4: waits for the new release to say that it runs. */
+/** Step 4: waits for the new release to say that it runs, by minutes in which the host is awake. */
 async function awaitCheck(start: Start): Promise<SelfCheckFile | undefined> {
   const { clock } = start.host;
-  const started = clock.monotonic();
+  let waited = 0;
+  /** Makes a wait of up to `ms`, which counts as no more than that when the host slept in it. */
+  const wait = async (ms: number, work: () => Promise<void>) => {
+    const began = clock.monotonic();
+    const slept = overslept(clock, ms);
+    await work();
+    const took = clock.monotonic() - began;
+    const asleep = slept();
+    if (asleep) recordSleep(start);
+    waited += asleep ? Math.min(took, ms) : took;
+  };
   // A supervisor that was killed here may find the service down, with nothing to write the check.
-  await startService(start);
+  await wait(SERVICE_STARTS_IN, () => startService(start));
   for (;;) {
     const check = readCheck(start);
     if (check) return check;
-    if (clock.monotonic() - started >= CHECK_WAIT_MS) return undefined;
-    await sleep(start, CHECK_EVERY_MS);
+    if (waited >= CHECK_WAIT_MS) return undefined;
+    await wait(CHECK_EVERY_MS, () => sleep(start, CHECK_EVERY_MS));
   }
 }
 
@@ -197,13 +223,13 @@ async function end(start: Start): Promise<number> {
   return 0;
 }
 
-/** Ends an update whose step failed its last try. */
-async function fail(
-  start: Start,
-  step: Step,
-  reason: string,
-  check?: SelfCheckFile,
-): Promise<number> {
+/**
+ * Ends an update whose step failed its last try. The reason ends with `SLEPT` when the host slept
+ * as the release started, unless its probe failed: such a release is unsafe whenever it is asked.
+ */
+async function fail(start: Start, step: Step, why: string, check?: SelfCheckFile): Promise<number> {
+  const slept = start.update.reason === SLEPT && check?.probe !== "fail";
+  const reason = slept ? `${why}; ${SLEPT}` : why;
   if (UNTOUCHED.includes(step)) {
     start.write({ step: "5-end", reason, db: "untouched", attempts: 0 });
   } else {
@@ -244,7 +270,8 @@ export async function supervise(
     await rollBack(start);
     return end(start);
   }
-  if (start.late) return fail(start, named, keptStopping(named, start.update.reason));
+  // The reason so far is none or `SLEPT`, which `fail` puts at the end.
+  if (start.late) return fail(start, named, keptStopping(named, null));
   const from = TRIED.findIndex(([step]) => step === start.update.step);
   for (const [step, work] of from < 0 ? [] : TRIED.slice(from)) {
     if (start.update.step !== step) {
@@ -263,7 +290,7 @@ export async function supervise(
     return fail(start, "4", `step 4: ${why}`, check);
   }
   host.log(`the self-check passed: ${check.detail}`);
-  start.write({ state: "checked" });
+  start.write({ state: "checked", reason: null });
   host.log(`the update to ${found.tag} is made`);
   prune(start);
   return 0;
