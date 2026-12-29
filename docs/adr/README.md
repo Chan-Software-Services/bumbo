@@ -42,3 +42,4 @@ The words used are those of [`CONTEXT.md`](../../CONTEXT.md).
 - [0009](0009-awaited-self-check-goes-first.md): An update's self-check goes first.
 - [0010](0010-host-and-door-are-ports.md): The host and the door are ports.
 - [0011](0011-own-os-user-and-home-on-either-host.md): Bumbo has its own OS user and home, on either host.
+- [0012](0012-releases-install-themselves.md): Bumbo installs each release by itself.

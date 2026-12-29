@@ -311,6 +311,26 @@ describe("the commands of the runbook", () => {
   });
 });
 
+describe("what the runbook says of an update", () => {
+  const told = section("### Update") + section("### When an update fails");
+  const code = tracked("src/engine/updates.ts");
+
+  it("quotes the messages and the buttons as the code writes them", () => {
+    const written = code.replace(/\$\{[^}]*\}/g, "<>");
+    const messages = spans(told).filter((span) => /^[A-Z].* /.test(span));
+    expect(messages).toEqual([
+      "Updating from <the old tag> to <tag>.",
+      "Updated from <the old tag> to <tag>.",
+    ]);
+    for (const message of messages)
+      expect(written).toContain(`\`${message.replace(/<[^>]*>/g, "<>")}`);
+
+    const labels = [...code.matchAll(/\bbutton\("\w+", \w+, "([^"]+)"/g)].map(([, label]) => label);
+    const quoted = [...told.matchAll(/"([^"\n]+)"/g)].map(([, words]) => words);
+    expect(new Set(quoted)).toEqual(new Set(labels));
+  });
+});
+
 describe("the runbook", () => {
   it("names no machine, no person's path and no real id", () => {
     expect(RUNBOOK).not.toMatch(/home PC/i);
