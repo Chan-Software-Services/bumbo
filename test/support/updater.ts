@@ -129,10 +129,11 @@ export function links(paths: Paths): { current?: string; previous?: string } {
 
 /** Writes the self-check of the engine's start, as the engine of the update's release does. */
 export function writeSelfCheck(paths: Paths, change: Record<string, unknown> = {}): void {
-  const { tag, attemptId } = updateOf(paths);
+  const { tag, attemptId, updateId } = updateOf(paths);
   const check = {
     tag,
     attemptId,
+    updateId,
     at: "2026-01-01T00:00:00.000Z",
     door: true,
     model: true,

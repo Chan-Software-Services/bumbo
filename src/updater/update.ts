@@ -98,6 +98,8 @@ export interface SelfCheckFile {
   tag: string;
   /** The `attemptId` of the update that started the release, or empty when no update did. */
   attemptId: string;
+  /** The `updateId` of that update, or empty as `attemptId` is. */
+  updateId: string;
   at: string;
   door: boolean;
   model: boolean;

@@ -1,7 +1,7 @@
 // The engine's side of updates: the release check and the update it begins, the presses on a
 // release's card, and `update.json` followed into `releases` and reported. `releases` follows
 // `update.json`, never the other way.
-import { existsSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { type ButtonId, type ReleaseAction, writeId } from "../brief/ids.ts";
 import type { Button, Door, DoorEvent, MessageRef, Respond } from "../door/port.ts";
 import type { Home } from "../home/home.ts";
@@ -13,7 +13,14 @@ import type { GitHubApi } from "../updater/github.ts";
 import { needsInstall } from "../updater/host-files.ts";
 import { linked, MINUTE, said } from "../updater/start.ts";
 import { startUnlessLoaded } from "../updater/unit.ts";
-import { readUpdate, SLEPT, type Step, selfCheckFile, type Update } from "../updater/update.ts";
+import {
+  readUpdate,
+  type SelfCheckFile,
+  SLEPT,
+  type Step,
+  selfCheckFile,
+  type Update,
+} from "../updater/update.ts";
 import type { Log } from "./activity.ts";
 import { overslept, whileAwake } from "./awake.ts";
 import { type Board, OPEN_RELEASE_CARDS } from "./board.ts";
@@ -486,26 +493,47 @@ export function updates(deps: UpdatesDeps) {
 
   // `update.json`, copied and reported.
 
+  /** Whether the self-check file of the release is of the update that its row is of. */
+  function selfChecked({ tag, updateId }: ReleaseRow): boolean {
+    // A release that Bumbo begins by itself is newer than the one that runs this code, so its file
+    // names its update. One that does not, or names none, is no sign.
+    try {
+      const check: Partial<SelfCheckFile> = JSON.parse(
+        readFileSync(selfCheckFile(state, tag), "utf8"),
+      );
+      return check.updateId === updateId;
+    } catch {
+      return false;
+    }
+  }
+
   /**
-   * Counts a failure for each release but the current one whose row is still `installing` though
-   * `update.json` holds `update`, to another release: its own ended unread, and a check may begin it
-   * again. One that `update` began from, or whose self-check file is there, is given up on: it may
-   * have been in, and left by hand since. Nothing is told of either.
+   * The `tries` of a row that is still `installing` though `next` has taken its update's place: that
+   * one ended unread, which counts one. A release that may have been in, and left by hand since, is
+   * given up on. An update to the same release asks for it again, so then neither sign is looked at.
+   */
+  function unreadTries(row: ReleaseRow, next: Update): number {
+    // The file outlives a way back: only the next update to the same release deletes it.
+    const mayHaveBeenIn = next.tag !== row.tag && (row.tag === next.from || selfChecked(row));
+    return mayHaveBeenIn ? GIVEN_UP : (row.tries ?? 0) + 1;
+  }
+
+  /**
+   * Fails each release still `installing` for an update whose end was not read, and counts that end
+   * in its `tries`, so that a check may begin it again while it has tries left. Not the release of
+   * `update`, nor the current one. Nothing is told of one.
    */
   function countUnread(update: Update): void {
     // The current release's row is for `putRight`.
     const unread = db
-      .prepare("SELECT tag, tries FROM releases WHERE state = 'installing' AND tag NOT IN (?, ?)")
+      .prepare("SELECT tag FROM releases WHERE state = 'installing' AND tag NOT IN (?, ?)")
       .all(update.tag, current());
-    for (const row of unread) {
-      const tag = String(row.tag);
-      // The file outlives a way back: only the next update to the same release deletes it.
-      const mayHaveBeenIn = tag === update.from || existsSync(selfCheckFile(state, tag));
-      const tries = mayHaveBeenIn ? GIVEN_UP : Number(row.tries ?? 0) + 1;
+    for (const { tag } of unread) {
+      const row = rowOf(String(tag)) as ReleaseRow;
       db.prepare("UPDATE releases SET state = 'failed', tries = ?, at = ? WHERE tag = ?").run(
-        tries,
+        unreadTries(row, update),
         stamp(),
-        tag,
+        row.tag,
       );
     }
   }
@@ -520,7 +548,7 @@ export function updates(deps: UpdatesDeps) {
     const same = row?.updateId === update.updateId;
     // A row that is still `installing` for another update is of one that ended and was never read.
     const unread = !same && row?.state === "installing";
-    const before = unread ? (row.tries ?? 0) + 1 : (row?.tries ?? null);
+    const before = unread ? unreadTries(row, update) : (row?.tries ?? null);
     if (update.state !== "failed") return before;
     // One that left its release the current one is given up on too: a way back by hand from it
     // must not have it begun again.
@@ -587,8 +615,9 @@ export function updates(deps: UpdatesDeps) {
   }
 
   /**
-   * Copies `update.json` into its row, and reports an update that ended. The row of one that was
-   * reported is left alone: it may have moved on since.
+   * Settles the rows of other releases whose updates ended unread, then copies `update.json` into its
+   * row and reports an update that ended. The row of one that was reported is left alone, since it
+   * may have moved on since; the others are settled for a reported update too.
    */
   async function record(update: Update): Promise<void> {
     const { tag, updateId } = update;

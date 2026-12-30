@@ -140,10 +140,13 @@ export function selfChecker(deps: SelfCheckDeps) {
 
   function write(found: Found): void {
     const file = selfCheckFile(state, release.tag);
+    const update = updateTo(state, release.tag);
     const check: SelfCheckFile = {
       tag: release.tag,
       // The update that put this release in waits for the file of this one start.
-      attemptId: updateTo(state, release.tag)?.attemptId ?? "",
+      attemptId: update?.attemptId ?? "",
+      // By which a later look tells this update's file from an earlier one's.
+      updateId: update?.updateId ?? "",
       at: clock.now().toISOString(),
       door: true,
       ...found,
