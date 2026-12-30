@@ -487,9 +487,10 @@ export function updates(deps: UpdatesDeps) {
   // `update.json`, copied and reported.
 
   /**
-   * Counts a failure for each release whose update ended unread before `update`, to another release,
-   * took its place in `update.json`, so that a check may begin it again. One that ran is given up on:
-   * it may have been in, and left by hand since. Nothing is told of either.
+   * Counts a failure for each release but the current one whose row is still `installing` though
+   * `update.json` holds `update`, to another release: its own ended unread, and a check may begin it
+   * again. One that `update` began from, or whose self-check file is there, is given up on: it may
+   * have been in, and left by hand since. Nothing is told of either.
    */
   function countUnread(update: Update): void {
     // The current release's row is for `putRight`.
@@ -498,9 +499,9 @@ export function updates(deps: UpdatesDeps) {
       .all(update.tag, current());
     for (const row of unread) {
       const tag = String(row.tag);
-      // The next update began from it, or it wrote its self-check, which outlives a way back.
-      const ran = tag === update.from || existsSync(selfCheckFile(state, tag));
-      const tries = ran ? GIVEN_UP : Number(row.tries ?? 0) + 1;
+      // The file outlives a way back: only the next update to the same release deletes it.
+      const mayHaveBeenIn = tag === update.from || existsSync(selfCheckFile(state, tag));
+      const tries = mayHaveBeenIn ? GIVEN_UP : Number(row.tries ?? 0) + 1;
       db.prepare("UPDATE releases SET state = 'failed', tries = ?, at = ? WHERE tag = ?").run(
         tries,
         stamp(),
@@ -512,8 +513,8 @@ export function updates(deps: UpdatesDeps) {
   /**
    * The `tries` of the release's row once it holds `update`. A failure is counted as the row turns
    * to `failed`, whether or not it is told then, so that reading it again counts nothing more. The
-   * release before may have left one untold and not counted, which reads the same: it is taken as
-   * counted, and may cost one more try.
+   * release before may have left one untold and not counted, which reads the same on a row that has
+   * a count: it is taken as counted, and may cost one more try.
    */
   function triesWith(update: Update, row: ReleaseRow | undefined): number | null {
     const same = row?.updateId === update.updateId;
