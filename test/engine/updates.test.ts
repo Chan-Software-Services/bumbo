@@ -18,7 +18,7 @@ import { activity, say, start, texts } from "../support/bumbo.ts";
 import { type FakeClock, fakeClock } from "../support/clock.ts";
 import { DANIEL, press, receipt, said } from "../support/daniel.ts";
 import { fakeGitHub, REPO } from "../support/github.ts";
-import { lockHolder, settled } from "../support/updater.ts";
+import { lockHolder, settled, writeSelfCheck } from "../support/updater.ts";
 import {
   type FakeUnits,
   FROM,
@@ -1570,6 +1570,105 @@ describe("an update that failed through no fault of its release's", () => {
     await bumbo.close();
     expect(recorded(paths.home).releases).toContainEqual(
       expect.objectContaining({ tag: TAG, state: "installing", tries: 1 }),
+    );
+  });
+
+  it("is counted and begun again though it was never read and an update to another release replaced it", async () => {
+    const { paths, units, clock, bumbo } = await updating();
+    fails(paths, units, untouched);
+
+    // `bumbo update v0.1.5`, before Bumbo has looked at the update file again.
+    updateIs(paths, { tag: "v0.1.5", state: "checked", step: "4" });
+    runs(paths, "v0.1.5");
+    await passes(clock, HALF_AN_HOUR);
+
+    expect(units.started).toHaveLength(2);
+    expect(await begun(paths)).toMatchObject({ tag: TAG, state: "running" });
+    await bumbo.close();
+    expect(recorded(paths.home).releases).toContainEqual(
+      expect.objectContaining({ tag: TAG, state: "installing", tries: 1 }),
+    );
+  });
+
+  it("is given up when the third that failed so was never read and another update replaced it", async () => {
+    const { paths, door } = await stopped();
+    plant(paths, { state: "installing", tries: 2, updateId: "the-third" });
+    updateIs(paths, { tag: "v0.1.5", state: "checked", step: "4" });
+    runs(paths, "v0.1.5");
+    const { units, clock, github, bumbo } = await running({ paths, door });
+
+    await passes(clock, TEN_MINUTES);
+
+    expect(github.asked).toHaveLength(1);
+    expect(units.started).toEqual([]);
+    await bumbo.close();
+    expect(recorded(paths.home).releases).toContainEqual(
+      expect.objectContaining({ tag: TAG, state: "failed", tries: 3 }),
+    );
+  });
+
+  it.each([
+    ["the update that left it", false, [{ tag: FROM, from: TAG }]],
+    [
+      "its self-check, after a second way back",
+      true,
+      [
+        { tag: "v0.1.5", from: TAG },
+        { tag: FROM, from: "v0.1.5" },
+      ],
+    ],
+  ])(
+    "is told from one that went in unread, and that Daniel then left by hand, by %s",
+    async (_, checked, back) => {
+      const { paths, units, clock, bumbo } = await updating();
+      if (checked) writeSelfCheck(paths);
+      succeeds(paths, units);
+
+      for (const { tag, from } of back) {
+        updateIs(paths, { tag, from, state: "checked", step: "4" });
+        runs(paths, tag);
+      }
+      await passes(clock, HALF_AN_HOUR);
+
+      expect(units.started).toHaveLength(1);
+      await bumbo.close();
+      expect(recorded(paths.home).releases).toContainEqual(
+        expect.objectContaining({ tag: TAG, state: "failed", tries: 3 }),
+      );
+    },
+  );
+
+  it("is not taken for the release that runs, nor for one whose update runs", async () => {
+    const { paths, units, clock, bumbo } = await updating();
+    // Went in unread, and is the current release while the next update runs.
+    succeeds(paths, units);
+    updateIs(paths, { tag: NEWER, from: TAG });
+
+    await passes(clock, 2 * MINUTE);
+
+    await bumbo.close();
+    const { releases } = recorded(paths.home);
+    for (const tag of [TAG, NEWER]) {
+      expect(releases).toContainEqual(
+        expect.objectContaining({ tag, state: "installing", tries: null }),
+      );
+    }
+  });
+
+  it("is counted once, also when the update that replaced it unread was reported before", async () => {
+    const first = await updating();
+    await first.bumbo.close();
+    fails(first.paths, first.units, untouched);
+    const { updateId } = updateIs(first.paths, { tag: "v0.1.5", state: "checked", step: "4" });
+    runs(first.paths, "v0.1.5");
+    plant(first.paths, { tag: "v0.1.5", state: "checked", updateId });
+    const again = { paths: first.paths, door: first.door };
+
+    await (await running(again)).bumbo.close();
+    await (await running(again)).bumbo.close();
+
+    expect(recorded(first.paths.home).releases).toContainEqual(
+      expect.objectContaining({ tag: TAG, state: "failed", tries: 1 }),
     );
   });
 

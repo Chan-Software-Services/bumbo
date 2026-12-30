@@ -1,6 +1,7 @@
 // The engine's side of updates: the release check and the update it begins, the presses on a
 // release's card, and `update.json` followed into `releases` and reported. `releases` follows
 // `update.json`, never the other way.
+import { existsSync } from "node:fs";
 import { type ButtonId, type ReleaseAction, writeId } from "../brief/ids.ts";
 import type { Button, Door, DoorEvent, MessageRef, Respond } from "../door/port.ts";
 import type { Home } from "../home/home.ts";
@@ -12,7 +13,7 @@ import type { GitHubApi } from "../updater/github.ts";
 import { needsInstall } from "../updater/host-files.ts";
 import { linked, MINUTE, said } from "../updater/start.ts";
 import { startUnlessLoaded } from "../updater/unit.ts";
-import { readUpdate, SLEPT, type Step, type Update } from "../updater/update.ts";
+import { readUpdate, SLEPT, type Step, selfCheckFile, type Update } from "../updater/update.ts";
 import type { Log } from "./activity.ts";
 import { overslept, whileAwake } from "./awake.ts";
 import { type Board, OPEN_RELEASE_CARDS } from "./board.ts";
@@ -486,8 +487,33 @@ export function updates(deps: UpdatesDeps) {
   // `update.json`, copied and reported.
 
   /**
+   * Counts a failure for each release whose update ended unread before `update`, to another release,
+   * took its place in `update.json`, so that a check may begin it again. One that ran is given up on:
+   * it may have been in, and left by hand since. Nothing is told of either.
+   */
+  function countUnread(update: Update): void {
+    // The current release's row is for `putRight`.
+    const unread = db
+      .prepare("SELECT tag, tries FROM releases WHERE state = 'installing' AND tag NOT IN (?, ?)")
+      .all(update.tag, current());
+    for (const row of unread) {
+      const tag = String(row.tag);
+      // The next update began from it, or it wrote its self-check, which outlives a way back.
+      const ran = tag === update.from || existsSync(selfCheckFile(state, tag));
+      const tries = ran ? GIVEN_UP : Number(row.tries ?? 0) + 1;
+      db.prepare("UPDATE releases SET state = 'failed', tries = ?, at = ? WHERE tag = ?").run(
+        tries,
+        stamp(),
+        tag,
+      );
+    }
+  }
+
+  /**
    * The `tries` of the release's row once it holds `update`. A failure is counted as the row turns
-   * to `failed`, whether or not it is told then, so that reading it again counts nothing more.
+   * to `failed`, whether or not it is told then, so that reading it again counts nothing more. The
+   * release before may have left one untold and not counted, which reads the same: it is taken as
+   * counted, and may cost one more try.
    */
   function triesWith(update: Update, row: ReleaseRow | undefined): number | null {
     const same = row?.updateId === update.updateId;
@@ -560,11 +586,12 @@ export function updates(deps: UpdatesDeps) {
   }
 
   /**
-   * Copies `update.json` into its row, and reports an update that ended. One that was reported is
-   * left alone: its row may have moved on since.
+   * Copies `update.json` into its row, and reports an update that ended. The row of one that was
+   * reported is left alone: it may have moved on since.
    */
   async function record(update: Update): Promise<void> {
     const { tag, updateId } = update;
+    countUnread(update);
     if (rowOf(tag)?.reported === updateId) return;
     const row = writeRow(update);
     if (update.state === "running") return;
