@@ -1664,7 +1664,8 @@ describe("an update that failed through no fault of its release's", () => {
 
   it("is given up when Daniel left it by hand, though a self-check asked for since names no update", async () => {
     const { paths, units, clock, bumbo } = await updating();
-    // `/selfcheck`, asked for when `update.json` was of another release, has written the file again.
+    // The self-check of a `/harness set`, made when `update.json` was of another release, has
+    // written the file again.
     writeSelfCheck(paths, { updateId: "" });
     succeeds(paths, units);
     updateIs(paths, { tag: FROM, from: TAG, state: "checked", step: "4" });
