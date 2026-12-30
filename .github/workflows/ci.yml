@@ -20,7 +20,10 @@ jobs:
           node-version-file: .nvmrc
       - run: shellcheck deploy/*.sh deploy/host/*.sh deploy/door/*.sh test/macos/*.sh
       - run: npm ci
+      # A run takes some 3 minutes. A limit of the step, below the job's, ends one that hangs as a
+      # failed step: the log is kept, and the test files that had ended are each named in it.
       - run: npm run check
+        timeout-minutes: 10
 
   # The install as Daniel runs it, on a runner in place of the host: `--ci` answers its questions
   # with a fake token, and stops before the service is started.
