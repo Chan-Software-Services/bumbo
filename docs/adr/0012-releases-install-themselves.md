@@ -24,6 +24,8 @@ A host may sleep at any time, and a Mac with its lid closed wakes for moments on
 - A sleep of the host is no failure of a release: the supervisor's wait for the self-check counts awake minutes only, and an update that failed over a sleep is begun again, unless the new release failed its probe.
 - An update that failed before the new release ran, or over a sleep, is begun again by itself, three times in all.
   A release that ran and failed with the host awake is not, and Daniel gets one card that says why, with Try again, or Install anyway when only the model's check failed.
+- An update whose end Bumbo never read, since another update had taken its place, counts as one of the three, whatever ended it, and no card tells of it.
+  A release that may have been in, and been left by hand since, is not begun again: the later update, to another release, went from it, or its self-check by that update was written.
 - A release that changes what only the install may write does not go in by itself, nor does any on a host where Bumbo's service, or its right to start and stop it, is not as the install leaves it.
   Daniel gets one card with the commands.
   On a Mac, Bumbo's user is given no right to write those files, which would make it root (0011).
