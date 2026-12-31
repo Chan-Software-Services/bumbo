@@ -29,9 +29,10 @@ npm run check
 What is one system's own belongs in its adapter under `src/host/`, or in its file of `deploy/host/`, and what is one door's own in its adapter under `src/door/`, or in its file of `deploy/door/`.
 A second door would be an adapter in a directory of its own beside `src/door/discord/`, a line in [`src/door/doors.ts`](src/door/doors.ts), a file beside [`deploy/door/discord.sh`](deploy/door/discord.sh) for the install and the removal, and its name and its directory in [`scripts/check-ports.ts`](scripts/check-ports.ts).
 It would also bring the setting that chooses between the doors: today the choice is `CHOSEN` in `src/door/doors.ts` and the same word in `deploy/door/chosen`.
-CI runs the same on every push and pull request, with `shellcheck deploy/*.sh deploy/host/*.sh deploy/door/*.sh test/macos/*.sh` before it, and in a second job it runs the install itself on the runner, as `sudo ./deploy/install.sh --ci`, and then the removal, and both once more with the records deleted.
+CI runs the same, with `shellcheck deploy/*.sh deploy/host/*.sh deploy/door/*.sh test/macos/*.sh` before it, and in a second job it runs the install itself on the runner, as `sudo ./deploy/install.sh --ci`, and then the removal, and both once more with the records deleted.
 In a third job it runs [`test/macos/run.sh`](test/macos/run.sh): the install, the service, its updates and the removal of a Mac, in a Linux container whose programs answer as Apple's manual pages say, since no job runs on macOS.
 It needs only Docker, so it runs the same way on your machine, and says what the manuals say, not what a Mac does.
+CI runs once when a pull request is opened and once for each push to its branch, unless it conflicts with its base, and for each push to `dev` or of a `v*` tag; any other push gets no run.
 The tests download the OpenCode release pinned in [`deploy/pins.json`](deploy/pins.json) into `~/.cache/bumbo/` when it is not there yet, or when the binary there is no longer the one that was unpacked.
 
 `npm run test:live-discord` is not part of `check`: it is for the real Discord, which is reached only before the install ([ADR 0008](docs/adr/0008-live-discord-only-before-the-install.md)), and when it may not run it fails with a line saying why.

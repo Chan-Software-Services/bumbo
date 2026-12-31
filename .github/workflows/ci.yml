@@ -1,7 +1,13 @@
 name: ci
 
+# A pull request's branch is checked by its `pull_request` run, so a push to it starts no second one.
+# A merge to `dev` is checked as merged, and a `v*` tag since the release workflow checks nothing.
 on:
   push:
+    branches:
+      - dev
+    tags:
+      - "v*"
   pull_request:
 
 permissions:
