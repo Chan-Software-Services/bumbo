@@ -151,9 +151,9 @@ export function selfChecker(deps: SelfCheckDeps) {
       tag: release.tag,
       // The update that put this release in waits for the file of this one start.
       attemptId: update?.attemptId ?? "",
-      // By which a later look tells this update's file from an earlier one's. A check made while
-      // `update.json` records no update to this release keeps the one the file has, as the sign
-      // that an update got as far as its self-check.
+      // By which a later look tells whether the file is of an update whose end was told of. A check
+      // made while `update.json` records no update to this release keeps the one the file has, as
+      // the sign that an update got as far as its self-check.
       updateId: update?.updateId ?? selfCheckUpdateId(state, release.tag) ?? "",
       at: clock.now().toISOString(),
       door: true,

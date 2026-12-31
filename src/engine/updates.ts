@@ -485,11 +485,15 @@ export function updates(deps: UpdatesDeps) {
 
   // `update.json`, copied and reported.
 
-  /** Whether the self-check file of the release is of the update that its row is of. */
-  function selfChecked({ tag, updateId }: ReleaseRow): boolean {
+  /**
+   * Whether the release's self-check file is a sign that it ran: it names an update, and not the
+   * last one of the release whose end was told of.
+   */
+  function selfChecked({ tag, reported }: ReleaseRow): boolean {
     // A release that Bumbo begins by itself is newer than the one that runs this code, so its file
     // names its update. One that does not, or names none, is no sign.
-    return selfCheckUpdateId(state, tag) === updateId;
+    const updateId = selfCheckUpdateId(state, tag);
+    return Boolean(updateId) && updateId !== reported;
   }
 
   /**

@@ -1631,6 +1631,26 @@ describe("an update that failed through no fault of its release's", () => {
     );
   });
 
+  it("is given up when a later try of it that was never read wrote its self-check file", async () => {
+    const { paths, units, clock, bumbo } = await updating();
+    fails(paths, units, untouched);
+    // `bumbo update v0.2.0`, before Bumbo looked: the release failed its self-check, and the
+    // database was put back to a copy that has its row for the first try.
+    updateIs(paths);
+    writeSelfCheck(paths, { probe: "fail" });
+    fails(paths, units, { step: "5-end", db: "restored" });
+    updateIs(paths, { tag: "v0.1.5", state: "checked", step: "4" });
+    runs(paths, "v0.1.5");
+
+    await passes(clock, HALF_AN_HOUR);
+
+    expect(units.started).toHaveLength(1);
+    await bumbo.close();
+    expect(recorded(paths.home).releases).toContainEqual(
+      expect.objectContaining({ tag: TAG, state: "failed", tries: 3 }),
+    );
+  });
+
   it.each([
     ["the update that left it", false, [{ tag: FROM, from: TAG }]],
     [
