@@ -1,7 +1,6 @@
 // The engine's side of updates: the release check and the update it begins, the presses on a
 // release's card, and `update.json` followed into `releases` and reported. `releases` follows
 // `update.json`, never the other way.
-import { readFileSync } from "node:fs";
 import { type ButtonId, type ReleaseAction, writeId } from "../brief/ids.ts";
 import type { Button, Door, DoorEvent, MessageRef, Respond } from "../door/port.ts";
 import type { Home } from "../home/home.ts";
@@ -13,14 +12,7 @@ import type { GitHubApi } from "../updater/github.ts";
 import { needsInstall } from "../updater/host-files.ts";
 import { linked, MINUTE, said } from "../updater/start.ts";
 import { startUnlessLoaded } from "../updater/unit.ts";
-import {
-  readUpdate,
-  type SelfCheckFile,
-  SLEPT,
-  type Step,
-  selfCheckFile,
-  type Update,
-} from "../updater/update.ts";
+import { readUpdate, SLEPT, type Step, selfCheckUpdateId, type Update } from "../updater/update.ts";
 import type { Log } from "./activity.ts";
 import { overslept, whileAwake } from "./awake.ts";
 import { type Board, OPEN_RELEASE_CARDS } from "./board.ts";
@@ -497,14 +489,7 @@ export function updates(deps: UpdatesDeps) {
   function selfChecked({ tag, updateId }: ReleaseRow): boolean {
     // A release that Bumbo begins by itself is newer than the one that runs this code, so its file
     // names its update. One that does not, or names none, is no sign.
-    try {
-      const check: Partial<SelfCheckFile> = JSON.parse(
-        readFileSync(selfCheckFile(state, tag), "utf8"),
-      );
-      return check.updateId === updateId;
-    } catch {
-      return false;
-    }
+    return selfCheckUpdateId(state, tag) === updateId;
   }
 
   /**

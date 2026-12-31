@@ -1,6 +1,6 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { runningRelease } from "../../src/engine/release.ts";
@@ -216,6 +216,15 @@ describe("the self-check's attempt id", () => {
     const { state } = await startedOn(() => "NONE", updatingTo("v0.2.0"));
 
     expect(written(state)).toMatchObject({ tag: "v0.1.0", attemptId: "", updateId: "" });
+  });
+
+  it("leaves the file the updateId it has, when the update is to another release", async () => {
+    const state = updatingTo("v0.2.0");
+    writeFileSync(join(state, "selfcheck-v0.1.0.json"), JSON.stringify({ updateId: "update-1" }));
+
+    await startedOn(() => "NONE", state);
+
+    expect(written(state)).toMatchObject({ probe: "pass", attemptId: "", updateId: "update-1" });
   });
 
   it("is empty for an engine run from a checkout, whose release is dev", async () => {
