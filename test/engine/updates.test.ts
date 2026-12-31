@@ -1607,6 +1607,50 @@ describe("an update that failed through no fault of its release's", () => {
     );
   });
 
+  it("is counted and begun again when only an earlier try of it left a self-check file", async () => {
+    const { paths, units, clock, bumbo } = await updating();
+    // The first try got as far as its self-check, and the Mac slept through it.
+    writeSelfCheck(paths);
+    fails(paths, units, slept);
+    await passes(clock, MINUTE);
+    await passes(clock, HALF_AN_HOUR);
+    expect(units.started).toHaveLength(2);
+    // The second ended before the release was started, and `bumbo update v0.1.5` came before Bumbo
+    // looked again.
+    fails(paths, units, untouched);
+    updateIs(paths, { tag: "v0.1.5", state: "checked", step: "4" });
+    runs(paths, "v0.1.5");
+
+    await passes(clock, HALF_AN_HOUR);
+
+    expect(units.started).toHaveLength(3);
+    expect(await begun(paths)).toMatchObject({ tag: TAG, state: "running" });
+    await bumbo.close();
+    expect(recorded(paths.home).releases).toContainEqual(
+      expect.objectContaining({ tag: TAG, state: "installing", tries: 2 }),
+    );
+  });
+
+  it("is given up when a later try of it that was never read wrote its self-check file", async () => {
+    const { paths, units, clock, bumbo } = await updating();
+    fails(paths, units, untouched);
+    // `bumbo update v0.2.0`, before Bumbo looked: the release failed its self-check, and the
+    // database was put back to a copy that has its row for the first try.
+    updateIs(paths);
+    writeSelfCheck(paths, { probe: "fail" });
+    fails(paths, units, { step: "5-end", db: "restored" });
+    updateIs(paths, { tag: "v0.1.5", state: "checked", step: "4" });
+    runs(paths, "v0.1.5");
+
+    await passes(clock, HALF_AN_HOUR);
+
+    expect(units.started).toHaveLength(1);
+    await bumbo.close();
+    expect(recorded(paths.home).releases).toContainEqual(
+      expect.objectContaining({ tag: TAG, state: "failed", tries: 3 }),
+    );
+  });
+
   it.each([
     ["the update that left it", false, [{ tag: FROM, from: TAG }]],
     [
@@ -1637,6 +1681,60 @@ describe("an update that failed through no fault of its release's", () => {
       );
     },
   );
+
+  it("is given up when the later update went from it, though its self-check file names no update", async () => {
+    const { paths, units, clock, bumbo } = await updating();
+    // The file is no sign here, so the `from` of the later update is the only one.
+    writeSelfCheck(paths, { updateId: "" });
+    succeeds(paths, units);
+    updateIs(paths, { tag: FROM, from: TAG, state: "checked", step: "4" });
+    runs(paths, FROM);
+
+    await passes(clock, HALF_AN_HOUR);
+
+    expect(units.started).toHaveLength(1);
+    await bumbo.close();
+    expect(recorded(paths.home).releases).toContainEqual(
+      expect.objectContaining({ tag: TAG, state: "failed", tries: 3 }),
+    );
+  });
+
+  it.each([
+    ["names no update", JSON.stringify({ tag: TAG })],
+    ["names an empty one", JSON.stringify({ tag: TAG, updateId: "" })],
+    ["is not JSON", "{"],
+  ])("is counted and begun again when its self-check file %s", async (_, file) => {
+    const { paths, units, clock, bumbo } = await updating();
+    writeFileSync(join(paths.state, `selfcheck-${TAG}.json`), file);
+    fails(paths, units, untouched);
+    updateIs(paths, { tag: "v0.1.5", state: "checked", step: "4" });
+    runs(paths, "v0.1.5");
+
+    await passes(clock, HALF_AN_HOUR);
+
+    expect(units.started).toHaveLength(2);
+    await bumbo.close();
+    expect(recorded(paths.home).releases).toContainEqual(
+      expect.objectContaining({ tag: TAG, state: "installing", tries: 1 }),
+    );
+  });
+
+  it("is counted as any failure when another update to it replaced it unread, though its file is there", async () => {
+    const { paths, units, clock, bumbo } = await updating();
+    // The first got as far as its self-check, and was slept through.
+    writeSelfCheck(paths);
+    fails(paths, units, slept);
+    // `bumbo update v0.2.0`, which ended before the release was started, before Bumbo looked.
+    updateIs(paths, { state: "failed", ...untouched });
+
+    await passes(clock, HALF_AN_HOUR);
+
+    expect(units.started).toHaveLength(2);
+    await bumbo.close();
+    expect(recorded(paths.home).releases).toContainEqual(
+      expect.objectContaining({ tag: TAG, state: "installing", tries: 2 }),
+    );
+  });
 
   it("is not taken for the release that runs, nor for one whose update runs", async () => {
     const { paths, units, clock, bumbo } = await updating();

@@ -1,6 +1,6 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { runningRelease } from "../../src/engine/release.ts";
@@ -121,6 +121,7 @@ describe("the self-check at a start", () => {
     expect(written(state)).toEqual({
       tag: "v0.1.0",
       attemptId: "",
+      updateId: "",
       at: "2026-12-18T00:00:00.000Z",
       door: true,
       model: true,
@@ -204,13 +205,26 @@ describe("the self-check's attempt id", () => {
   it("is the update's, when the update is to the engine's own release", async () => {
     const { state } = await startedOn(() => "NONE", updatingTo("v0.1.0"));
 
-    expect(written(state)).toMatchObject({ tag: "v0.1.0", attemptId: "attempt-1" });
+    expect(written(state)).toMatchObject({
+      tag: "v0.1.0",
+      attemptId: "attempt-1",
+      updateId: "update-1",
+    });
   });
 
   it("is empty when the update is to another release", async () => {
     const { state } = await startedOn(() => "NONE", updatingTo("v0.2.0"));
 
-    expect(written(state)).toMatchObject({ tag: "v0.1.0", attemptId: "" });
+    expect(written(state)).toMatchObject({ tag: "v0.1.0", attemptId: "", updateId: "" });
+  });
+
+  it("leaves the file the updateId it has, when the update is to another release", async () => {
+    const state = updatingTo("v0.2.0");
+    writeFileSync(join(state, "selfcheck-v0.1.0.json"), JSON.stringify({ updateId: "update-1" }));
+
+    await startedOn(() => "NONE", state);
+
+    expect(written(state)).toMatchObject({ probe: "pass", attemptId: "", updateId: "update-1" });
   });
 
   it("is empty for an engine run from a checkout, whose release is dev", async () => {
@@ -218,7 +232,7 @@ describe("the self-check's attempt id", () => {
 
     await start(home(), fakeClock(EIGHT), { state, release: runningRelease() });
 
-    expect(written(state, "dev")).toMatchObject({ tag: "dev", attemptId: "" });
+    expect(written(state, "dev")).toMatchObject({ tag: "dev", attemptId: "", updateId: "" });
   });
 });
 

@@ -98,6 +98,11 @@ export interface SelfCheckFile {
   tag: string;
   /** The `attemptId` of the update that started the release, or empty when no update did. */
   attemptId: string;
+  /**
+   * The `updateId` of the update to this release that `update.json` records. When it records none,
+   * the one the file had before, or empty.
+   */
+  updateId: string;
   at: string;
   door: boolean;
   model: boolean;
@@ -107,6 +112,18 @@ export interface SelfCheckFile {
 
 /** Where the self-check of the release `tag` is written. */
 export const selfCheckFile = (state: string, tag: string) => join(state, `selfcheck-${tag}.json`);
+
+/** The `updateId` in the self-check file of the release `tag`, when it can be read and holds one. */
+export function selfCheckUpdateId(state: string, tag: string): string | undefined {
+  try {
+    const check: Partial<SelfCheckFile> = JSON.parse(
+      readFileSync(selfCheckFile(state, tag), "utf8"),
+    );
+    return check.updateId;
+  } catch {
+    return undefined;
+  }
+}
 
 /** An update as it is before its supervisor first starts. */
 export function freshUpdate(given: {

@@ -6,7 +6,13 @@ import type { Harness } from "../harness/port.ts";
 import type { Settings } from "../home/settings.ts";
 import type { Store } from "../store/store.ts";
 import { bumboTools } from "../tools/tools.ts";
-import { readUpdate, type SelfCheckFile, selfCheckFile, type Update } from "../updater/update.ts";
+import {
+  readUpdate,
+  type SelfCheckFile,
+  selfCheckFile,
+  selfCheckUpdateId,
+  type Update,
+} from "../updater/update.ts";
 import { onACommandLine } from "./argv.ts";
 import { answerOf, type CheckDeps, failureOf, queuedCheck } from "./check.ts";
 import type { Clock } from "./clock.ts";
@@ -140,10 +146,15 @@ export function selfChecker(deps: SelfCheckDeps) {
 
   function write(found: Found): void {
     const file = selfCheckFile(state, release.tag);
+    const update = updateTo(state, release.tag);
     const check: SelfCheckFile = {
       tag: release.tag,
       // The update that put this release in waits for the file of this one start.
-      attemptId: updateTo(state, release.tag)?.attemptId ?? "",
+      attemptId: update?.attemptId ?? "",
+      // By which a later look tells whether the file is of an update whose end was told of. A check
+      // made while `update.json` records no update to this release keeps the one the file has, as
+      // the sign that an update got as far as its self-check.
+      updateId: update?.updateId ?? selfCheckUpdateId(state, release.tag) ?? "",
       at: clock.now().toISOString(),
       door: true,
       ...found,

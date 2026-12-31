@@ -61,6 +61,7 @@ const installTwice = () => {
   const check: SelfCheckFile = {
     tag: "v1.0.0",
     attemptId: "",
+    updateId: "",
     door: true,
     model: true,
     probe: "pass",

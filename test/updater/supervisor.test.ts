@@ -278,6 +278,16 @@ describe("the self-check the supervisor waits for", () => {
     expect(fake.clock.monotonic() - started).toBeGreaterThanOrEqual(2 * MINUTE);
   });
 
+  it("counts without the update's `updateId`, as a release before that field writes it", async () => {
+    const paths = installed(freshTo(repo));
+    const fake = fakeHost(paths, repo);
+    fake.engine = () => writeSelfCheck(paths, { updateId: undefined });
+
+    expect(await supervised(fake, paths)).toBe(0);
+
+    expect(updateOf(paths).state).toBe("checked");
+  });
+
   it("counts whatever time it says it was written at", async () => {
     const paths = installed(freshTo(repo));
     const fake = fakeHost(paths, repo);

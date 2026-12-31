@@ -1015,6 +1015,12 @@ describe("deploy/install.sh on a self-check's file", () => {
     );
   });
 
+  it("takes one that names its update as it takes one that does not", () => {
+    const found = { updateId: "a-made-up-update", model: true, probe: "pass", detail: "" };
+
+    expect(passed(found)).toBe(true);
+  });
+
   it("is not told that it passed by the words of a failure", () => {
     const detail = 'It said "model": true and "probe": "pass", and neither was so.';
 
